@@ -1964,13 +1964,11 @@ List<int?>? slipCountsByLabels(SlipLabels lab) {
   final t = lab.total, c = lab.card;
   if (t == null) return null;
   if (c == null || c > t) return [t, null];
-  final m = lab.manual, v = lab.voids;
-  if (m != null) {
-    final ok = t == c + m || (v != null && t == c + m + v);
-    if (!ok) return [t, null];
-  } else if (t != c) {
-    return [t, null];
-  }
+  // v100: صف MANUAL/VOID بيتطبع بس لو أكبر من صفر، فالغايب = صفر مش «مش مقروء».
+  // الإجمالي = إلكترونية + يدوية، والملغي ممكن يتضاف أو لأ (قاعدة التأكيد القديمة).
+  final m = lab.manual ?? 0, v = lab.voids ?? 0;
+  final ok = t == c + m || t == c + m + v;
+  if (!ok) return [t, null];
   return [t, c];
 }
 
