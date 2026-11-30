@@ -168,6 +168,16 @@ jobs:
                                       result.success(false)
                                   }
                               }
+                              "cancelNotify" -> {
+                                  try {
+                                      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                                      val cid0 = call.argument<Number>("id")?.toInt()
+                                      if (cid0 != null && cid0 != 7) nm.cancel(cid0)
+                                      result.success(true)
+                                  } catch (e: Exception) {
+                                      result.success(false)
+                                  }
+                              }
                               "folderHandlers" -> {
                                   result.success(folderHandlers(call.argument<String>("path") ?: ""))
                               }
