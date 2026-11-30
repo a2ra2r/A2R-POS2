@@ -2327,7 +2327,13 @@ Map<String, dynamic> _receiptToCache(ReceiptItem it, int? rot) => {
   'cands': it.cands,
   'rot': rot,
   if (it.multiNote != null) 'mn': it.multiNote,
+  'v101': true, // v101: اتقرت بعد إصلاح الإيصالات اللازقة في بعض
 };
+
+// v101: قراءة محفوظة قبل إصلاح الإيصالات اللازقة، ومبلغها مش مؤكد أو صورتها فيها كذا باتش
+// = تتقرا تاني مرة واحدة (أي صورة تانية بتتاخد من الكاش زي ما هي، فمفيش بطء)
+bool _cacheNeedsV101(Map c) =>
+    c['k'] == 'receipt' && c['v101'] != true && (c['ok'] != true || c['mn'] != null);
 
 ReceiptItem _receiptFromCache(Map<String, dynamic> c, String key, String path) {
   final tid = c['tid'] as String?;
@@ -4875,6 +4881,29 @@ Analysis analyzeLines(List<OcrLine> all) {
       bridged = true;
     }
   }
+  // v101: عمود فيه إيصالين لازقين في بعض (الفاصل بينهم ضيق: إيصال مايل أو طويل جنب إيصال تاني)
+  // كان بيتقرا كإيصال واحد ويضيع واحد منهم (حالة القباري: 404 الطويل اتلزق في 405 واتقرا 351.58 بدل 16273.22).
+  // أي عمود فيه علامتين باتش (BATCH CLOSED / BATCH NO / GRAND مرتين) بيتقسم بنفس طريقة v97 (splitBridged).
+  // عمود فيه إيصال واحد عمره ما بيدخل هنا، فنتيجته زي الأول بالظبط.
+  if (!bridged && pieces.length > 1) {
+    final ex = <List<OcrLine>>[];
+    var changed = false;
+    for (final pc in pieces) {
+      if (_twoBatchMarks(readingText(pc))) {
+        final sb = splitBridged(pc);
+        if (sb != null && sb.length > 1) {
+          ex.addAll(sb);
+          changed = true;
+          continue;
+        }
+      }
+      ex.add(pc);
+    }
+    if (changed && ex.length <= 4) {
+      pieces = ex;
+      bridged = true;
+    }
+  }
   final multi = pieces.length > 1;
   final allTexts = <String>[];
   final batches = <double>[];
@@ -7216,6 +7245,11 @@ class AutoLogEntry {
   final bool bad;
   final String? payload;
   final String kind; // auto = فحص تلقائي | manual = فحص يدوي | chain = فحص شامل
+  // v101: الكروت اللي عملت التنبيه ده (مفاتيح الإيصالات / sys:اسم الصورة) + رقم إشعار التليفون.
+  // لما كل الكروت دي تتوافق عليها (✓) التنبيه بيتشال من الجرس والعداد وإشعار التليفون بيتمسح.
+  final List<String> keys;
+  final int? nid;
+  bool resolved;
   AutoLogEntry(
     this.t,
     this.tab,
@@ -7224,6 +7258,9 @@ class AutoLogEntry {
     this.bad,
     this.payload, {
     this.kind = 'auto',
+    this.keys = const <String>[],
+    this.nid,
+    this.resolved = false,
   });
   Map<String, dynamic> toJson() => {
     't': t.millisecondsSinceEpoch,
@@ -7233,6 +7270,9 @@ class AutoLogEntry {
     'bad': bad,
     'p': payload,
     'k': kind,
+    if (keys.isNotEmpty) 'ks': keys,
+    if (nid != null) 'nid': nid,
+    if (resolved) 'res': true,
   };
   static AutoLogEntry fromJson(Map<String, dynamic> j) => AutoLogEntry(
     DateTime.fromMillisecondsSinceEpoch((j['t'] as num).toInt()),
@@ -7242,6 +7282,11 @@ class AutoLogEntry {
     j['bad'] == true,
     j['p'] as String?,
     kind: (j['k'] ?? 'auto') as String,
+    keys: j['ks'] is List
+        ? [for (final k in j['ks'] as List) k.toString()]
+        : const <String>[],
+    nid: (j['nid'] as num?)?.toInt(),
+    resolved: j['res'] == true,
   );
 }
 
@@ -7282,12 +7327,24 @@ void _addLog(
   String text,
   bool bad,
   String? payload,
-  String kind,
-) {
+  String kind, {
+  List<String> keys = const <String>[],
+  int? nid,
+}) {
   loadAutoLog();
   autoLogG.insert(
     0,
-    AutoLogEntry(DateTime.now(), tab, title, text, bad, payload, kind: kind),
+    AutoLogEntry(
+      DateTime.now(),
+      tab,
+      title,
+      text,
+      bad,
+      payload,
+      kind: kind,
+      keys: keys,
+      nid: nid,
+    ),
   );
   while (autoLogG.length > 3000) {
     autoLogG.removeLast();
@@ -7313,11 +7370,64 @@ void logScan({
       bad,
       openKey == null ? null : '$tab|$openKey',
       kind,
+      keys: (bad && openKey != null) ? [openKey] : const <String>[],
     );
   } catch (_) {}
 }
 
 final ValueNotifier<int> unreadNotifG = ValueNotifier<int>(0);
+
+// v101: عداد الجرس = الإشعارات التلقائية اللي جت بعد آخر مرة فتحت السجل، من غير اللي اتوافق على كروتها
+final Set<AutoLogEntry> _bellUnread = <AutoLogEntry>{};
+void _bellMarkSeen() {
+  _bellUnread.clear();
+  unreadNotifG.value = 0;
+}
+
+// للاختبارات بس
+void debugBellUnread(AutoLogEntry e) => _bellUnread.add(e);
+
+void _bellRecount() {
+  unreadNotifG.value = _bellUnread.where((e) => !e.resolved).length;
+}
+
+// v101: بيراجع التنبيهات اللي ليها كروت: لو كل كروت التنبيه اتوافق عليها (✓) بيتشال من الجرس والعداد
+// وإشعار التليفون بيتمسح. لو الموافقة اتلغت التنبيه بيرجع في السجل. مبيغيّرش أي نتيجة أو مبلغ.
+String _bellSig = '';
+void bellReconcile(String tab, bool? Function(String key) okOf) {
+  try {
+    loadAutoLog();
+    var changed = false;
+    final sig = StringBuffer();
+    for (final e in autoLogG) {
+      if (e.tab != tab || !e.bad || e.keys.isEmpty) continue;
+      var all = true;
+      for (final k in e.keys) {
+        if (okOf(k) != true) {
+          all = false;
+          break;
+        }
+      }
+      sig.write(all ? '1' : '0');
+      if (all == e.resolved) continue;
+      e.resolved = all;
+      changed = true;
+      if (all && e.nid != null) {
+        _chan
+            .invokeMethod('cancelNotify', {'id': e.nid})
+            .catchError((_) => null);
+      }
+    }
+    final s2 = '$tab:$sig';
+    if (!changed && s2 == _bellSig) return;
+    _bellSig = s2;
+    if (changed) {
+      _saveAutoLog();
+      _bellRecount();
+      autoLogTick.value++;
+    }
+  } catch (_) {}
+}
 
 class NotificationBellButton extends StatelessWidget {
   const NotificationBellButton({super.key});
@@ -7338,7 +7448,7 @@ class NotificationBellButton extends StatelessWidget {
           ),
         ),
         onPressed: () {
-          unreadNotifG.value = 0;
+          _bellMarkSeen();
           showAutoLog(context);
         },
       ),
@@ -7353,12 +7463,27 @@ Future<void> postAutoNotify({
   required String text,
   required bool bad,
   String? openKey,
+  List<String> badKeys = const <String>[],
 }) async {
   final payload = openKey == null ? null : '$tab|$openKey';
-  _addLog(tab, title, text, bad, payload, 'auto');
-  unreadNotifG.value++;
+  // v101: رقم ثابت للإشعار علشان يتمسح من شريط التليفون لما الكروت بتاعته تتوافق عليها
+  var nid = DateTime.now().millisecondsSinceEpoch % 2000000000;
+  if (nid == 7 || nid == 8 || nid == 9) nid = 11;
+  _addLog(
+    tab,
+    title,
+    text,
+    bad,
+    payload,
+    'auto',
+    keys: bad ? badKeys : const <String>[],
+    nid: nid,
+  );
+  if (autoLogG.isNotEmpty) _bellUnread.add(autoLogG.first);
+  _bellRecount();
   try {
     await _chan.invokeMethod('notify', {
+      'id': nid,
       'title': tr(title),
       'text': tr(text),
       'alert': bad,
@@ -7368,7 +7493,7 @@ Future<void> postAutoNotify({
 }
 
 void showAutoLog(BuildContext context) {
-  unreadNotifG.value = 0;
+  _bellMarkSeen();
   Navigator.of(context)
       .push(MaterialPageRoute(builder: (_) => const AutoLogPage()));
 }
@@ -7414,11 +7539,14 @@ class _AutoLogPageState extends State<AutoLogPage> {
         a.year == now.year && a.month == now.month && a.day == now.day;
     final list = autoLogG
         .where(
-          (e) => (!onlyBad || e.bad) && (kindF == 'all' || e.kind == kindF),
+          (e) =>
+              !e.resolved && // v101: اللي اتوافق على كروته مبيظهرش
+              (!onlyBad || e.bad) &&
+              (kindF == 'all' || e.kind == kindF),
         )
         .toList();
     final todayAll = autoLogG.where((e) => today(e.t)).toList();
-    final todayBad = todayAll.where((e) => e.bad).length;
+    final todayBad = todayAll.where((e) => e.bad && !e.resolved).length;
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 54,
@@ -7752,7 +7880,7 @@ class ReceiptItem {
       reprintSummary: m['rep'] == true,
       missingBatchClosed: m['nobc'] == true,
     );
-    it.unusual = m['unu'] as String?;
+    it.unusual = null; // v101: تنبيه المتوسط اتشال - النتايج القديمة المحفوظة مبتظهروش
     it.dateMain = m['dmain'] as String?;
     it.dateFix = m['dfix'] as String?;
     it.txn = (m['txn'] as num?)?.toInt();
@@ -8399,25 +8527,8 @@ void checkUnusual(List<ReceiptItem> items, String reportDate) {
         today[r.orderNum!] = (today[r.orderNum!] ?? 0) + r.amount;
       }
     }
-    for (final e in today.entries) {
-      final prev = <double>[];
-      hist.forEach((d, m) {
-        if (d == reportDate) return;
-        final v = m['${e.key}'];
-        if (v is num && v > 0) prev.add(v.toDouble());
-      });
-      if (prev.length < 3) continue;
-      final avg = prev.reduce((a, b) => a + b) / prev.length;
-      if (avg < 1) continue;
-      if (e.value > avg * 2.5 || e.value < avg / 2.5) {
-        final msg =
-            'إجمالي ماكينة ${e.key} (${e.value.toStringAsFixed(2)}) بعيد عن متوسط '
-            'الأيام اللي فاتت (${avg.toStringAsFixed(0)}) - اتأكد من المبلغ';
-        for (final r in items) {
-          if (r.orderNum == e.key && r.how != 'manual') r.unusual = msg;
-        }
-      }
-    }
+    // v101: تنبيه «إجمالي الماكينة بعيد عن متوسط الأيام اللي فاتت» (أكتر أو أقل) اتشال بطلب أحمد.
+    // مبقاش بيتحسب ولا بيظهر في إشعار/نتيجة/تقرير، ومش بيأثر على ⚠️. التاريخ بس بيتسجل زي ما كان.
     if (reportDate != 'اليوم') {
       hist[reportDate] = {for (final e in today.entries) '${e.key}': e.value};
       while (hist.length > 30) {
@@ -10520,6 +10631,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (quickBusyG) return;
     quickBusyG = true;
     final lines = <String>[];
+    final badKeys = <String>[]; // v101: الكروت اللي عليها ⚠️ في الإشعار ده
     String? openKey;
     var openBad = false;
     try {
@@ -10539,6 +10651,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (l != null) {
           lines.add(l);
           final isBad = l.startsWith('⚠️');
+          if (isBad) badKeys.add(it.key);
           if (openKey == null || (isBad && !openBad)) {
             openKey = it.key;
             openBad = isBad;
@@ -10552,6 +10665,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final line = _sysLiteLine(sy);
         lines.add(line);
         final isBad = line.startsWith('⚠️');
+        if (isBad) badKeys.add('sys:${sy.file}');
         if (openKey == null || (isBad && !openBad)) {
           openKey = 'sys:${sy.file}';
           openBad = isBad;
@@ -10562,7 +10676,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } finally {
       quickBusyG = false;
     }
-    if (lines.isNotEmpty) await _quickNotify(lines, openKey: openKey);
+    // سطر «فشل الفحص» مالوش كارت يتوافق عليه: التنبيه ده بيفضل لحد ما تفتح السجل
+    final failLine = lines.any((l) => l.startsWith('⚠️ فشل الفحص'));
+    if (lines.isNotEmpty) {
+      await _quickNotify(
+        lines,
+        openKey: openKey,
+        badKeys: failLine ? const <String>[] : badKeys,
+      );
+    }
   }
 
   String _sysLiteLine(SysTotal sy) {
@@ -10633,7 +10755,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   // لو التطبيق على الشاشة: SnackBar. غير كده: إشعار. ودايماً آخر نتيجة في مربع الحالة.
-  Future<void> _quickNotify(List<String> lines, {String? openKey}) async {
+  Future<void> _quickNotify(
+    List<String> lines, {
+    String? openKey,
+    List<String> badKeys = const <String>[],
+  }) async {
     final text = lines.join('\n');
     final bad = lines.any((l) => l.startsWith('⚠️'));
     final now = DateTime.now();
@@ -10660,6 +10786,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       text: text,
       bad: bad,
       openKey: openKey,
+      badKeys: badKeys,
     );
   }
 
@@ -11789,6 +11916,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ],
   );
 
+  // v101: الكارت اتوافق عليه (علامة ✓ الخضرا = مبقاش محتاج مراجعة)؟ null = الكارت مش موجود في النتايج دلوقتي
+  bool? _cardOkForBell(String key) {
+    if (key.startsWith('sys:')) {
+      final f = key.substring(4);
+      for (final s in sysReads) {
+        if (s.file == f) return !_sysNeedsReview(s);
+      }
+      return null;
+    }
+    for (final it in processedItems) {
+      if (it.key == key) return !it.needsReview;
+    }
+    return null;
+  }
+
+  bool _bellPending = false;
+  void _bellReconcileHome() {
+    if (busy || _bellPending) return; // أثناء الفحص النتايج لسه بتتبني
+    _bellPending = true;
+    // بعد ما الشاشة تخلص رسم (مينفعش نغيّر العداد في نص البناء)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bellPending = false;
+      if (!mounted || busy) return;
+      bellReconcile('home', _cardOkForBell);
+    });
+  }
+
   // ✓ على كارت سيستم: تأكيد مراجعة بس (مبيمسحش فرق المبلغ/العدد). ناقص ترمنل/مبلغ: يفتح التعديل
   Future<void> _sysConfirm(SysTotal s) async {
     if (s.tid == null || s.amount == null) {
@@ -12722,8 +12876,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     } catch (_) {}
 
+    // v101: لو «3 قرّايين» متفعّلة في الإعدادات، فحص التقفيل كمان بيقرا 3 صور مع بعض بدل 2
+    // (نفس القراءة بالظبط لكل صورة، الفرق في عدد الصور اللي بتتقرا في نفس الوقت بس)
     final recognizers = List<TextRecognizer>.generate(
-      2,
+      _parWorkers,
       (_) => TextRecognizer(script: TextRecognitionScript.latin),
     );
     Directory(rawImagesDir).createSync(recursive: true);
@@ -12775,6 +12931,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             continue;
           final ct = c['tid'];
           if (ct is String && !terminals.containsKey(ct)) continue;
+          if (_cacheNeedsV101(c)) continue;
           final inRaw = f.path.startsWith('$rawImagesDir/');
           // v96: الصورة دي هتتقرا تاني (ممكن تطلع مش مستند) فمتتنسخش من دلوقتي
           if (ct == null &&
@@ -12830,6 +12987,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (hit && kind == 'receipt') {
               final ct = ce['tid'];
               if (ct is String && !terminals.containsKey(ct)) hit = false;
+              if (_cacheNeedsV101(ce)) hit = false;
               // v96: صورة واتساب اتسجلت قبل كده كإيصال ومفيهاش ترمنل ولا مبلغ: تتقرا تاني علشان تتشال لو مش مستند
               if (ct == null &&
                   ((ce['amt'] as num?) ?? 0) <= 0 &&
@@ -12926,9 +13084,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               continue;
             }
           }
+          final swF = Stopwatch()..start(); // v101: وقت كل صورة في ocr_debug.txt (للتشخيص بس)
           var res = await recognizer.processImage(
             InputImage.fromFilePath(workPath),
           );
+          final msOcr1 = swF.elapsedMilliseconds;
           if (stopReq) break;
           final fkey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxm = fixes[fkey];
@@ -12954,6 +13114,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               applySysFix(spFull);
               sysReads.add(spFull);
               _cachePut(fkey, {'k': 'console', ...spFull.toJson()});
+              try {
+                File('$outputDir/ocr_debug.txt').writeAsStringSync(
+                  '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
+                  mode: FileMode.append,
+                );
+              } catch (_) {}
               tag = ' (صورة سيستم)';
               doneCount++;
               if (mounted) {
@@ -13051,6 +13217,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             applySysFix(spFull);
             sysReads.add(spFull);
             _cachePut(fkey, {'k': 'console', ...spFull.toJson()});
+            try {
+              File('$outputDir/ocr_debug.txt').writeAsStringSync(
+                '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
+                mode: FileMode.append,
+              );
+            } catch (_) {}
             doneCount++;
             if (mounted) {
               setState(() {
@@ -13108,7 +13280,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             }
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
-                '##### ${baseName(f.path)} => tid=${a.tid} how=${a.how} total=${a.val} ok=${a.ok} alt=$alt rotated=${workPath != f.path}\n'
+                '##### ${baseName(f.path)} => tid=${a.tid} how=${a.how} total=${a.val} ok=${a.ok} alt=$alt rotated=${workPath != f.path} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
                 '${a.debug}\n--- raw ML Kit ---\n${res.text}\n\n',
                 mode: FileMode.append,
               );
@@ -13181,7 +13353,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _cachePut(fkey, {'k': 'none', 'ar': autoRotate});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
-                'SKIP(مش مستند) ${baseName(f.path)}${notDoc ? ' (كلمات قليلة من غير علامة بنك)' : ''}\n',
+                'SKIP(مش مستند) ${baseName(f.path)}${notDoc ? ' (كلمات قليلة من غير علامة بنك)' : ''} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
                 mode: FileMode.append,
               );
             } catch (_) {}
@@ -13533,6 +13705,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ? <ReceiptItem>[]
         : _visibleItems(reviewOnlyEff);
     _syncBadge(homeBadge, reviewCount);
+    _bellReconcileHome();
     _publishClosing(processedItems, sysReads);
     homeBusyG = busy;
     return Scaffold(
