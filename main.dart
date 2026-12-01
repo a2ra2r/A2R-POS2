@@ -2327,6 +2327,7 @@ Map<String, dynamic> _receiptToCache(ReceiptItem it, int? rot) => {
   'cands': it.cands,
   'rot': rot,
   if (it.multiNote != null) 'mn': it.multiNote,
+  if (it.nearNote != null) 'nn': it.nearNote,
   'v101': true, // v101: اتقرت بعد إصلاح الإيصالات اللازقة في بعض
 };
 
@@ -2336,7 +2337,10 @@ bool _cacheNeedsV101(Map c) =>
     c['k'] == 'receipt' && c['v101'] != true && (c['ok'] != true || c['mn'] != null);
 
 ReceiptItem _receiptFromCache(Map<String, dynamic> c, String key, String path) {
-  final tid = c['tid'] as String?;
+  final tid0 = c['tid'] as String?;
+  final tid = tid0 != null && terminals.containsKey(tid0)
+      ? tid0
+      : null; // v102: ماكينة اتمسحت بعد الفحص
   final item = ReceiptItem(
     path: path,
     tid: tid,
@@ -2360,6 +2364,7 @@ ReceiptItem _receiptFromCache(Map<String, dynamic> c, String key, String path) {
       .map((e) => (e as num).toDouble())
       .toList();
   item.multiNote = c['mn'] as String?;
+  item.nearNote = c['nn'] as String?;
   return item;
 }
 
@@ -3936,6 +3941,8 @@ void _saveExtraTerminals() {
 // ماكينة جديدة مكتوبة على الإيصال ومش في القايمة: بنربطها بالوحدة (من الـ Merchant ID أو اسم الوحدة)
 // ولو الوحدة مش معروفة منعملش حاجة (الإيصال بيروح للمراجعة زي الأول)
 String? discoverTerminal(List<String> texts) {
+  lastNearTidNote = null;
+  if (autoLearnMachines) return _discoverTerminalLearn(texts); // v102 (مقفول افتراضياً)
   final row = findUnitExtraIn(texts);
   if (row == null || !rowNames.containsKey(row)) return null;
   final counts = <String, int>{};
@@ -3948,8 +3955,10 @@ String? discoverTerminal(List<String> texts) {
   final best = counts.entries.reduce((a, b) => a.value >= b.value ? a : b);
   final tid = best.key;
   if (terminals.containsKey(tid)) return tid;
+  if (_deletedTerms.containsKey(tid)) return null; // v102: ماكينة انت مسحتها متتسجلش تاني لوحدها
   if (texts.length >= 2 && best.value < 2)
     return null; // أكتر من قراءة: لازم الرقم يتكرر مرتين
+  if (_nearTidGuard(tid)) return null; // v102: بفرق رقم واحد عن ماكينة معروفة → مراجعة
   final order = machineCount + 1;
   terminals[tid] = TerminalInfo(order, row, rowNames[row]!);
   numToTid[order] = tid;
@@ -4042,14 +4051,758 @@ int? addManualTerminal(String tid, int row, {bool spare = false}) {
   return order;
 }
 
+// ───────── v102: إدارة الماكينات — الحالة (نشطة/احتياطي/واقفة)، المسح والرجوع، تصدير واستيراد Excel ─────────
+// الحالة: «واقفة» = نفس قايمة الماكينات المستبعدة القديمة (ignoredMachines + ignore.txt) من غير أي تغيير في الحفظ،
+// و«احتياطي» = نفس علامة الاحتياطي القديمة (termOverrides). يعني أي حاجة اتحفظت قبل كده بتفضل زي ما هي.
+final Map<String, Map<String, dynamic>> _deletedTerms =
+    {}; // ماكينات اتمسحت: TID -> {o, row, spare, extra}
+final Map<String, String> _learnedTids =
+    {}; // ماكينات اتسجلت لوحدها والتعلّم التلقائي شغال: TID -> التاريخ
+bool autoLearnMachines =
+    false; // «تعلّم الماكينات الجديدة من الإيصالات تلقائياً» (مقفول افتراضياً)
+
+Set<String> get deletedTerminalTids => _deletedTerms.keys.toSet();
+Map<String, Map<String, dynamic>> get deletedTerminals =>
+    Map.unmodifiable(_deletedTerms);
+bool isLearnedTerminal(String tid) => _learnedTids.containsKey(tid);
+bool isExtraTerminal(String tid) => _extraTids.contains(tid);
+
+void _loadMachineMgrCfg() {
+  try {
+    final cfg = _readCfg();
+    autoLearnMachines = cfg['autoLearnMachines'] == true;
+    _deletedTerms.clear();
+    final d = cfg['deletedTerms'];
+    if (d is Map) {
+      d.forEach((k, v) {
+        if (v is Map) _deletedTerms[k.toString()] = Map<String, dynamic>.from(v);
+      });
+    }
+    _learnedTids.clear();
+    final l = cfg['learnedTids'];
+    if (l is Map) {
+      l.forEach((k, v) => _learnedTids[k.toString()] = v.toString());
+    }
+  } catch (_) {}
+  // الماكينات الممسوحة: بتتشال من القايمة كل مرة التطبيق يحمّل الماكينات
+  for (final tid in _deletedTerms.keys) {
+    final t = terminals[tid];
+    if (t == null) continue;
+    terminals.remove(tid);
+    if (numToTid[t.orderNum] == tid) numToTid.remove(t.orderNum);
+    if (_extraTids.remove(tid)) _saveExtraTerminals();
+  }
+}
+
+void _saveMachineMgrCfg() {
+  try {
+    final cfg = _readCfg();
+    cfg['deletedTerms'] = _deletedTerms;
+    cfg['learnedTids'] = _learnedTids;
+    _writeCfg(cfg);
+  } catch (_) {}
+}
+
+void setAutoLearnMachines(bool v) {
+  autoLearnMachines = v;
+  _saveCfgKey('autoLearnMachines', v);
+}
+
+void confirmLearnedTerminal(String tid) {
+  if (_learnedTids.remove(tid) != null) _saveMachineMgrCfg();
+}
+
+// الماكينات الواقفة من ملف ignore.txt (مينفعش التطبيق يشيلها من الملف)
+Set<int> ignoreFileMachines() {
+  final out = <int>{};
+  try {
+    for (final m in RegExp(
+      r'\d+',
+    ).allMatches(File('$baseDir/ignore.txt').readAsStringSync())) {
+      out.add(int.parse(m.group(0)!));
+    }
+  } catch (_) {}
+  return out;
+}
+
+// 'active' | 'spare' | 'off' | 'deleted'
+String machineStatus(String tid, Set<int> ignored) {
+  final t = terminals[tid];
+  if (t == null) return _deletedTerms.containsKey(tid) ? 'deleted' : '';
+  if (ignored.contains(t.orderNum)) return 'off';
+  return t.spare ? 'spare' : 'active';
+}
+
+String machineStatusAr(String st) => switch (st) {
+  'active' => 'نشطة',
+  'spare' => 'احتياطي',
+  'off' => 'واقفة',
+  'deleted' => 'ممسوحة',
+  _ => st,
+};
+
+// بيغيّر الحالة بنفس طرق الحفظ القديمة: واقفة = قايمة المستبعدة، احتياطي/نشطة = علامة الاحتياطي
+void setMachineStatus(String tid, String st) {
+  final t = terminals[tid];
+  if (t == null) return;
+  final ign = loadIgnoredMachines();
+  if (st == 'off') {
+    ign.add(t.orderNum);
+    saveIgnoredMachines(ign);
+    return;
+  }
+  if (st != 'active' && st != 'spare') return;
+  if (ign.remove(t.orderNum)) saveIgnoredMachines(ign);
+  final spare = st == 'spare';
+  if (t.spare != spare) saveTerminalOverride(tid, t.excelRow, spare);
+}
+
+// مسح ماكينة: بتتشال من القايمة، ومتتسجلش تاني لوحدها من الإيصالات، وترجع بزرار «رجّع»
+bool deleteTerminal(String tid) {
+  final t = terminals[tid];
+  if (t == null) return false;
+  final extra = _extraTids.contains(tid);
+  _deletedTerms[tid] = {
+    'o': t.orderNum,
+    'row': t.excelRow,
+    'spare': t.spare,
+    'extra': extra,
+  };
+  terminals.remove(tid);
+  if (numToTid[t.orderNum] == tid) numToTid.remove(t.orderNum);
+  if (extra) {
+    _extraTids.remove(tid);
+    _saveExtraTerminals();
+  }
+  _learnedTids.remove(tid);
+  // رقمها ميفضلش في قايمة الواقفة عشان ماكينة جديدة متاخدش الرقم ده وهي واقفة
+  final ign = loadIgnoredMachines();
+  if (ign.remove(t.orderNum)) saveIgnoredMachines(ign);
+  _saveMachineMgrCfg();
+  return true;
+}
+
+// رجوع ماكينة ممسوحة برقمها القديم (ولو الرقم اتاخد بتاخد رقم جديد في الآخر)
+int? restoreTerminal(String tid) {
+  final d = _deletedTerms[tid];
+  if (d == null || terminals.containsKey(tid)) return null;
+  var row = (d['row'] as num?)?.toInt() ?? 0;
+  if (!rowNames.containsKey(row)) row = rowNames.keys.first;
+  var order = (d['o'] as num?)?.toInt() ?? 0;
+  if (order <= 0 || numToTid.containsKey(order)) order = machineCount + 1;
+  terminals[tid] = TerminalInfo(
+    order,
+    row,
+    rowNames[row]!,
+    spare: d['spare'] == true,
+  );
+  numToTid[order] = tid;
+  _deletedTerms.remove(tid);
+  if (d['extra'] == true || order > kBaseMachines) {
+    _extraTids.add(tid);
+    _saveExtraTerminals();
+  }
+  _saveMachineMgrCfg();
+  return order;
+}
+
+String machineUnitLabel(int row) => rowNames[row] ?? 'وحدة $row';
+
+// ───────── ملف Excel للماكينات (تصدير / استيراد) — من غير أي مكتبة إكسيل ─────────
+String get machinesXlsxPath => '$baseDir/A2R_Machines.xlsx';
+
+String _mxUnesc(String s) => s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+
+String _mxEsc(String s) =>
+    s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+String _mxColName(int n) {
+  var s = '';
+  while (n > 0) {
+    final r = (n - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    n = (n - 1) ~/ 26;
+  }
+  return s;
+}
+
+Map<String, List<List<String>>> mxReadXlsx(List<int> bytes) {
+  final arc = ZipDecoder().decodeBytes(bytes);
+  String? text(String n) {
+    for (final f in arc.files) {
+      if (f.isFile && f.name == n) {
+        return utf8.decode(f.content as List<int>, allowMalformed: true);
+      }
+    }
+    return null;
+  }
+
+  final shared = <String>[];
+  final ss = text('xl/sharedStrings.xml');
+  if (ss != null) {
+    for (final si in RegExp(
+      r'<si\b[^>]*?(?:/>|>.*?</si>)',
+      dotAll: true,
+    ).allMatches(ss)) {
+      final sb = StringBuffer();
+      for (final tm in RegExp(
+        r'<t\b[^>]*?>(.*?)</t>',
+        dotAll: true,
+      ).allMatches(si.group(0)!)) {
+        sb.write(_mxUnesc(tm.group(1)!));
+      }
+      shared.add(sb.toString());
+    }
+  }
+  final wb = text('xl/workbook.xml') ?? '';
+  final rels = text('xl/_rels/workbook.xml.rels') ?? '';
+  final relTarget = <String, String>{};
+  for (final m in RegExp(r'<Relationship\b[^>]*>').allMatches(rels)) {
+    final tag = m.group(0)!;
+    final id = RegExp(r'\bId="([^"]+)"').firstMatch(tag)?.group(1);
+    final tg = RegExp(r'\bTarget="([^"]+)"').firstMatch(tag)?.group(1);
+    if (id != null && tg != null) {
+      relTarget[id] = tg.startsWith('/') ? tg.substring(1) : 'xl/$tg';
+    }
+  }
+  final out = <String, List<List<String>>>{};
+  for (final sm in RegExp(r'<sheet\b[^>]*>').allMatches(wb)) {
+    final tag = sm.group(0)!;
+    final name = _mxUnesc(
+      RegExp(r'\bname="([^"]*)"').firstMatch(tag)?.group(1) ?? '',
+    );
+    final rid = RegExp(r'\br:id="([^"]+)"').firstMatch(tag)?.group(1);
+    final path = rid == null ? null : relTarget[rid];
+    final xml = path == null ? null : text(path);
+    if (xml == null || name.isEmpty) continue;
+    final rows = <List<String>>[];
+    for (final rm in RegExp(
+      r'<row\b[^>]*?(?:/>|>.*?</row>)',
+      dotAll: true,
+    ).allMatches(xml)) {
+      final row = <String>[];
+      for (final cm in RegExp(
+        r'<c\b[^>]*?(?:/>|>.*?</c>)',
+        dotAll: true,
+      ).allMatches(rm.group(0)!)) {
+        final cell = cm.group(0)!;
+        final open = RegExp(r'<c\b[^>]*?/?>').firstMatch(cell)!.group(0)!;
+        final ref = RegExp(r'\br="([A-Z]+)\d+"').firstMatch(open)?.group(1);
+        final ty = RegExp(r'\bt="([^"]*)"').firstMatch(open)?.group(1);
+        var v = '';
+        if (ty == 'inlineStr') {
+          final sb = StringBuffer();
+          for (final tm in RegExp(
+            r'<t\b[^>]*?>(.*?)</t>',
+            dotAll: true,
+          ).allMatches(cell)) {
+            sb.write(_mxUnesc(tm.group(1)!));
+          }
+          v = sb.toString();
+        } else {
+          final raw = RegExp(r'<v>(.*?)</v>', dotAll: true).firstMatch(cell);
+          v = raw == null ? '' : _mxUnesc(raw.group(1)!);
+          if (ty == 's') {
+            final i = int.tryParse(v);
+            v = (i != null && i >= 0 && i < shared.length) ? shared[i] : '';
+          } else if (ty == null || ty == 'n') {
+            final d = double.tryParse(v);
+            if (d != null && d == d.roundToDouble() && d.abs() < 1e15) {
+              v = d.toInt().toString();
+            }
+          }
+        }
+        if (ref != null) {
+          final idx = _colNum(ref) - 1;
+          while (row.length < idx) {
+            row.add('');
+          }
+        }
+        row.add(v.trim());
+      }
+      rows.add(row);
+    }
+    out[name] = rows;
+  }
+  return out;
+}
+
+// ملف xlsx بسيط (نصوص بس) من صفحات: اسم الصفحة -> صفوف
+List<int> mxBuildXlsx(Map<String, List<List<String>>> sheets) {
+  final arc = Archive();
+  void add(String name, String content) {
+    final b = utf8.encode(content);
+    arc.addFile(ArchiveFile(name, b.length, b));
+  }
+
+  final names = sheets.keys.toList();
+  add(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '${[for (var i = 1; i <= names.length; i++) '<Override PartName="/xl/worksheets/sheet$i.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'].join()}'
+        '</Types>',
+  );
+  add(
+    '_rels/.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>',
+  );
+  add(
+    'xl/workbook.xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+        '${[for (var i = 1; i <= names.length; i++) '<sheet name="${_mxEsc(names[i - 1]).replaceAll('"', '&quot;')}" sheetId="$i" r:id="rId$i"/>'].join()}'
+        '</sheets></workbook>',
+  );
+  add(
+    'xl/_rels/workbook.xml.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '${[for (var i = 1; i <= names.length; i++) '<Relationship Id="rId$i" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$i.xml"/>'].join()}'
+        '</Relationships>',
+  );
+  for (var i = 0; i < names.length; i++) {
+    final rows = sheets[names[i]]!;
+    final sb = StringBuffer(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>',
+    );
+    for (var r = 0; r < rows.length; r++) {
+      sb.write('<row r="${r + 1}">');
+      for (var c = 0; c < rows[r].length; c++) {
+        final v = rows[r][c];
+        if (v.isEmpty) continue;
+        sb.write(
+          '<c r="${_mxColName(c + 1)}${r + 1}" t="inlineStr"><is><t xml:space="preserve">${_mxEsc(v)}</t></is></c>',
+        );
+      }
+      sb.write('</row>');
+    }
+    sb.write('</sheetData></worksheet>');
+    add('xl/worksheets/sheet${i + 1}.xml', sb.toString());
+  }
+  return ZipEncoder().encode(arc) ?? <int>[];
+}
+
+// صفحات ملف التصدير: Machines (كل الماكينات + الممسوحة) و Units (أرقام الوحدات) و README
+Map<String, List<List<String>>> machinesExportSheets() {
+  final ign = loadIgnoredMachines();
+  final nums = numToTid.keys.toList()..sort();
+  return {
+    'Machines': [
+      [
+        'Order',
+        'TID',
+        'Unit_Row',
+        'Unit_Name',
+        'Merchant_ID',
+        'Status',
+        'Type',
+      ],
+      for (final n in nums)
+        if (terminals[numToTid[n]] != null)
+          [
+            '$n',
+            numToTid[n]!,
+            '${terminals[numToTid[n]]!.excelRow}',
+            terminals[numToTid[n]]!.unitName,
+            merchantIdOfRow(terminals[numToTid[n]]!.excelRow) ?? '',
+            machineStatus(numToTid[n]!, ign),
+            _extraTids.contains(numToTid[n]) ? 'added' : 'built-in',
+          ],
+      for (final e in _deletedTerms.entries)
+        [
+          '${e.value['o'] ?? ''}',
+          e.key,
+          '${e.value['row'] ?? ''}',
+          machineUnitLabel((e.value['row'] as num?)?.toInt() ?? 0),
+          merchantIdOfRow((e.value['row'] as num?)?.toInt() ?? 0) ?? '',
+          'deleted',
+          e.value['extra'] == true ? 'added' : 'built-in',
+        ],
+    ],
+    'Units': [
+      ['Unit_Row', 'Unit_Name', 'Merchant_ID'],
+      for (final e in rowNames.entries)
+        ['${e.key}', e.value, merchantIdOfRow(e.key) ?? ''],
+    ],
+    'README': [
+      [
+        'Machines: TID = رقم الترمنل (8 أرقام) | Unit_Row = رقم الوحدة من صفحة Units (أو اكتب اسم الوحدة في Unit_Name) | Status = active (نشطة) أو spare (احتياطي) أو off (واقفة) أو deleted (ممسوحة)',
+      ],
+      [
+        'الاستيراد بيعدّل الماكينات اللي في الملف بس. أي ماكينة مش مكتوبة في الملف بتفضل زي ما هي (مفيش مسح غير بكلمة deleted).',
+      ],
+      [
+        'Order و Merchant_ID و Type للعلم بس: الاستيراد مش بيغيّر رقم الماكينة، والـ Merchant ID بيتحدد من الوحدة.',
+      ],
+    ],
+  };
+}
+
+String? exportMachinesToExcel() {
+  try {
+    final bytes = mxBuildXlsx(machinesExportSheets());
+    if (bytes.isEmpty) return null;
+    final f = File(machinesXlsxPath);
+    f.parent.createSync(recursive: true);
+    f.writeAsBytesSync(bytes);
+    return f.path;
+  } catch (e) {
+    _dbg('machines export error: $e');
+    return null;
+  }
+}
+
+class MachineImportOp {
+  final String kind; // 'add' | 'update' | 'restore' | 'delete'
+  final String tid;
+  final int row;
+  final String status;
+  MachineImportOp(this.kind, this.tid, this.row, this.status);
+}
+
+class MachineImportPlan {
+  final List<MachineImportOp> ops = [];
+  final List<String> bad = [];
+  int same = 0;
+  int count(String k) => ops.where((o) => o.kind == k).length;
+}
+
+String? _mxStatus(String v) {
+  final s = _normAr(v.trim().toLowerCase());
+  if (s.isEmpty) return '';
+  if (RegExp(r'^(active|on|نشطه|نشطة|شغاله|شغالة)$').hasMatch(s)) {
+    return 'active';
+  }
+  if (RegExp(r'^(spare|احتياطي|احتياطى|yes)$').hasMatch(s)) return 'spare';
+  if (RegExp(r'^(off|واقفه|واقفة|معطله|معطلة|موقوفه)$').hasMatch(s)) {
+    return 'off';
+  }
+  if (RegExp(r'^(deleted|delete|ممسوحه|ممسوحة|امسح|مسح)$').hasMatch(s)) {
+    return 'deleted';
+  }
+  return null;
+}
+
+int? _mxRowOf(String rowCell, String nameCell) {
+  final r = int.tryParse(rowCell.trim());
+  if (r != null && rowNames.containsKey(r)) return r;
+  final n = _normAr(nameCell.trim());
+  if (n.isEmpty) return null;
+  for (final e in rowNames.entries) {
+    if (_normAr(e.value) == n) return e.key;
+  }
+  return null;
+}
+
+// خطة الاستيراد (من غير ما يتغيّر أي حاجة): بتتعرض على المستخدم الأول
+MachineImportPlan planMachinesImport(Map<String, List<List<String>>> sheets) {
+  final p = MachineImportPlan();
+  final ms = sheets['Machines'];
+  if (ms == null || ms.length < 2) {
+    p.bad.add('الملف مفيهوش صفحة Machines');
+    return p;
+  }
+  String c(List<String> r, int i) => i < r.length ? r[i].trim() : '';
+  final head = [for (final h in ms.first) h.trim().toLowerCase()];
+  int col(String n, int d) {
+    final i = head.indexOf(n.toLowerCase());
+    return i >= 0 ? i : d;
+  }
+
+  final cTid = col('TID', 1),
+      cRow = col('Unit_Row', 2),
+      cName = col('Unit_Name', 3),
+      cSt = col('Status', 5);
+  final ign = loadIgnoredMachines();
+  final seen = <String>{};
+  for (var i = 1; i < ms.length; i++) {
+    final r = ms[i];
+    final line = i + 1;
+    final rawTid = c(r, cTid).replaceAll(RegExp(r'\D'), '');
+    if (rawTid.isEmpty && c(r, cRow).isEmpty && c(r, cName).isEmpty) continue;
+    if (!RegExp(r'^\d{8}$').hasMatch(rawTid)) {
+      p.bad.add('سطر $line: رقم الترمنل لازم يكون 8 أرقام');
+      continue;
+    }
+    if (!seen.add(rawTid)) {
+      p.bad.add('سطر $line: الترمنل $rawTid متكرر في الملف');
+      continue;
+    }
+    final st = _mxStatus(c(r, cSt));
+    if (st == null) {
+      p.bad.add('سطر $line: الحالة "${c(r, cSt)}" مش مفهومة');
+      continue;
+    }
+    final cur = terminals[rawTid];
+    final row = _mxRowOf(c(r, cRow), c(r, cName));
+    if (st == 'deleted') {
+      if (cur == null) {
+        p.same++;
+      } else {
+        p.ops.add(MachineImportOp('delete', rawTid, cur.excelRow, st));
+      }
+      continue;
+    }
+    if (row == null) {
+      p.bad.add('سطر $line: الوحدة مش معروفة');
+      continue;
+    }
+    if (cur != null) {
+      final curSt = machineStatus(rawTid, ign);
+      final newSt = st.isEmpty ? curSt : st;
+      if (cur.excelRow == row && curSt == newSt) {
+        p.same++;
+      } else {
+        p.ops.add(MachineImportOp('update', rawTid, row, newSt));
+      }
+    } else if (_deletedTerms.containsKey(rawTid)) {
+      p.ops.add(
+        MachineImportOp('restore', rawTid, row, st.isEmpty ? 'active' : st),
+      );
+    } else {
+      p.ops.add(MachineImportOp('add', rawTid, row, st.isEmpty ? 'active' : st));
+    }
+  }
+  return p;
+}
+
+String _mxOpLine(MachineImportOp o) {
+  final u = machineUnitLabel(o.row);
+  final st = machineStatusAr(o.status);
+  return switch (o.kind) {
+    'add' => '➕ ${o.tid} → $u ($st)',
+    'restore' => '↩️ ${o.tid} → $u ($st)',
+    'delete' => '🗑 ${o.tid} (${machineUnitLabel(o.row)})',
+    _ => '✏️ ${o.tid} → $u ($st)',
+  };
+}
+
+List<String> machinesImportLines(MachineImportPlan p) => [
+  for (final o in p.ops) _mxOpLine(o),
+];
+
+void applyMachinesImport(MachineImportPlan p) {
+  for (final o in p.ops) {
+    switch (o.kind) {
+      case 'delete':
+        deleteTerminal(o.tid);
+      case 'restore':
+        restoreTerminal(o.tid);
+        final t = terminals[o.tid];
+        if (t != null && t.excelRow != o.row) {
+          saveTerminalOverride(o.tid, o.row, t.spare);
+        }
+        setMachineStatus(o.tid, o.status);
+      case 'add':
+        if (addManualTerminal(o.tid, o.row, spare: o.status == 'spare') !=
+            null) {
+          if (o.status == 'off') setMachineStatus(o.tid, 'off');
+        }
+      default:
+        final t = terminals[o.tid];
+        if (t == null) break;
+        if (t.excelRow != o.row) saveTerminalOverride(o.tid, o.row, t.spare);
+        setMachineStatus(o.tid, o.status);
+    }
+  }
+}
+
+// ───────── التعلّم التلقائي (لما الزرار يكون شغال بس) ─────────
+// ماكينة جديدة بتتسجل بس لو: وحدتها معروفة (Merchant ID / اسم)، ورقمها اتقرا واضح (ولو في أكتر من قراءة لازم يتكرر)،
+// ومفيش قراءتين مختلفتين بنفس القوة، ومش ممسوحة قبل كده، ومش بفرق رقم واحد عن ماكينة معروفة
+// (17 ماكينة من الـ 25 ليهم جار بفرق رقم واحد، فالحالة دي بتروح للمراجعة بدل ما تتسجل غلط).
+// أي ماكينة اتسجلت كده بتطلع «🆕» في الملاحظات وفي إدارة الماكينات لحد ما تأكدها.
+// v102: الماكينة المعروفة اللي الرقم ده بيفرق عنها في رقم واحد بس (نفس الطول، خانة واحدة مختلفة).
+// بتشمل كل الماكينات اللي في القايمة (الأصلية + اللي اتضافت + الاحتياطي + الواقفة)، ومش بتشمل الممسوحة.
+String? nearKnownTid(String tid) {
+  for (final k in terminals.keys) {
+    if (k.length != tid.length || k == tid) continue;
+    var d = 0;
+    for (var i = 0; i < k.length && d <= 1; i++) {
+      if (k[i] != tid[i]) d++;
+    }
+    if (d == 1) return k;
+  }
+  return null;
+}
+
+// آخر تنبيه «رقم قريب من ماكينة معروفة» (بيتصفّر مع كل discoverTerminal وبيتاخد في analyzeLines)
+String? lastNearTidNote;
+
+// v102: الحماية دي شغالة دايماً (الزرار مقفول أو مفتوح): رقم بيفرق رقم واحد عن ماكينة معروفة
+// ميتسجلش ماكينة جديدة، والإيصال بيروح للمراجعة بتنبيه
+bool _nearTidGuard(String tid) {
+  final k = nearKnownTid(tid);
+  if (k == null) return false;
+  final t = terminals[k]!;
+  lastNearTidNote =
+      '⚠️ رقم الماكينة على الإيصال $tid قريب من $k (${t.unitName} - ماكينة ${t.orderNum}) — راجع الماكينة';
+  _dbg('NEAR TID $tid ~ $k: مش هتتسجل ماكينة جديدة');
+  return true;
+}
+
+String? _discoverTerminalLearn(List<String> texts) {
+  final row = findUnitExtraIn(texts);
+  if (row == null || !rowNames.containsKey(row)) return null;
+  final counts = <String, int>{};
+  for (final t in texts) {
+    final d = _tidLabeledRaw(t);
+    if (d != null && RegExp(r'^\d{8}$').hasMatch(d) && !d.startsWith('00')) {
+      counts[d] = (counts[d] ?? 0) + 1;
+    }
+  }
+  if (counts.isEmpty) return null;
+  final ranked = counts.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  final tid = ranked.first.key;
+  if (terminals.containsKey(tid)) return tid;
+  if (ranked.length > 1 && ranked[0].value == ranked[1].value) return null;
+  if (_deletedTerms.containsKey(tid)) return null;
+  if (texts.length >= 2 && ranked.first.value < 2) return null;
+  if (_nearTidGuard(tid)) return null; // فرق رقم واحد عن ماكينة معروفة → مراجعة
+  final order = machineCount + 1;
+  terminals[tid] = TerminalInfo(order, row, rowNames[row]!);
+  numToTid[order] = tid;
+  _extraTids.add(tid);
+  _saveExtraTerminals();
+  final now = DateTime.now();
+  _learnedTids[tid] =
+      '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  _saveMachineMgrCfg();
+  _dbg('LEARNED TERMINAL $tid -> ${rowNames[row]} (ماكينة $order)');
+  return tid;
+}
+
 Future<void> prepareDefaultFiles() async {
   try {
     if (await Permission.manageExternalStorage.isGranted) {
+      migrateOldBaseDir(); // v102: نسخ فولدر all القديم لـ A2R@POS مرة واحدة
       await ensureDefaultFiles();
     }
   } catch (_) {}
   loadExtraTerminals();
   loadTerminalOverrides();
+  _loadMachineMgrCfg(); // v102: الماكينات الممسوحة + زرار التعلّم التلقائي
+}
+
+// ───────── v102: نقل فولدر التطبيق من all لـ A2R@POS (نسخ مرة واحدة، من غير مسح) ─────────
+// - بيشتغل لو A2R@POS مفيهوش .app_cfg.json ولا علامة النسخ، والفولدر القديم فيه ملفات التطبيق.
+// - بينسخ كل حاجة (الإعدادات، ignore.txt، extra_terminals.json، القوالب، output، الصور، الكاش)
+//   ما عدا الفولدرات المؤقتة .tmp و .tmp_m. أي ملف موجود في A2R@POS مبيتكتبش عليه.
+// - فولدر all القديم مبيتلمسش. أي مسار محفوظ في الإعدادات بيبدأ بـ all بيتغير لـ A2R@POS.
+const String _migratedMark = '.migrated_from_all';
+bool _migrationDone = false;
+
+bool _isOldAppDir(String dir) {
+  for (final n in const [
+    '.app_cfg.json',
+    'ignore.txt',
+    'extra_terminals.json',
+    'output',
+    'raw_images',
+  ]) {
+    if (FileSystemEntity.typeSync('$dir/$n') != FileSystemEntityType.notFound) {
+      return true;
+    }
+  }
+  try {
+    for (final e in Directory(dir).listSync().whereType<File>()) {
+      final n = baseName(e.path).toLowerCase();
+      if (n.endsWith('.xlsx') && n.contains('00')) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// بيغيّر أي مسار بيبدأ بالفولدر القديم (بالظبط أو بعده /) للفولدر الجديد. باقي المسارات زي ما هي.
+dynamic rebaseOldPaths(dynamic v, String from, String to) {
+  if (v is String) {
+    if (v == from) return to;
+    if (v.startsWith('$from/')) return to + v.substring(from.length);
+    return v;
+  }
+  if (v is List) return [for (final e in v) rebaseOldPaths(e, from, to)];
+  if (v is Map) {
+    return <String, dynamic>{
+      for (final e in v.entries) e.key.toString(): rebaseOldPaths(e.value, from, to),
+    };
+  }
+  return v;
+}
+
+int _copyTreeNoOverwrite(Directory src, String dst) {
+  var n = 0;
+  Directory(dst).createSync(recursive: true);
+  for (final e in src.listSync(followLinks: false)) {
+    final name = baseName(e.path);
+    final target = '$dst/$name';
+    if (e is Directory) {
+      if (name == '.tmp' || name == '.tmp_m') continue; // مؤقت
+      n += _copyTreeNoOverwrite(e, target);
+    } else if (e is File) {
+      if (FileSystemEntity.typeSync(target) != FileSystemEntityType.notFound) {
+        continue; // موجود في الجديد: منكتبش عليه
+      }
+      try {
+        e.copySync(target);
+        n++;
+      } catch (err) {
+        _dbg('migrate copy error $target: $err');
+      }
+    }
+  }
+  return n;
+}
+
+// بترجع عدد الملفات اللي اتنسخت (أو -1 لو مكانش في نسخ)
+int migrateOldBaseDir({String? from, String? to}) {
+  final src = from ?? oldBaseDir;
+  final dst = to ?? baseDir;
+  if (from == null && to == null) {
+    if (_migrationDone) return -1;
+    _migrationDone = true;
+  }
+  try {
+    if (src == dst) return -1;
+    if (File('$dst/$_migratedMark').existsSync()) return -1;
+    if (File('$dst/.app_cfg.json').existsSync()) return -1;
+    if (!Directory(src).existsSync() || !_isOldAppDir(src)) return -1;
+    final n = _copyTreeNoOverwrite(Directory(src), dst);
+    // الإعدادات: المسارات اللي جوه الفولدر القديم تبقى جوه الجديد
+    final cf = File('$dst/.app_cfg.json');
+    if (cf.existsSync()) {
+      try {
+        final m = jsonDecode(cf.readAsStringSync());
+        if (m is Map) {
+          cf.writeAsStringSync(jsonEncode(rebaseOldPaths(m, src, dst)));
+        }
+      } catch (err) {
+        _dbg('migrate cfg error: $err');
+      }
+    }
+    File('$dst/$_migratedMark').writeAsStringSync(
+      'copied $n files from $src at ${DateTime.now().toIso8601String()}\n',
+    );
+    _dbg('MIGRATED $n files: $src -> $dst');
+    return n;
+  } catch (e) {
+    _dbg('migrate error: $e');
+    return -1;
+  }
 }
 
 Future<void> ensureDefaultFiles() async {
@@ -4858,6 +5611,7 @@ class Analysis {
   int? txn; // عدد معاملات الباتش (من إيصال الإقفال)
   List<double> cands = <double>[]; // مبالغ مقترحة من نفس الإيصال (الأرجح الأول)
   String? multiNote; // v97: "اتجمع باتشين: 394 + 395" أو تنبيه ماكينتين مختلفتين
+  String? nearNote; // v102: رقم الماكينة قريب من ماكينة معروفة (فرق رقم واحد)
   Analysis(
     this.tid,
     this.how,
@@ -4982,6 +5736,7 @@ Analysis analyzeLines(List<OcrLine> all) {
   final date = findDateIn(allTexts);
   var tid = findTerminalIn(allTexts);
   var how = 'terminal';
+  String? nearNote; // v102: رقم قريب من ماكينة معروفة
   int? row;
   String? name;
   if (tid == null) {
@@ -4991,6 +5746,7 @@ Analysis analyzeLines(List<OcrLine> all) {
     if (tid == null) {
       tid = discoverTerminal(allTexts); // ماكينة جديدة لوحدة معروفة
       if (tid != null) how = 'new-terminal';
+      nearNote = lastNearTidNote;
     }
   }
   if (tid != null) {
@@ -5036,6 +5792,7 @@ Analysis analyzeLines(List<OcrLine> all) {
   }
   final result = Analysis(tid, how, row, name, total, ok, batches, date);
   result.multiNote = multiNote;
+  result.nearNote = nearNote;
   result.debug = (bridged ? 'split=bridged\n' : '') + dbg.toString();
   result.cands = candidateAmounts(allTexts);
   result.txn = (txns.isNotEmpty && txns.every((e) => e != null))
@@ -5132,7 +5889,8 @@ Future<List<File>> extractPdfPages(File pdf) async {
 
 // ───────────────────── مسارات المجلدات ─────────────────────
 const String root = '/storage/emulated/0';
-final String baseDir = '$root/all';
+final String baseDir = '$root/A2R@POS'; // v102: كان '$root/all'
+final String oldBaseDir = '$root/all'; // الفولدر القديم: بيتنسخ منه مرة واحدة وبيفضل زي ما هو
 final String rawImagesDir = '$baseDir/raw_images';
 String outputDir = '$baseDir/output'; // ممكن المستخدم يغيّره من الشاشة
 final String defaultOutputDir = '$baseDir/output';
@@ -6525,7 +7283,9 @@ bool _savedScanFile(String p) {
   try {
     if (p.split(Platform.pathSeparator).contains('..')) return false;
     if (!p.startsWith('$baseDir/.manual_scans/') &&
-        !p.startsWith('$baseDir/.scans/'))
+        !p.startsWith('$baseDir/.scans/') &&
+        !p.startsWith('$oldBaseDir/.manual_scans/') &&
+        !p.startsWith('$oldBaseDir/.scans/'))
       return false;
     if (FileSystemEntity.typeSync(p, followLinks: false) !=
         FileSystemEntityType.file)
@@ -7787,6 +8547,7 @@ class ReceiptItem {
   List<double> cands =
       <double>[]; // مبالغ مقترحة من الإيصال (للاختيار في المراجعة)
   String? multiNote; // v97: كذا باتش في نفس الصورة
+  String? nearNote; // v102: رقم الماكينة قريب من ماكينة معروفة
 
   ReceiptItem({
     required this.path,
@@ -7848,6 +8609,7 @@ class ReceiptItem {
     'nobc': missingBatchClosed,
     'cands': cands,
     if (multiNote != null) 'mn': multiNote,
+    if (nearNote != null) 'nn': nearNote,
   };
 
   static ReceiptItem fromJson(Map m) {
@@ -7888,6 +8650,7 @@ class ReceiptItem {
         .map((e) => (e as num).toDouble())
         .toList();
     it.multiNote = m['mn'] as String?;
+    it.nearNote = m['nn'] as String?;
     return it;
   }
 
@@ -11371,6 +12134,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       item.txn = a.txn;
       item.cands = a.cands;
       item.multiNote = a.multiNote;
+      item.nearNote = a.nearNote;
       item.reprintSummary = hasReprint;
       item.missingBatchClosed = !hasBatchClosed;
       if (item.key.isNotEmpty) {
@@ -11708,7 +12472,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (holdXlsx) {
       xlsxLine = '• ⏸️ الإكسيل لسه ما اتعملش.';
     } else if (tpl == null) {
-      xlsxLine = '⚠️ قالب "الاسكندريه 00.xlsx" مش موجود في فولدر all (ولا مضاف للتطبيق)، فمتعملش إكسيل.';
+      xlsxLine = '⚠️ قالب "الاسكندريه 00.xlsx" مش موجود في فولدر A2R@POS (ولا مضاف للتطبيق)، فمتعملش إكسيل.';
     } else {
       try {
         final outBytes = fillTemplate(tpl, unitTotals, unitCounts);
@@ -12517,6 +13281,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
         if (r.batches.length > 1) flags.add('${r.batches.length} باتشات');
         if (r.multiNote != null) flags.add(r.multiNote!);
+        if (r.nearNote != null) flags.add(r.nearNote!);
         if (r.alt != null)
           flags.add('قراءة تانية: ${r.alt!.toStringAsFixed(2)}');
         if (r.reprintSummary) flags.add('تحذير: REPRINT أو SUMMARY');
@@ -13327,6 +14092,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             item.txn = a.txn;
             item.cands = a.cands;
             item.multiNote = a.multiNote;
+            item.nearNote = a.nearNote;
 
             _cachePut(key, {
               ..._receiptToCache(item, workPath != f.path ? rotDeg : null),
@@ -13519,7 +14285,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       final free = <int>[];
       for (var n = 1; n <= machineCount; n++) {
-        if (terminals[numToTid[n]!]!.excelRow == r.row &&
+        if (numToTid[n] != null &&
+            terminals[numToTid[n]!]?.excelRow == r.row &&
             !taken.containsKey(n)) {
           free.add(n);
         }
@@ -13563,6 +14330,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           r.dateMain = mainDate;
         }
       }
+      if (r.nearNote != null) warnings.add('$nm: ${r.nearNote}');
       if (r.row != null && r.amount > 0) {
         if (!r.ok)
           warnings.add(
@@ -13571,6 +14339,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (r.alt != null) {
           warnings.add(
             '$nm: القراءة التانية للمبلغ ${r.alt!.toStringAsFixed(2)} مختلفة عن ${r.amount.toStringAsFixed(2)} - راجع الصورة',
+          );
+        }
+        if (autoLearnMachines &&
+            r.tid != null &&
+            isLearnedTerminal(r.tid!)) {
+          warnings.add(
+            '$nm: 🆕 ماكينة جديدة اتسجلت لوحدها: ${r.tid} → ${r.unitName} (ماكينة ${r.orderNum}) - راجعها في إدارة الماكينات',
           );
         }
         if (r.how == 'extra-batch') {
@@ -23324,17 +24099,6 @@ class MachinesManagerPage extends StatefulWidget {
 class _MachinesManagerPageState extends State<MachinesManagerPage> {
   late Set<int> ignored = loadIgnoredMachines();
 
-  void _toggleIgnore(int orderNum, bool active) {
-    setState(() {
-      if (active) {
-        ignored.remove(orderNum);
-      } else {
-        ignored.add(orderNum);
-      }
-      saveIgnoredMachines(ignored);
-    });
-  }
-
   Future<void> _editMachine(String tid) async {
     final cur = terminals[tid];
     if (cur == null) return;
@@ -23472,6 +24236,8 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
   @override
   Widget build(BuildContext context) {
     final nums = numToTid.keys.toList()..sort();
+    final fileOff = ignoreFileMachines();
+    final deleted = deletedTerminals.entries.toList();
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 54,
@@ -23482,57 +24248,420 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
             icon: const Icon(Icons.add_circle_outline),
             onPressed: _addMachine,
           ),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'export') _export();
+              if (v == 'import') _import();
+              if (v == 'restoreAll') _restoreAll();
+            },
+            itemBuilder: (c) => [
+              PopupMenuItem(
+                value: 'export',
+                child: w.Text(
+                  _l(context, '📤 تصدير الماكينات لـ Excel', '📤 Export machines to Excel'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'import',
+                child: w.Text(
+                  _l(context, '📥 استيراد الماكينات من Excel', '📥 Import machines from Excel'),
+                ),
+              ),
+              if (deleted.isNotEmpty)
+                PopupMenuItem(
+                  value: 'restoreAll',
+                  child: w.Text(
+                    _l(
+                      context,
+                      '↩️ رجّع كل الماكينات الممسوحة (${deleted.length})',
+                      '↩️ Restore all deleted machines (${deleted.length})',
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
-      body: ListView.separated(
-        itemCount: nums.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (c, i) {
-          final n = nums[i];
-          final tid = numToTid[n]!;
-          final info = terminals[tid]!;
-          final isIgnored = ignored.contains(n);
-          return ListTile(
-            dense: true,
-            leading: CircleAvatar(
-              radius: 16,
-              backgroundColor: _unitColor(info.excelRow).withAlpha(40),
-              child: w.Text(
-                '$n',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: _unitColor(info.excelRow),
-                ),
-              ),
-            ),
+      body: ListView(
+        children: [
+          SwitchListTile(
             title: w.Text(
-              '${info.unitName}${info.spare ? ' (احتياطي)' : ''}',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                decoration: isIgnored ? TextDecoration.lineThrough : null,
+              _l(
+                context,
+                'تعلّم الماكينات الجديدة من الإيصالات تلقائياً',
+                'Learn new machines from receipts automatically',
               ),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             subtitle: w.Text(
-              'TID: $tid${isIgnored ? ' • معطّلة (لا تُحسب ناقصة)' : ''}',
+              autoLearnMachines
+                  ? _l(
+                      context,
+                      'شغال: ماكينة جديدة لوحدة معروفة بتتسجل لوحدها وبتطلع 🆕 في الملاحظات لحد ما تأكدها. مش بتتسجل لو رقمها بيفرق رقم واحد عن ماكينة موجودة.',
+                      'On: a new machine of a known unit is added and marked 🆕 until you confirm it. Never added if it differs by one digit from a known machine.',
+                    )
+                  : _l(
+                      context,
+                      'مقفول: التطبيق شغال زي ما هو بالظبط.',
+                      'Off: the app works exactly as before.',
+                    ),
             ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: _l(context, 'تعديل الوحدة', 'Edit unit'),
-                  icon: const Icon(Icons.edit_outlined, size: 20),
-                  onPressed: () => _editMachine(tid),
+            value: autoLearnMachines,
+            onChanged: (v) => setState(() => setAutoLearnMachines(v)),
+          ),
+          const Divider(height: 1),
+          for (final n in nums)
+            if (terminals[numToTid[n]] != null) _machineTile(n, fileOff),
+          if (deleted.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: w.Text(
+                _l(
+                  context,
+                  'الماكينات الممسوحة (${deleted.length})',
+                  'Deleted machines (${deleted.length})',
                 ),
-                Switch(
-                  value: !isIgnored,
-                  onChanged: (v) => _toggleIgnore(n, v),
-                ),
-              ],
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
-          );
+            for (final e in deleted)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.delete_outline),
+                title: w.Text(
+                  machineUnitLabel((e.value['row'] as num?)?.toInt() ?? 0),
+                  style: const TextStyle(
+                    decoration: TextDecoration.lineThrough,
+                  ),
+                ),
+                subtitle: w.Text('TID: ${e.key}'),
+                trailing: TextButton(
+                  onPressed: () => _restore(e.key),
+                  child: w.Text(_l(context, 'رجّعها', 'Restore')),
+                ),
+              ),
+          ],
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _machineTile(int n, Set<int> fileOff) {
+    final tid = numToTid[n]!;
+    final info = terminals[tid]!;
+    final st = machineStatus(tid, ignored);
+    final learned = isLearnedTerminal(tid);
+    final stColor = switch (st) {
+      'active' => Colors.green,
+      'spare' => Colors.blue,
+      _ => Colors.grey,
+    };
+    final mid = merchantIdOfRow(info.excelRow);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          dense: true,
+          onTap: () => _editMachine(tid),
+          leading: CircleAvatar(
+            radius: 16,
+            backgroundColor: _unitColor(info.excelRow).withAlpha(40),
+            child: w.Text(
+              '$n',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: _unitColor(info.excelRow),
+              ),
+            ),
+          ),
+          title: w.Text(
+            '${learned ? '🆕 ' : ''}${info.unitName}',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              decoration: st == 'off' ? TextDecoration.lineThrough : null,
+            ),
+          ),
+          subtitle: w.Text(
+            [
+              'TID: $tid',
+              if (mid != null) 'Merchant: $mid',
+              if (isExtraTerminal(tid))
+                learned
+                    ? _l(context, 'اتسجلت لوحدها — اتأكد منها', 'Auto-learned — please check')
+                    : _l(context, 'مضافة', 'Added'),
+              if (st == 'off' && fileOff.contains(n))
+                _l(context, 'واقفة من ملف ignore.txt', 'Off from ignore.txt'),
+            ].join(' • '),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: stColor.withAlpha(35),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: w.Text(
+                  _l(
+                    context,
+                    machineStatusAr(st),
+                    switch (st) {
+                      'active' => 'Active',
+                      'spare' => 'Spare',
+                      _ => 'Off',
+                    },
+                  ),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: stColor,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              PopupMenuButton<String>(
+                onSelected: (v) => _onMachineMenu(tid, v),
+                itemBuilder: (c) => [
+                  CheckedPopupMenuItem(
+                    value: 'st:active',
+                    checked: st == 'active',
+                    child: w.Text(_l(context, 'نشطة', 'Active')),
+                  ),
+                  CheckedPopupMenuItem(
+                    value: 'st:spare',
+                    checked: st == 'spare',
+                    child: w.Text(
+                      _l(context, 'احتياطي (مبتتحسبش ناقصة)', 'Spare (never missing)'),
+                    ),
+                  ),
+                  CheckedPopupMenuItem(
+                    value: 'st:off',
+                    checked: st == 'off',
+                    child: w.Text(
+                      _l(context, 'واقفة (مبتتحسبش ناقصة)', 'Off (never missing)'),
+                    ),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: w.Text(
+                      _l(context, 'نقل لوحدة تانية / تعديل', 'Move to another unit / edit'),
+                    ),
+                  ),
+                  if (learned)
+                    PopupMenuItem(
+                      value: 'confirm',
+                      child: w.Text(
+                        _l(context, '✅ تمام، دي ماكينة صح', '✅ OK, this machine is correct'),
+                      ),
+                    ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: w.Text(
+                      _l(context, '🗑 امسح الماكينة', '🗑 Delete machine'),
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+      ],
+    );
+  }
+
+  void _snack(String m, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: w.Text(m), action: action),
+    );
+  }
+
+  Future<void> _onMachineMenu(String tid, String v) async {
+    if (v.startsWith('st:')) {
+      final st = v.substring(3);
+      setMachineStatus(tid, st);
+      setState(() => ignored = loadIgnoredMachines());
+      final n = terminals[tid]?.orderNum;
+      if (st != 'off' && n != null && ignored.contains(n)) {
+        _snack(
+          'الماكينة دي واقفة من ملف ignore.txt في فولدر A2R@POS — امسح رقمها ($n) من الملف عشان تشتغل.',
+        );
+      }
+      return;
+    }
+    if (v == 'edit') return _editMachine(tid);
+    if (v == 'confirm') {
+      setState(() => confirmLearnedTerminal(tid));
+      return;
+    }
+    if (v == 'delete') {
+      final info = terminals[tid];
+      if (info == null) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: w.Text('امسح ${machineLabel(info.orderNum, info.unitName)}؟'),
+          content: w.Text(
+            'TID: $tid\n\nالماكينة هتتشال من القايمة ومش هتتسجل تاني لوحدها من الإيصالات. '
+            'تقدر ترجّعها في أي وقت من «الماكينات الممسوحة» تحت.\n\n'
+            'لو ليها إيصالات في التقفيل الحالي، اعمل فحص جديد بعد المسح.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('امسح'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      deleteTerminal(tid);
+      setState(() => ignored = loadIgnoredMachines());
+      _snack(
+        '🗑 اتمسحت الماكينة $tid',
+        action: SnackBarAction(
+          label: 'رجّعها',
+          onPressed: () => _restore(tid),
+        ),
+      );
+    }
+  }
+
+  void _restore(String tid) {
+    final n = restoreTerminal(tid);
+    if (!mounted) return;
+    setState(() => ignored = loadIgnoredMachines());
+    if (n != null) _snack('↩️ رجعت الماكينة $tid (ماكينة $n)');
+  }
+
+  Future<void> _restoreAll() async {
+    final all = deletedTerminalTids.toList();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: w.Text('ترجّع ${all.length} ماكينة ممسوحة؟'),
+        content: w.Text(all.join('\n')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('رجّعهم'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    for (final t in all) {
+      restoreTerminal(t);
+    }
+    if (!mounted) return;
+    setState(() => ignored = loadIgnoredMachines());
+    _snack('↩️ رجعت ${all.length} ماكينة');
+  }
+
+  Future<void> _export() async {
+    final p = exportMachinesToExcel();
+    if (p == null) {
+      _snack('مقدرتش أعمل الملف. اتأكد من إذن الملفات.');
+      return;
+    }
+    _snack(
+      '📤 اتحفظ: $p',
+      action: SnackBarAction(
+        label: 'مشاركة',
+        onPressed: () {
+          Share.shareXFiles([XFile(p)], text: 'ماكينات A2R POS2');
         },
       ),
     );
+  }
+
+  Future<void> _import() async {
+    final f = File(machinesXlsxPath);
+    if (!f.existsSync()) {
+      _snack(
+        'حط ملف A2R_Machines.xlsx في فولدر A2R@POS ($baseDir) الأول. تقدر تعمله بـ «تصدير» وتعدّل فيه.',
+      );
+      return;
+    }
+    MachineImportPlan plan;
+    try {
+      plan = planMachinesImport(mxReadXlsx(f.readAsBytesSync()));
+    } catch (e) {
+      _snack('الملف مش مقروء: ${e.toString().split('\n').first}');
+      return;
+    }
+    if (!mounted) return;
+    final lines = machinesImportLines(plan);
+    if (plan.ops.isEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('مفيش حاجة هتتغير'),
+          content: w.Text(
+            [
+              'ماكينات زي ما هي: ${plan.same}',
+              if (plan.bad.isNotEmpty) '\nسطور اتجاهلت:',
+              ...plan.bad.take(15),
+            ].join('\n'),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('تمام'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('استيراد الماكينات؟'),
+        content: SingleChildScrollView(
+          child: w.Text(
+            [
+              'إضافة: ${plan.count('add')} • تعديل: ${plan.count('update')} • رجوع: ${plan.count('restore')} • مسح: ${plan.count('delete')} • زي ما هي: ${plan.same}',
+              '',
+              ...lines.take(30),
+              if (lines.length > 30) '... و${lines.length - 30} تانيين',
+              if (plan.bad.isNotEmpty) '\nسطور هتتجاهل (${plan.bad.length}):',
+              ...plan.bad.take(15),
+              '',
+              'أي ماكينة مش مكتوبة في الملف هتفضل زي ما هي.',
+            ].join('\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('استورد'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    applyMachinesImport(plan);
+    if (!mounted) return;
+    setState(() => ignored = loadIgnoredMachines());
+    _snack('📥 اتستورد: ${plan.ops.length} تغيير');
   }
 }
