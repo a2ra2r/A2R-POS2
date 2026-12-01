@@ -1338,7 +1338,11 @@ class AppSettings extends ChangeNotifier with WidgetsBindingObserver {
           : (t == 'light' ? ThemeMode.light : ThemeMode.system);
       final l = p.getString('lang');
       langCode = (l == 'ar' || l == 'en') ? l : null;
-      final sd = p.getInt('seed') ?? kDefaultSeed;
+      var sd = p.getInt('theme_pal');
+      if (sd == null) {
+        sd = migrateOldSeed(p.getInt('seed'));
+        await p.setInt('theme_pal', sd);
+      }
       seedIndex = (sd >= 0 && sd < kSeeds.length) ? sd : kDefaultSeed;
     } catch (_) {}
     WidgetsBinding.instance.addObserver(this);
@@ -1377,7 +1381,7 @@ class AppSettings extends ChangeNotifier with WidgetsBindingObserver {
   void setSeed(int i) {
     seedIndex = i;
     try {
-      _prefs?.setInt('seed', i);
+      _prefs?.setInt('theme_pal', i);
     } catch (_) {}
     notifyListeners();
   }
@@ -1391,36 +1395,60 @@ class AppSettings extends ChangeNotifier with WidgetsBindingObserver {
 
 final AppSettings appSettings = AppSettings();
 
-// لون هوية التطبيق (A2R): أزرق ملكي. بيتضاف في آخر القايمة علشان اللي اختار لون قبل كده يفضل لونه.
-const Color kBrandSeed = Color(0xFF2B59C3);
-const int kDefaultSeed = 6; // مكان kBrandSeed في kSeeds
-const List<Color> kSeeds = [
-  Colors.teal,
-  Colors.blue,
-  Colors.indigo,
-  Colors.green,
-  Colors.orange,
-  Colors.purple,
-  kBrandSeed,
+// ───────── الثيمات: نفس ألوان A2R SYSTEM (الكونسول الجديد) — 10 ألوان × (فاتح / داكن) = 20 ثيم ─────────
+// الافتراضي: ذهبي رملي. «ياقوتي» بقى «أحمر» صريح. الذهبي في الفاتح أغمق سنة (8E6E2C) علشان الكلام الأبيض على الزراير يتقري. الفاتح/الداكن بيتحدد من «المظهر» (تلقائي/فاتح/داكن).
+class A2RPal {
+  final Color bg, card, sub, text, muted, acc, accHover, onAcc, line, bad, acc2;
+  const A2RPal({
+    required this.bg,
+    required this.card,
+    required this.sub,
+    required this.text,
+    required this.muted,
+    required this.acc,
+    required this.accHover,
+    required this.onAcc,
+    required this.line,
+    required this.bad,
+    required this.acc2,
+  });
+}
+
+const int kDefaultSeed = 0; // ذهبي رملي
+const List<String> kThemeKeys = ['sand', 'graphite', 'sage', 'lav', 'red', 'blue', 'emerald', 'navy', 'burgundy', 'flat'];
+const List<A2RPal> kPalDark = [
+  A2RPal(bg: Color(0xFF17150F), card: Color(0xFF221F19), sub: Color(0xFF1C1A15), text: Color(0xFFEFE9DC), muted: Color(0xFFA39A87), acc: Color(0xFFD4B56C), accHover: Color(0xFFC6A65B), onAcc: Color(0xFF1A160E), line: Color(0xFF2A2822), bad: Color(0xFFE8938C), acc2: Color(0xFF7FBFB0)),
+  A2RPal(bg: Color(0xFF131416), card: Color(0xFF1E2023), sub: Color(0xFF18191C), text: Color(0xFFECEEF1), muted: Color(0xFF9A9FA6), acc: Color(0xFFC9D1DA), accHover: Color(0xFFB6BFC9), onAcc: Color(0xFF15171A), line: Color(0xFF262729), bad: Color(0xFFE8938C), acc2: Color(0xFFD4B56C)),
+  A2RPal(bg: Color(0xFF131918), card: Color(0xFF1D2524), sub: Color(0xFF171E1D), text: Color(0xFFE4EBE8), muted: Color(0xFF93A39D), acc: Color(0xFF8CC2B2), accHover: Color(0xFF7AB3A2), onAcc: Color(0xFF0F1A17), line: Color(0xFF262B2A), bad: Color(0xFFE78F8F), acc2: Color(0xFFD9B66E)),
+  A2RPal(bg: Color(0xFF151724), card: Color(0xFF1F2232), sub: Color(0xFF191B2A), text: Color(0xFFE6E8F2), muted: Color(0xFF9AA0B8), acc: Color(0xFF98A6E6), accHover: Color(0xFF8796D9), onAcc: Color(0xFF151826), line: Color(0xFF282A36), bad: Color(0xFFEB8C98), acc2: Color(0xFF7FC4B8)),
+  A2RPal(bg: Color(0xFF181012), card: Color(0xFF241A1C), sub: Color(0xFF1E1517), text: Color(0xFFF0E6E7), muted: Color(0xFFA8949A), acc: Color(0xFFE53935), accHover: Color(0xFFD32F2F), onAcc: Color(0xFFFFFFFF), line: Color(0xFF2A2325), bad: Color(0xFFF2A07C), acc2: Color(0xFFD4B56C)),
+  A2RPal(bg: Color(0xFF10141A), card: Color(0xFF1A2029), sub: Color(0xFF151A22), text: Color(0xFFE6ECF3), muted: Color(0xFF8E9AAB), acc: Color(0xFF6FA3E8), accHover: Color(0xFF5A90D8), onAcc: Color(0xFF0C1420), line: Color(0xFF23272C), bad: Color(0xFFE8938C), acc2: Color(0xFFD4B56C)),
+  A2RPal(bg: Color(0xFF0F1512), card: Color(0xFF18211D), sub: Color(0xFF141C18), text: Color(0xFFE3EEE8), muted: Color(0xFF8FA59A), acc: Color(0xFF5FC49A), accHover: Color(0xFF4DB088), onAcc: Color(0xFF0B1811), line: Color(0xFF222825), bad: Color(0xFFE8938C), acc2: Color(0xFFD4B56C)),
+  A2RPal(bg: Color(0xFF0E1321), card: Color(0xFF18203A), sub: Color(0xFF131A2C), text: Color(0xFFEAEDF5), muted: Color(0xFF97A0B8), acc: Color(0xFFD4B56C), accHover: Color(0xFFC6A65B), onAcc: Color(0xFF141007), line: Color(0xFF212633), bad: Color(0xFFE8938C), acc2: Color(0xFF7FBFB0)),
+  A2RPal(bg: Color(0xFF170E12), card: Color(0xFF25181E), sub: Color(0xFF1E1418), text: Color(0xFFF1E7EA), muted: Color(0xFFAA949C), acc: Color(0xFFD4B56C), accHover: Color(0xFFC6A65B), onAcc: Color(0xFF1A1209), line: Color(0xFF2A2125), bad: Color(0xFFF2A07C), acc2: Color(0xFFE0A3B4)),
+  A2RPal(bg: Color(0xFF17150F), card: Color(0xFF1C1A15), sub: Color(0xFF1C1A15), text: Color(0xFFEFE9DC), muted: Color(0xFFA39A87), acc: Color(0xFFD4B56C), accHover: Color(0xFFC6A65B), onAcc: Color(0xFF1A160E), line: Color(0xFF373631), bad: Color(0xFFE8938C), acc2: Color(0xFF7FBFB0)),
 ];
-const List<String> kSeedNamesAr = [
-  'تيل',
-  'أزرق',
-  'نيلي',
-  'أخضر',
-  'برتقالي',
-  'بنفسجي',
-  'A2R (الهوية)',
+const List<A2RPal> kPalLight = [
+  A2RPal(bg: Color(0xFFF3EFE7), card: Color(0xFFFBF9F5), sub: Color(0xFFF7F4EE), text: Color(0xFF2E2A22), muted: Color(0xFF7A7262), acc: Color(0xFF8E6E2C), accHover: Color(0xFF7A5E25), onAcc: Color(0xFFFFFFFF), line: Color(0xFFDED7CA), bad: Color(0xFFC0605A), acc2: Color(0xFF3C8A7A)),
+  A2RPal(bg: Color(0xFFEFF0F2), card: Color(0xFFFCFCFD), sub: Color(0xFFF5F6F7), text: Color(0xFF202326), muted: Color(0xFF686D74), acc: Color(0xFF4F5964), accHover: Color(0xFF434C56), onAcc: Color(0xFFFFFFFF), line: Color(0xFFCFD1D4), bad: Color(0xFFC0605A), acc2: Color(0xFFA7843A)),
+  A2RPal(bg: Color(0xFFEEF2F0), card: Color(0xFFFAFCFB), sub: Color(0xFFF4F7F6), text: Color(0xFF22302C), muted: Color(0xFF66756F), acc: Color(0xFF4F8576), accHover: Color(0xFF43725F), onAcc: Color(0xFFFFFFFF), line: Color(0xFFD2DAD6), bad: Color(0xFFC45F5F), acc2: Color(0xFFA27A2E)),
+  A2RPal(bg: Color(0xFFEEF0F7), card: Color(0xFFFBFBFE), sub: Color(0xFFF5F5FB), text: Color(0xFF262B3F), muted: Color(0xFF6A7088), acc: Color(0xFF6476C4), accHover: Color(0xFF5466B3), onAcc: Color(0xFFFFFFFF), line: Color(0xFFD5D8E4), bad: Color(0xFFC85B6B), acc2: Color(0xFF2F8576)),
+  A2RPal(bg: Color(0xFFF5EEEE), card: Color(0xFFFCF8F8), sub: Color(0xFFF8F2F2), text: Color(0xFF2F2224), muted: Color(0xFF7D6A6D), acc: Color(0xFFD32F2F), accHover: Color(0xFFB71C1C), onAcc: Color(0xFFFFFFFF), line: Color(0xFFE1D0D2), bad: Color(0xFFC46A2F), acc2: Color(0xFF3C8A7A)),
+  A2RPal(bg: Color(0xFFEDF1F6), card: Color(0xFFFAFBFD), sub: Color(0xFFF4F6FA), text: Color(0xFF1F2733), muted: Color(0xFF66707E), acc: Color(0xFF2F6DB8), accHover: Color(0xFF285FA3), onAcc: Color(0xFFFFFFFF), line: Color(0xFFCDD6E2), bad: Color(0xFFC0605A), acc2: Color(0xFFA7843A)),
+  A2RPal(bg: Color(0xFFEDF3EF), card: Color(0xFFFAFCFB), sub: Color(0xFFF3F7F4), text: Color(0xFF1F2C26), muted: Color(0xFF62736A), acc: Color(0xFF23805C), accHover: Color(0xFF1D6E4F), onAcc: Color(0xFFFFFFFF), line: Color(0xFFCDDCD4), bad: Color(0xFFC0605A), acc2: Color(0xFFA7843A)),
+  A2RPal(bg: Color(0xFFEDF0F6), card: Color(0xFFFBFBFD), sub: Color(0xFFF4F5F9), text: Color(0xFF1C2236), muted: Color(0xFF666D84), acc: Color(0xFF8E6E2C), accHover: Color(0xFF7A5E25), onAcc: Color(0xFFFFFFFF), line: Color(0xFFCCD1DD), bad: Color(0xFFC0605A), acc2: Color(0xFF2E4A8A)),
+  A2RPal(bg: Color(0xFFF5EEEF), card: Color(0xFFFCF8F9), sub: Color(0xFFF8F2F3), text: Color(0xFF2E2125), muted: Color(0xFF7B6A6F), acc: Color(0xFF8E6E2C), accHover: Color(0xFF7A5E25), onAcc: Color(0xFFFFFFFF), line: Color(0xFFDFCED2), bad: Color(0xFFC0605A), acc2: Color(0xFF8A3A52)),
+  A2RPal(bg: Color(0xFFF3EFE7), card: Color(0xFFFFFFFF), sub: Color(0xFFF7F4EE), text: Color(0xFF2E2A22), muted: Color(0xFF7A7262), acc: Color(0xFF8E6E2C), accHover: Color(0xFF7A5E25), onAcc: Color(0xFFFFFFFF), line: Color(0xFFD0C8B8), bad: Color(0xFFC0605A), acc2: Color(0xFF3C8A7A)),
 ];
-const List<String> kSeedNamesEn = [
-  'Teal',
-  'Blue',
-  'Indigo',
-  'Green',
-  'Orange',
-  'Purple',
-  'A2R (brand)',
-];
+// لون الدايرة في اختيار اللون (لون التطبيق في الداكن)
+final List<Color> kSeeds = [for (final p in kPalDark) p.acc];
+const List<String> kSeedNamesAr = ['ذهبي رملي', 'جرافيت فضي', 'مريمية', 'لافندر', 'أحمر', 'أزرق', 'زمردي', 'كحلي ذهبي', 'نبيتي ذهبي', 'ذهبي رملي مُصمت'];
+const List<String> kSeedNamesEn = ['Sand gold', 'Graphite silver', 'Sage', 'Lavender', 'Red', 'Blue', 'Emerald', 'Navy gold', 'Burgundy gold', 'Sand gold flat'];
+
+// النسخ القديمة كانت بتحفظ 'seed' (7 ألوان Material). بنحوّلها لأقرب ثيم مرة واحدة.
+// 6 = لون A2R الأزرق اللي كان الافتراضي (وزرار «رجّع الإعدادات» كان بيحفظه) → الافتراضي الجديد ذهبي رملي.
+const Map<int, int> kOldSeedToTheme = {0: 2, 1: 5, 2: 3, 3: 6, 4: 0, 5: 3, 6: 0};
+int migrateOldSeed(int? old) => old == null ? kDefaultSeed : (kOldSeedToTheme[old] ?? kDefaultSeed);
 
 // ───────── حالة مشتركة بين التابين ─────────
 final ValueNotifier<Map<int, int>> closingTxn = ValueNotifier<Map<int, int>>(
@@ -2765,35 +2793,35 @@ void _syncBadge(ValueNotifier<int> n, int v) {
   WidgetsBinding.instance.addPostFrameCallback((_) => n.value = v);
 }
 
-ThemeData _buildTheme(Brightness b) {
-  final base = ColorScheme.fromSeed(
-    seedColor: kSeeds[appSettings.seedIndex],
-    brightness: b,
+// ColorScheme من ألوان ثيم A2R SYSTEM
+ColorScheme paletteScheme(int idx, Brightness b) {
+  final i = (idx >= 0 && idx < kPalDark.length) ? idx : kDefaultSeed;
+  final dark = b == Brightness.dark;
+  final p = dark ? kPalDark[i] : kPalLight[i];
+  final base = ColorScheme.fromSeed(seedColor: p.acc, brightness: b);
+  Color mix(Color x, Color y, double t) => Color.lerp(x, y, t)!;
+  return base.copyWith(
+    primary: p.acc,
+    onPrimary: p.onAcc,
+    primaryContainer: mix(p.card, p.acc, dark ? 0.30 : 0.20),
+    onPrimaryContainer: p.text,
+    tertiary: p.acc2,
+    error: p.bad,
+    surface: p.bg,
+    onSurface: p.text,
+    onSurfaceVariant: p.muted,
+    surfaceContainerLowest: dark ? mix(p.bg, Colors.black, 0.25) : Colors.white,
+    surfaceContainerLow: p.card,
+    surfaceContainer: dark ? mix(p.card, p.text, 0.035) : p.sub,
+    surfaceContainerHigh: dark ? mix(p.card, p.text, 0.06) : p.card,
+    surfaceContainerHighest: dark ? mix(p.card, p.text, 0.10) : mix(p.bg, p.text, 0.07),
+    outline: mix(p.bg, p.muted, 0.65),
+    outlineVariant: p.line,
   );
-  // الدارك: خلفية زرقاء-فحمية هادية وطبقات أسطح واضحة (بدون تدرجات أو ظلال تقيلة)
-  final cs = b == Brightness.dark
-      ? base.copyWith(
-          primary: appSettings.seedIndex == kDefaultSeed
-              ? const Color(0xFF5B8CFF)
-              : null,
-          onPrimary: appSettings.seedIndex == kDefaultSeed
-              ? Colors.white
-              : null,
-          primaryContainer: appSettings.seedIndex == kDefaultSeed
-              ? const Color(0xFF1F3C80)
-              : null,
-          onPrimaryContainer: appSettings.seedIndex == kDefaultSeed
-              ? Colors.white
-              : null,
-          surface: const Color(0xFF0D1117),
-          surfaceContainerLow: const Color(0xFF141A22),
-          surfaceContainer: const Color(0xFF171E27),
-          surfaceContainerHigh: const Color(0xFF1D2530),
-          surfaceContainerHighest: const Color(0xFF252E3A),
-          outlineVariant: const Color(0xFF2A3441),
-          onSurfaceVariant: const Color(0xFF9AA7B8),
-        )
-      : base;
+}
+
+ThemeData _buildTheme(Brightness b) {
+  final cs = paletteScheme(appSettings.seedIndex, b);
   return ThemeData(
     useMaterial3: true,
     colorScheme: cs,
@@ -3627,11 +3655,7 @@ class _AppearanceSheet extends StatelessWidget {
         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
       ),
     );
-    final order = [
-      kDefaultSeed,
-      for (var i = 0; i < kSeeds.length; i++)
-        if (i != kDefaultSeed) i,
-    ];
+    final order = [for (var i = 0; i < kSeeds.length; i++) i];
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -3698,7 +3722,12 @@ class _AppearanceSheet extends StatelessWidget {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: kSeeds[i],
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [kPalDark[i].bg, kSeeds[i], kSeeds[i]],
+                            stops: const [0.0, 0.5, 1.0],
+                          ),
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: s.seedIndex == i
@@ -3708,9 +3737,9 @@ class _AppearanceSheet extends StatelessWidget {
                           ),
                         ),
                         child: s.seedIndex == i
-                            ? const Icon(
+                            ? Icon(
                                 Icons.check,
-                                color: Colors.white,
+                                color: kPalDark[i].onAcc,
                                 size: 20,
                               )
                             : null,
@@ -3718,6 +3747,16 @@ class _AppearanceSheet extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: w.Text(
+                ar
+                    ? kSeedNamesAr[s.seedIndex]
+                    : kSeedNamesEn[s.seedIndex],
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
             ),
           ],
         ),
