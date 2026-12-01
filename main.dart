@@ -4477,6 +4477,7 @@ class MachineImportOp {
 class MachineImportPlan {
   final List<MachineImportOp> ops = [];
   final List<String> bad = [];
+  final List<String> warn = []; // v103: تنبيهات اللصق (رقم قريب من ماكينة معروفة)
   int same = 0;
   int count(String k) => ops.where((o) => o.kind == k).length;
 }
@@ -4594,6 +4595,128 @@ String _mxOpLine(MachineImportOp o) {
 List<String> machinesImportLines(MachineImportPlan p) => [
   for (final o in p.ops) _mxOpLine(o),
 ];
+
+// v103: لصق عمود كامل في «إدارة الماكينات» (زي النسخة العامة القديمة) — بيعمل خطة زي استيراد الإكسيل
+// وبتتعرض الأول. قواعد POS2: الترمنل 8 أرقام، مفيش وحدات جديدة (الاسم أو الـ Merchant لازم يطابق وحدة موجودة)،
+// مفيش تغيير رقم ماكينة موجودة، والرقم اللي بيفرق رقم واحد عن ماكينة معروفة بيطلع تنبيه.
+int? _pasteRowOfMerchant(String v) {
+  final d = v.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0+'), '');
+  if (d.isEmpty) return null;
+  for (final r in rowNames.keys) {
+    final m = merchantIdOfRow(r)?.replaceFirst(RegExp(r'^0+'), '');
+    if (m != null && m == d) return r;
+  }
+  return null;
+}
+
+MachineImportPlan planMachinesPaste(String kind, int start, String text) {
+  final p = MachineImportPlan();
+  final lines = text.split(RegExp(r'\r?\n'));
+  while (lines.isNotEmpty && lines.last.trim().isEmpty) {
+    lines.removeLast();
+  }
+  final ign = loadIgnoredMachines();
+  final seen = <String>{};
+  var n = start - 1;
+  for (final line in lines) {
+    n++;
+    final raw = line.trim();
+    if (raw.isEmpty) continue;
+    final cells = [for (final c in raw.split('\t')) c.trim()];
+    final v = cells.first;
+    if (v.isEmpty) continue;
+    final curTid = numToTid[n];
+    final cur = curTid == null ? null : terminals[curTid];
+    if (kind == 'tid') {
+      final tid = v.replaceAll(RegExp(r'\D'), '');
+      if (!RegExp(r'^\d{8}$').hasMatch(tid)) {
+        p.bad.add('ماكينة $n: «$v» — رقم الترمنل لازم يكون 8 أرقام');
+        continue;
+      }
+      if (!seen.add(tid)) {
+        p.bad.add('ماكينة $n: الترمنل $tid متكرر في اللصق');
+        continue;
+      }
+      final unitCell = cells.length > 1 ? cells[1] : '';
+      final row = unitCell.isEmpty ? null : _mxRowOf('', unitCell);
+      if (unitCell.isNotEmpty && row == null) {
+        p.bad.add(
+          'ماكينة $n: الوحدة «$unitCell» مش موجودة في POS2 (POS2 مبيعملش وحدات جديدة)',
+        );
+        continue;
+      }
+      final have = terminals[tid];
+      if (have != null) {
+        if (have.orderNum != n) {
+          p.bad.add(
+            'ماكينة $n: الترمنل $tid موجود بالفعل كماكينة ${have.orderNum} (${have.unitName})',
+          );
+          continue;
+        }
+        if (row == null || row == have.excelRow) {
+          p.same++;
+        } else {
+          p.ops.add(
+            MachineImportOp('update', tid, row, machineStatus(tid, ign)),
+          );
+        }
+        continue;
+      }
+      if (cur != null) {
+        p.bad.add(
+          'ماكينة $n رقمها $curTid بالفعل — POS2 مبيغيّرش رقم ماكينة موجودة (امسحها وضيف الجديدة)',
+        );
+        continue;
+      }
+      final near = nearKnownTid(tid);
+      if (near != null) {
+        final t = terminals[near]!;
+        p.warn.add(
+          '⚠️ $tid قريب من $near (${t.unitName} - ماكينة ${t.orderNum}) — اتأكد إن الرقم صح',
+        );
+      }
+      if (_deletedTerms.containsKey(tid)) {
+        final old = (_deletedTerms[tid]!['row'] as num?)?.toInt();
+        final r = row ?? old;
+        if (r == null || !rowNames.containsKey(r)) {
+          p.bad.add('ماكينة $n: الوحدة مش معروفة');
+          continue;
+        }
+        p.ops.add(MachineImportOp('restore', tid, r, 'active'));
+        continue;
+      }
+      if (row == null) {
+        p.bad.add(
+          'ماكينة $n: $tid جديدة ومن غير وحدة — الصق Terminal ID واسم الوحدة جنب بعض',
+        );
+        continue;
+      }
+      p.ops.add(MachineImportOp('add', tid, row, 'active'));
+      continue;
+    }
+    if (cur == null || curTid == null) {
+      p.bad.add('ماكينة $n مش موجودة — ضيفها الأول بـ «لصق Terminal IDs»');
+      continue;
+    }
+    final row = kind == 'merchant' ? _pasteRowOfMerchant(v) : _mxRowOf('', v);
+    if (row == null) {
+      p.bad.add(
+        kind == 'merchant'
+            ? 'ماكينة $n: Merchant «$v» مش تبع أي وحدة في POS2'
+            : 'ماكينة $n: الوحدة «$v» مش موجودة في POS2 (POS2 مبيعملش وحدات جديدة)',
+      );
+      continue;
+    }
+    if (row == cur.excelRow) {
+      p.same++;
+    } else {
+      p.ops.add(
+        MachineImportOp('update', curTid, row, machineStatus(curTid, ign)),
+      );
+    }
+  }
+  return p;
+}
 
 void applyMachinesImport(MachineImportPlan p) {
   for (final o in p.ops) {
@@ -24233,244 +24356,498 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
     ).showSnackBar(SnackBar(content: w.Text('✅ تمت إضافة ماكينة $n ($tid)')));
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final nums = numToTid.keys.toList()..sort();
-    final fileOff = ignoreFileMachines();
-    final deleted = deletedTerminals.entries.toList();
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 54,
-        title: w.Text(_l(context, 'إدارة الماكينات', 'Manage machines')),
-        actions: [
-          IconButton(
-            tooltip: _l(context, 'إضافة ماكينة', 'Add machine'),
-            icon: const Icon(Icons.add_circle_outline),
-            onPressed: _addMachine,
-          ),
-          PopupMenuButton<String>(
-            onSelected: (v) {
-              if (v == 'export') _export();
-              if (v == 'import') _import();
-              if (v == 'restoreAll') _restoreAll();
-            },
-            itemBuilder: (c) => [
-              PopupMenuItem(
-                value: 'export',
-                child: w.Text(
-                  _l(context, '📤 تصدير الماكينات لـ Excel', '📤 Export machines to Excel'),
+  // v103: نفس شكل «إدارة الماكينات» القديم بتاع النسخة العامة (أزرار اللصق فوق + سطر الملخص + صندوق التنبيهات + كروت)،
+  // وكل وظايف v102 جوه ⋮ أو بالضغطة الطويلة على الكارت
+  final List<String> _warnings = [];
+
+  // ───── لصق عمود كامل (Terminal IDs / Merchant IDs / أسامي) ─────
+  Future<void> _pasteColumn(String kind) async {
+    final title = kind == 'tid'
+        ? 'لصق Terminal IDs'
+        : kind == 'merchant'
+        ? 'لصق Merchant IDs'
+        : 'لصق أسامي الوحدات';
+    final txt = TextEditingController();
+    final start = TextEditingController(text: '1');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: w.Text(title),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: start,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: tr('ابدأ من ماكينة رقم')),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: txt,
+                maxLines: 8,
+                textDirection: kind == 'name'
+                    ? TextDirection.rtl
+                    : TextDirection.ltr,
+                decoration: InputDecoration(
+                  hintText: tr('سطر لكل ماكينة'),
+                  border: const OutlineInputBorder(),
                 ),
               ),
-              PopupMenuItem(
-                value: 'import',
-                child: w.Text(
-                  _l(context, '📥 استيراد الماكينات من Excel', '📥 Import machines from Excel'),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.paste, size: 18),
+                  label: const Text('لصق من الحافظة'),
+                  onPressed: () async {
+                    final d = await Clipboard.getData('text/plain');
+                    if (d?.text != null) txt.text = d!.text!;
+                  },
                 ),
               ),
-              if (deleted.isNotEmpty)
-                PopupMenuItem(
-                  value: 'restoreAll',
-                  child: w.Text(
-                    _l(
-                      context,
-                      '↩️ رجّع كل الماكينات الممسوحة (${deleted.length})',
-                      '↩️ Restore all deleted machines (${deleted.length})',
-                    ),
-                  ),
+              const Text(
+                'السطر الفاضي بيتخطّى (الماكينة بتفضل زي ما هي). لو العمود أطول من القايمة بيتضاف سطور جديدة.',
+                style: TextStyle(fontSize: 12),
+              ),
+              if (kind == 'tid')
+                const Text(
+                  'لماكينة جديدة: الصق عمودين من إكسيل (Terminal ID واسم الوحدة جنب بعض)، لأن POS2 مبيعملش وحدات جديدة.',
+                  style: TextStyle(fontSize: 12),
                 ),
             ],
           ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تطبيق'),
+          ),
         ],
       ),
-      body: ListView(
-        children: [
-          SwitchListTile(
-            title: w.Text(
-              _l(
-                context,
-                'تعلّم الماكينات الجديدة من الإيصالات تلقائياً',
-                'Learn new machines from receipts automatically',
-              ),
-              style: const TextStyle(fontWeight: FontWeight.bold),
+    );
+    final text = txt.text;
+    final s = int.tryParse(start.text.trim()) ?? 1;
+    txt.dispose();
+    start.dispose();
+    if (ok != true) return;
+    final plan = planMachinesPaste(kind, s < 1 ? 1 : s, text);
+    await _confirmPlan(plan, 'تطبيق اللصق؟', 'طبّق', paste: true);
+  }
+
+  // نفس ملخص الاستيراد: مفيش أي تغيير بيحصل قبل ما توافق
+  Future<void> _confirmPlan(
+    MachineImportPlan plan,
+    String title,
+    String okLabel, {
+    bool paste = false,
+  }) async {
+    final lines = [
+      for (final o in plan.ops)
+        '${_mxOpLine(o)}${o.kind == 'update' && !isExtraTerminal(o.tid) ? ' (ماكينة أصلية)' : ''}',
+    ];
+    if (plan.ops.isEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('مفيش حاجة هتتغير'),
+          content: SingleChildScrollView(
+            child: w.Text(
+              [
+                'ماكينات زي ما هي: ${plan.same}',
+                if (plan.bad.isNotEmpty) '\nسطور اتجاهلت:',
+                ...plan.bad.take(15),
+              ].join('\n'),
             ),
-            subtitle: w.Text(
-              autoLearnMachines
-                  ? _l(
-                      context,
-                      'شغال: ماكينة جديدة لوحدة معروفة بتتسجل لوحدها وبتطلع 🆕 في الملاحظات لحد ما تأكدها. مش بتتسجل لو رقمها بيفرق رقم واحد عن ماكينة موجودة.',
-                      'On: a new machine of a known unit is added and marked 🆕 until you confirm it. Never added if it differs by one digit from a known machine.',
-                    )
-                  : _l(
-                      context,
-                      'مقفول: التطبيق شغال زي ما هو بالظبط.',
-                      'Off: the app works exactly as before.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('تمام'),
+            ),
+          ],
+        ),
+      );
+      if (paste && plan.bad.isNotEmpty) {
+        setState(() => _warnings.addAll(plan.bad));
+      }
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: w.Text(title),
+        content: SingleChildScrollView(
+          child: w.Text(
+            [
+              'إضافة: ${plan.count('add')} • تعديل: ${plan.count('update')} • رجوع: ${plan.count('restore')} • مسح: ${plan.count('delete')} • زي ما هي: ${plan.same}',
+              '',
+              ...lines.take(30),
+              if (lines.length > 30) '... و${lines.length - 30} تانيين',
+              if (plan.warn.isNotEmpty) '\nتنبيهات (${plan.warn.length}):',
+              ...plan.warn.take(10),
+              if (plan.bad.isNotEmpty) '\nسطور هتتجاهل (${plan.bad.length}):',
+              ...plan.bad.take(15),
+              '',
+              paste
+                  ? 'أي ماكينة مش في اللصق هتفضل زي ما هي.'
+                  : 'أي ماكينة مش مكتوبة في الملف هتفضل زي ما هي.',
+            ].join('\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: w.Text(okLabel),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    applyMachinesImport(plan);
+    if (!mounted) return;
+    setState(() {
+      ignored = loadIgnoredMachines();
+      if (paste) _warnings.addAll([...plan.warn, ...plan.bad]);
+    });
+    _snack(
+      paste
+          ? 'اتلصق ${plan.ops.length}${plan.bad.isNotEmpty ? ' • اتخطّى ${plan.bad.length}' : ''}'
+          : '📥 اتستورد: ${plan.ops.length} تغيير',
+    );
+  }
+
+  Future<void> _showDeleted() async {
+    await showDialog<void>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setS) {
+          final deleted = deletedTerminals.entries.toList();
+          return AlertDialog(
+            title: w.Text('الماكينات الممسوحة (${deleted.length})'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: deleted.isEmpty
+                  ? const Text('مفيش ماكينات ممسوحة.')
+                  : ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final e in deleted)
+                          ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.delete_outline),
+                            title: w.Text(
+                              machineUnitLabel(
+                                (e.value['row'] as num?)?.toInt() ?? 0,
+                              ),
+                              style: const TextStyle(
+                                decoration: TextDecoration.lineThrough,
+                              ),
+                            ),
+                            subtitle: w.Text('TID: ${e.key}'),
+                            trailing: TextButton(
+                              onPressed: () {
+                                _restore(e.key);
+                                setS(() {});
+                              },
+                              child: w.Text(_l(context, 'رجّعها', 'Restore')),
+                            ),
+                          ),
+                      ],
                     ),
             ),
-            value: autoLearnMachines,
-            onChanged: (v) => setState(() => setAutoLearnMachines(v)),
-          ),
-          const Divider(height: 1),
-          for (final n in nums)
-            if (terminals[numToTid[n]] != null) _machineTile(n, fileOff),
-          if (deleted.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: w.Text(
-                _l(
-                  context,
-                  'الماكينات الممسوحة (${deleted.length})',
-                  'Deleted machines (${deleted.length})',
-                ),
-                style: const TextStyle(fontWeight: FontWeight.bold),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('تمام'),
               ),
-            ),
-            for (final e in deleted)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.delete_outline),
-                title: w.Text(
-                  machineUnitLabel((e.value['row'] as num?)?.toInt() ?? 0),
-                  style: const TextStyle(
-                    decoration: TextDecoration.lineThrough,
-                  ),
-                ),
-                subtitle: w.Text('TID: ${e.key}'),
-                trailing: TextButton(
-                  onPressed: () => _restore(e.key),
-                  child: w.Text(_l(context, 'رجّعها', 'Restore')),
-                ),
-              ),
-          ],
-          const SizedBox(height: 24),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _machineTile(int n, Set<int> fileOff) {
-    final tid = numToTid[n]!;
-    final info = terminals[tid]!;
+  // الضغطة الطويلة على الكارت: الحالة / نقل / تأكيد 🆕 / مسح
+  Future<void> _rowMenu(String tid) async {
     final st = machineStatus(tid, ignored);
     final learned = isLearnedTerminal(tid);
-    final stColor = switch (st) {
-      'active' => Colors.green,
-      'spare' => Colors.blue,
-      _ => Colors.grey,
-    };
-    final mid = merchantIdOfRow(info.excelRow);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          dense: true,
-          onTap: () => _editMachine(tid),
-          leading: CircleAvatar(
-            radius: 16,
-            backgroundColor: _unitColor(info.excelRow).withAlpha(40),
-            child: w.Text(
-              '$n',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: _unitColor(info.excelRow),
-              ),
-            ),
-          ),
-          title: w.Text(
-            '${learned ? '🆕 ' : ''}${info.unitName}',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              decoration: st == 'off' ? TextDecoration.lineThrough : null,
-            ),
-          ),
-          subtitle: w.Text(
-            [
-              'TID: $tid',
-              if (mid != null) 'Merchant: $mid',
-              if (isExtraTerminal(tid))
-                learned
-                    ? _l(context, 'اتسجلت لوحدها — اتأكد منها', 'Auto-learned — please check')
-                    : _l(context, 'مضافة', 'Added'),
-              if (st == 'off' && fileOff.contains(n))
-                _l(context, 'واقفة من ملف ignore.txt', 'Off from ignore.txt'),
-            ].join(' • '),
-          ),
-          trailing: Row(
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: stColor.withAlpha(35),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: w.Text(
-                  _l(
-                    context,
-                    machineStatusAr(st),
-                    switch (st) {
-                      'active' => 'Active',
-                      'spare' => 'Spare',
-                      _ => 'Off',
-                    },
+              for (final o in const [
+                ['active', 'نشطة'],
+                ['spare', 'احتياطي (مبتتحسبش ناقصة)'],
+                ['off', 'واقفة (مبتتحسبش ناقصة)'],
+              ])
+                ListTile(
+                  leading: Icon(
+                    st == o[0]
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
                   ),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: stColor,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  title: w.Text(o[1]),
+                  onTap: () => Navigator.pop(c, 'st:${o[0]}'),
                 ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.swap_horiz),
+                title: w.Text(
+                  _l(context, 'نقل لوحدة تانية / تعديل', 'Move to another unit / edit'),
+                ),
+                onTap: () => Navigator.pop(c, 'edit'),
               ),
-              PopupMenuButton<String>(
-                onSelected: (v) => _onMachineMenu(tid, v),
-                itemBuilder: (c) => [
-                  CheckedPopupMenuItem(
-                    value: 'st:active',
-                    checked: st == 'active',
-                    child: w.Text(_l(context, 'نشطة', 'Active')),
+              if (learned)
+                ListTile(
+                  leading: const Icon(Icons.check_circle_outline),
+                  title: w.Text(
+                    _l(context, '✅ تمام، دي ماكينة صح', '✅ OK, this machine is correct'),
                   ),
-                  CheckedPopupMenuItem(
-                    value: 'st:spare',
-                    checked: st == 'spare',
-                    child: w.Text(
-                      _l(context, 'احتياطي (مبتتحسبش ناقصة)', 'Spare (never missing)'),
-                    ),
-                  ),
-                  CheckedPopupMenuItem(
-                    value: 'st:off',
-                    checked: st == 'off',
-                    child: w.Text(
-                      _l(context, 'واقفة (مبتتحسبش ناقصة)', 'Off (never missing)'),
-                    ),
-                  ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'edit',
-                    child: w.Text(
-                      _l(context, 'نقل لوحدة تانية / تعديل', 'Move to another unit / edit'),
-                    ),
-                  ),
-                  if (learned)
-                    PopupMenuItem(
-                      value: 'confirm',
-                      child: w.Text(
-                        _l(context, '✅ تمام، دي ماكينة صح', '✅ OK, this machine is correct'),
-                      ),
-                    ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: w.Text(
-                      _l(context, '🗑 امسح الماكينة', '🗑 Delete machine'),
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  ),
-                ],
+                  onTap: () => Navigator.pop(c, 'confirm'),
+                ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: w.Text(
+                  _l(context, '🗑 امسح الماكينة', '🗑 Delete machine'),
+                  style: const TextStyle(color: Colors.red),
+                ),
+                onTap: () => Navigator.pop(c, 'delete'),
               ),
             ],
           ),
         ),
-        const Divider(height: 1),
-      ],
+      ),
+    );
+    if (v != null) await _onMachineMenu(tid, v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final nums = [
+      for (final n in numToTid.keys.toList()..sort())
+        if (terminals[numToTid[n]] != null) n,
+    ];
+    final fileOff = ignoreFileMachines();
+    final deleted = deletedTerminals.length;
+    final learnedN = nums.where((n) => isLearnedTerminal(numToTid[n]!)).length;
+    final offN = nums
+        .where((n) => machineStatus(numToTid[n]!, ignored) != 'active')
+        .length;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('إدارة الماكينات'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'export') _export();
+              if (v == 'import') _import();
+              if (v == 'learn') {
+                setState(() => setAutoLearnMachines(!autoLearnMachines));
+              }
+              if (v == 'deleted') _showDeleted();
+              if (v == 'restoreAll') _restoreAll();
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'export',
+                child: Text('تصدير نسخة إكسيل (احتياطي)'),
+              ),
+              const PopupMenuItem(
+                value: 'import',
+                child: Text('استيراد من إكسيل'),
+              ),
+              const PopupMenuDivider(),
+              CheckedPopupMenuItem(
+                value: 'learn',
+                checked: autoLearnMachines,
+                child: const Text('تعلّم الماكينات الجديدة من الإيصالات تلقائياً'),
+              ),
+              PopupMenuItem(
+                value: 'deleted',
+                child: w.Text('الماكينات الممسوحة ($deleted)'),
+              ),
+              if (deleted > 0)
+                PopupMenuItem(
+                  value: 'restoreAll',
+                  child: w.Text('↩️ رجّع كل الماكينات الممسوحة ($deleted)'),
+                ),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _mini(Icons.pin, 'لصق Terminal IDs', () => _pasteColumn('tid')),
+                  _mini(
+                    Icons.badge_outlined,
+                    'لصق Merchant IDs',
+                    () => _pasteColumn('merchant'),
+                  ),
+                  _mini(
+                    Icons.drive_file_rename_outline,
+                    'لصق الأسامي',
+                    () => _pasteColumn('name'),
+                  ),
+                  _mini(
+                    Icons.add_location_alt_outlined,
+                    'إضافة في مكان معين',
+                    _addMachine,
+                    filled: true,
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: w.Text(
+                      '${nums.length} ماكينة • ${rowNames.length} وحدة • $offN احتياطي/واقفة'
+                      '${learnedN > 0 ? ' • $learnedN للمراجعة' : ''}',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_warnings.isNotEmpty)
+              Container(
+                margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0x26FF9800),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final t in _warnings.take(6))
+                      w.Text('• $t', style: const TextStyle(fontSize: 12)),
+                    if (_warnings.length > 6)
+                      w.Text(
+                        '... و${_warnings.length - 6} تنبيه تاني',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                        onPressed: () => setState(_warnings.clear),
+                        child: const Text('تمام'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: nums.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'القايمة فاضية. اعمل فحص أول أو الصق البيانات من فوق.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                      itemCount: nums.length,
+                      itemBuilder: (_, i) => _machineTile(nums[i], fileOff, cs),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _machineTile(int n, Set<int> fileOff, ColorScheme cs) {
+    final tid = numToTid[n]!;
+    final info = terminals[tid]!;
+    final st = machineStatus(tid, ignored);
+    final learned = isLearnedTerminal(tid);
+    final mid = merchantIdOfRow(info.excelRow);
+    final col = _unitColor(info.excelRow);
+    final stLine = switch (st) {
+      'spare' => '♻️ احتياطي',
+      'off' => fileOff.contains(n) ? '⛔ واقفة (من ignore.txt)' : '⛔ واقفة',
+      _ => '',
+    };
+    final flag = isExtraTerminal(tid)
+        ? (learned ? '🆕 اتسجلت لوحدها — اتأكد منها' : 'مضافة')
+        : '';
+    return Card(
+      key: ValueKey(tid),
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: col, width: 1.5),
+      ),
+      child: ListTile(
+        onTap: () => _editMachine(tid),
+        onLongPress: () => _rowMenu(tid),
+        leading: CircleAvatar(
+          backgroundColor: col,
+          foregroundColor: Colors.white,
+          child: w.Text('$n'),
+        ),
+        title: w.Text(
+          tid,
+          textDirection: TextDirection.ltr,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            decoration: st == 'off' ? TextDecoration.lineThrough : null,
+          ),
+        ),
+        subtitle: w.Text(
+          '${info.unitName.isEmpty ? tr('من غير اسم') : info.unitName}'
+          '${mid == null ? '' : '\nMerchant: $mid'}'
+          '${stLine.isEmpty ? '' : '\n$stLine'}'
+          '${flag.isEmpty ? '' : '\n$flag'}',
+          style: const TextStyle(fontSize: 12),
+        ),
+        isThreeLine: true,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (learned)
+              IconButton(
+                tooltip: tr('تمام، سيب التنبيه'),
+                icon: const Icon(
+                  Icons.check_circle_outline,
+                  color: Colors.orange,
+                ),
+                onPressed: () => setState(() => confirmLearnedTerminal(tid)),
+              ),
+            IconButton(
+              tooltip: tr('مسح'),
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => _onMachineMenu(tid, 'delete'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -24508,7 +24885,7 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
           title: w.Text('امسح ${machineLabel(info.orderNum, info.unitName)}؟'),
           content: w.Text(
             'TID: $tid\n\nالماكينة هتتشال من القايمة ومش هتتسجل تاني لوحدها من الإيصالات. '
-            'تقدر ترجّعها في أي وقت من «الماكينات الممسوحة» تحت.\n\n'
+            'تقدر ترجّعها في أي وقت من ⋮ ← «الماكينات الممسوحة».\n\n'
             'لو ليها إيصالات في التقفيل الحالي، اعمل فحص جديد بعد المسح.',
           ),
           actions: [
