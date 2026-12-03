@@ -13112,7 +13112,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   double? _sysDiffOf(ReceiptItem item) {
     if (item.ignoredDoc || item.userExcluded) return null;
     final sys = _sysOf(item);
-    if (sys == null) return null;
+    // v108: صورة سيستم مبلغها مش مقروء كانت بتوقّع صفحة التقفيل (شاشة رمادي)
+    if (sys == null || sys.amount == null) return null;
     var tot = 0.0;
     for (final x in processedItems) {
       if (x.counts &&
@@ -13764,7 +13765,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     var sysStr = '';
     final sys = (item.ignoredDoc || item.userExcluded) ? null : _sysOf(item);
-    if (sys != null) {
+    if (sys != null && sys.amount == null) {
+      sysStr = '\n🖥️ السيستم: المبلغ محتاج مراجعة';
+    } else if (sys != null) {
       var tot = 0.0;
       var n = 0;
       for (final x in processedItems) {
