@@ -2033,6 +2033,59 @@ List<OcrLine> _linesFromText(String text) {
 }
 // ── v96slip:end ──
 
+// v109: مبلغ من كلمة OCR متلخبطة (24,049.95 / 24.049,95 / 24 049.95 / 24,O49.9S EGP)
+double? sysMoneyTok(String raw) {
+  final s = raw
+      .toUpperCase()
+      .replaceAll(RegExp(r'SYS\w*|T[O0]TAL|E\s?[G6C]\s?[PRF]'), ' ');
+  final ms = RegExp(r'[0-9OQDIL|SB][0-9OQDIL|SB ,.]{2,}[0-9OQDIL|SB]')
+      .allMatches(s)
+      .map((m) => m.group(0)!)
+      .toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  for (final m in ms) {
+    final t = m
+        .replaceAll(RegExp('[OQD]'), '0')
+        .replaceAll(RegExp(r'[IL|]'), '1')
+        .replaceAll('S', '5')
+        .replaceAll('B', '8')
+        .replaceAll(' ', '');
+    final mm = RegExp(r'^(\d{1,3}(?:[,.]\d{3})+|\d{1,7})[.,](\d{2})$').firstMatch(t);
+    if (mm == null) continue;
+    final v = double.tryParse(
+      '${mm.group(1)!.replaceAll(RegExp('[,.]'), '')}.${mm.group(2)!}',
+    );
+    if (v != null && v >= 1 && v <= 5000000) return round2(v);
+  }
+  return null;
+}
+
+// v109: المبلغ اللي جنب «SYSTEM TOTAL» (إيصال ملخص A2R SYSTEM): في نفس السطر أو سطر لوحده على نفس الارتفاع
+double? sysTotalByLabel(List<OcrLine> lines) {
+  final lab = RegExp(r'SYS\s*T[E3]M|[S5]Y[S5]T|STEM\s*T[O0]TAL');
+  for (final l in lines) {
+    if (!lab.hasMatch(l.text.toUpperCase())) continue;
+    final own = sysMoneyTok(l.text);
+    if (own != null) return own;
+    double best = 1e9;
+    double? val;
+    for (final o in lines) {
+      if (identical(o, l)) continue;
+      final h = math.max(l.h, o.h);
+      final dy = (o.cy - l.cy).abs();
+      if (dy > h * 1.5) continue;
+      final v = sysMoneyTok(o.text);
+      if (v == null) continue;
+      if (dy < best) {
+        best = dy;
+        val = v;
+      }
+    }
+    if (val != null) return val;
+  }
+  return null;
+}
+
 // v106: علامات إيصال ملخص الفحص بتاع الكونسول الجديد (A2R SYSTEM) بالإنجليزي (قارئ ML Kit لاتيني بس)
 bool isA2rSystemSlipText(String text) {
   final up = text.toUpperCase();
@@ -2230,6 +2283,13 @@ SysTotal? parseSysConsole(
     tid = stripTid;
   }
   final cands = _sysCandidateAmounts(text);
+  // v109: إيصال A2R SYSTEM: المبلغ اللي جنب «SYSTEM TOTAL» حتى لو EGP أو الأرقام اتقرت غلط
+  final byLabel = sysTotalByLabel(slipLines);
+  if (byLabel != null) {
+    cands.removeWhere((x) => (x - byLabel).abs() < 0.005);
+    cands.insert(0, byLabel);
+    amount ??= byLabel;
+  }
   amount ??= cands.isNotEmpty ? cands.first : null;
 
   if (force) {
@@ -2309,13 +2369,44 @@ Future<SysTotal> _sysSecondRead(
   try {
     await enhanceImageAsync(imgPath, enhPath);
     final res2 = await rec.processImage(InputImage.fromFilePath(enhPath));
-    final sp2 = parseSysConsole(
+    var sp2 = parseSysConsole(
       res2.text,
       base.file,
       rt: res2,
       path: base.path,
     );
+    // v109: لسه المبلغ مش مقروء (صورة شاشة بتموجات): قراءة تالتة بعد إزالة التموجات — بس للصورة الناقصة
+    if (base.amount == null && sp2?.amount == null) {
+      try {
+        final dmPath = enhPath.replaceAll('.jpg', '_dm.jpg');
+        await demoireImageAsync(imgPath, dmPath);
+        final res3 = await rec.processImage(InputImage.fromFilePath(dmPath));
+        final sp3 = parseSysConsole(
+          res3.text,
+          base.file,
+          rt: res3,
+          path: base.path,
+          force: true,
+        );
+        _dbg('SYS_DEMOIRE ${base.file} amt=${sp3?.amount} txn=${sp3?.txnAll}/${sp3?.txn}');
+        if (sp3 != null && (sp3.amount != null || sp2 == null)) {
+          if (sp2 != null) {
+            for (final c in sp2.cands) {
+              if (!sp3.cands.any((x) => (x - c).abs() < 0.005)) sp3.cands.add(c);
+            }
+            sp3.tid ??= sp2.tid;
+            sp3.txn ??= sp2.txn;
+            sp3.txnAll ??= sp2.txnAll;
+          }
+          sp2 = sp3;
+        }
+      } catch (_) {}
+    }
     if (sp2 == null) return base;
+    final mergedCands = List<double>.from(base.cands);
+    for (final c in sp2.cands) {
+      if (!mergedCands.any((x) => (x - c).abs() < 0.005)) mergedCands.add(c);
+    }
     return SysTotal(
       base.tid ?? sp2.tid,
       base.amount ?? sp2.amount,
@@ -2325,7 +2416,7 @@ Future<SysTotal> _sysSecondRead(
       txn: base.txn ?? sp2.txn,
       txnAll: base.txnAll ?? sp2.txnAll,
       path: base.path.isNotEmpty ? base.path : sp2.path,
-      cands: base.cands.isNotEmpty ? base.cands : sp2.cands,
+      cands: mergedCands,
       manual: base.manual,
       unitCode: base.unitCode ?? sp2.unitCode,
       stripTid: base.stripTid ?? sp2.stripTid,
@@ -6267,6 +6358,31 @@ bool _fixImage(String src, String dst, int deg) {
   File(dst).writeAsBytesSync(img.encodeJpg(im, quality: 92));
   return true;
 }
+
+// v109: صورة شاشة فيها تموجات (moiré): تصغير بالمتوسط + تنعيم يشيل الخطوط الرفيعة، وبعدين تكبير للقراءة
+void _demoireImage(String src, String dst) {
+  var im = img.decodeImage(File(src).readAsBytesSync());
+  if (im == null) throw Exception('decode failed');
+  im = img.bakeOrientation(im);
+  im = img.grayscale(im);
+  final wSmall = math.min(im.width, 900);
+  im = img.copyResize(
+    im,
+    width: wSmall,
+    interpolation: img.Interpolation.average,
+  );
+  im = img.gaussianBlur(im, radius: 1);
+  im = img.copyResize(
+    im,
+    width: (wSmall * 1.8).round(),
+    interpolation: img.Interpolation.cubic,
+  );
+  im = img.adjustColor(im, contrast: 1.5);
+  File(dst).writeAsBytesSync(img.encodeJpg(im, quality: 95));
+}
+
+Future<void> demoireImageAsync(String src, String dst) =>
+    Isolate.run(() => _demoireImage(src, dst));
 
 // نسخة محسّنة للقراءة التانية: رمادي + كونتراست + تكبير/تصغير لمقاس مناسب للـ OCR
 void _enhanceImage(String src, String dst) {
@@ -12232,6 +12348,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       return;
     }
+    ReceiptItem? asSys; // v109
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -12240,6 +12357,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           allItems: processedItems,
           systems: sysReads,
           sysLineOf: _sysLineOf,
+          onAsSystem: (it) => asSys = it,
         ),
       ),
     );
@@ -12248,6 +12366,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } else if (mounted) {
       setState(() {});
     }
+    if (asSys != null && mounted) await _asSystemAfterReview(asSys!);
+  }
+
+  // v109: «دي صورة سيستم» من ⋮ شاشة مراجعة الباتش (بعد ما الشاشة تتقفل)
+  Future<void> _asSystemAfterReview(ReceiptItem it) async {
+    final cur = processedItems.contains(it)
+        ? it
+        : processedItems.firstWhere(
+            (x) =>
+                (it.key.isNotEmpty && x.key == it.key) || x.path == it.path,
+            orElse: () => it,
+          );
+    await markReceiptAsSystem(cur);
   }
 
   // القلم: شاشة كاملة فيها الإيصال بزوم + تعديل المبلغ والماكينة
@@ -12264,6 +12395,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       list = [item];
       at = 0;
     }
+    ReceiptItem? asSys; // v109
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -12274,6 +12406,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           single: true,
           initialIndex: at,
           sysLineOf: _sysLineOf,
+          onAsSystem: (it) => asSys = it,
         ),
       ),
     );
@@ -12282,6 +12415,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } else if (mounted) {
       setState(() {});
     }
+    if (asSys != null && mounted) await _asSystemAfterReview(asSys!);
   }
 
   // إعادة قراءة الترمنل يدوي (من قايمة التلات نقط): بيجرّب الصورة زي ما هي، محسّنة، ومدوّرة
@@ -12548,7 +12682,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysFix(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -12741,11 +12875,40 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           '${s.review != null ? ' • ⚠️ ${s.review}' : ''}',
           style: const TextStyle(fontSize: 12),
         ),
-        trailing: Icon(
-          bad ? Icons.warning_amber : Icons.check_circle,
-          color: bad
-              ? _tintBorder(context, kReviewTone)
-              : _tone(context, Colors.green),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              bad ? Icons.warning_amber : Icons.check_circle,
+              color: bad
+                  ? _tintBorder(context, kReviewTone)
+                  : _tone(context, Colors.green),
+            ),
+            // v109: نفس ⋮ كارت صفحة صور السيستم
+            PopupMenuButton<String>(
+              onSelected: (v) {
+                if (v == 'edit') editSysTotal(s);
+                if (v == 'open' && imgPath != null) _openSysImage(context, imgPath);
+                if (v == 'share' && imgPath != null) {
+                  Share.shareXFiles([XFile(imgPath)], text: nm);
+                }
+                if (v == 'asBatch') markSystemAsBatch(s);
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
+                if (imgPath != null)
+                  const PopupMenuItem(value: 'open', child: w.Text('فتح الصورة')),
+                if (imgPath != null)
+                  const PopupMenuItem(value: 'share', child: w.Text('إرسال الصورة')),
+                if (imgPath != null)
+                  PopupMenuItem(
+                    value: 'asBatch',
+                    enabled: !busy,
+                    child: const w.Text('دي صورة باتش'),
+                  ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -13074,10 +13237,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> editSysTotal(SysTotal sy) async {
     final tx0 = sy.txn, ta0 = sy.txnAll;
+    var asBatch = false; // v109
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => SysReviewPage(sys: sy, allItems: processedItems),
+        builder: (_) => SysReviewPage(
+          sys: sy,
+          allItems: processedItems,
+          onAsBatch: () => asBatch = true,
+        ),
       ),
     );
     // إعادة القراءة بتحدّث الأعداد على طول، فنحفظها حتى لو خرجت من غير "حفظ"
@@ -13086,6 +13254,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await _refresh();
     } else if (mounted) {
       setState(() {});
+    }
+    if (asBatch && mounted) {
+      final k = sysSourceKey(sy);
+      final cur = sysReads.contains(sy)
+          ? sy
+          : sysReads.firstWhere(
+              (x) => k != null && x.srcKey == k,
+              orElse: () => sy,
+            );
+      await markSystemAsBatch(cur);
     }
   }
 
@@ -14314,6 +14492,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ce['v106'] != true)
               hit = false;
             if (kind == 'none' && autoRotate && ce['ar'] != true) hit = false;
+            // v109: صورة سيستم اتسجلت ومبلغها مش مقروء: تتقرا تاني مرة واحدة (قراءة SYSTEM TOTAL + إزالة التموجات)
+            if (kind == 'console' && ce['amt'] == null && ce['v109'] != true) hit = false;
             if (kind == 'pay' && ce['auto'] == null) hit = false;
             if (hit && kind == 'receipt') {
               final ct = ce['tid'];
@@ -14472,10 +14652,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
-                  '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
+                  '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
+                  // v109: لو المبلغ مش مقروء: النص المقروء نفسه (للتشخيص بس)
+                  '${spFull.amount == null ? '${res.text.length > 3000 ? res.text.substring(0, 3000) : res.text}\n\n' : ''}',
                   mode: FileMode.append,
                 );
               } catch (_) {}
@@ -14577,7 +14759,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -15969,7 +16151,13 @@ class ReceiptZoomPage extends StatelessWidget {
 class SysReviewPage extends StatefulWidget {
   final SysTotal sys;
   final List<ReceiptItem> allItems;
-  const SysReviewPage({super.key, required this.sys, required this.allItems});
+  final VoidCallback? onAsBatch; // v109: «دي صورة باتش» من ⋮ الشاشة (التنفيذ بعد ما الشاشة تتقفل)
+  const SysReviewPage({
+    super.key,
+    required this.sys,
+    required this.allItems,
+    this.onAsBatch,
+  });
 
   @override
   State<SysReviewPage> createState() => _SysReviewPageState();
@@ -16022,13 +16210,19 @@ class _SysReviewPageState extends State<SysReviewPage> {
     try {
       Directory(tmpDir).createSync(recursive: true);
       for (final deg in const [0, 90, 270, 180]) {
-        for (final enh in const [true, false]) {
+        // v109: 2 = بعد إزالة التموجات (صورة شاشة) — بس لو المبلغ لسه مش مقروء
+        for (final mode in const [1, 0, 2]) {
+          final enh = mode == 1;
+          if (mode == 2 && best?.amount != null) continue;
           final tp = '$tmpDir/resys_$deg.jpg';
           await fixImageAsync(imgPath, tp, deg);
           var rp = tp;
           if (enh) {
             rp = '$tmpDir/resys_${deg}_e.jpg';
             await enhanceImageAsync(tp, rp);
+          } else if (mode == 2) {
+            rp = '$tmpDir/resys_${deg}_dm.jpg';
+            await demoireImageAsync(tp, rp);
           }
           final res = await rec.processImage(InputImage.fromFilePath(rp));
           tries++;
@@ -16039,7 +16233,7 @@ class _SysReviewPageState extends State<SysReviewPage> {
             path: imgPath,
           );
           if (sp == null) continue;
-          final vname = 'دوران $deg°${enh ? ' محسّنة' : ' أصلية'}';
+          final vname = 'دوران $deg°${enh ? ' محسّنة' : (mode == 2 ? ' من غير تموجات' : ' أصلية')}';
           if (cnt == null && sp.txn != null) {
             cnt = [sp.txnAll, sp.txn];
             cntVar = vname;
@@ -16201,17 +16395,31 @@ class _SysReviewPageState extends State<SysReviewPage> {
     final nums = numToTid.keys.toList()..sort();
     final info = tid != null ? terminals[tid] : null;
     double? batchTot;
+    int? batchTxn; // v109: مجموع عمليات باتشات الماكينة (اقتراح لإجمالي العمليات)
     if (info != null) {
       var s = 0.0;
       var has = false;
+      var tx = 0;
+      var txOk = true;
       for (final x in widget.allItems) {
         if (x.counts && x.amount > 0 && x.orderNum == info.orderNum) {
           s += x.amount;
           has = true;
+          if (x.txn == null) {
+            txOk = false;
+          } else {
+            tx += x.txn!;
+          }
         }
       }
       if (has) batchTot = round2(s);
+      if (has && txOk && tx > 0) batchTxn = tx;
     }
+    final opsSugg = <int>{
+      if (widget.sys.txnAll != null) widget.sys.txnAll!,
+      if (widget.sys.txn != null) widget.sys.txn!,
+      if (batchTxn != null) batchTxn,
+    }.toList();
 
     return PopScope(
       canPop: false,
@@ -16238,6 +16446,22 @@ class _SysReviewPageState extends State<SysReviewPage> {
                   : const Icon(Icons.document_scanner_outlined),
               onPressed: reading ? null : _reRead,
             ),
+            if (widget.onAsBatch != null)
+              PopupMenuButton<String>(
+                onSelected: (v) {
+                  if (v == 'asBatch') {
+                    Navigator.pop(context, false);
+                    widget.onAsBatch!();
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'asBatch',
+                    enabled: !reading,
+                    child: const w.Text('دي صورة باتش'),
+                  ),
+                ],
+              ),
           ],
         ),
         body: Column(
@@ -16315,7 +16539,25 @@ class _SysReviewPageState extends State<SysReviewPage> {
                         helperText: 'الرقم اللي فوق في صورة السيستم',
                       ),
                     ),
-                    if (cands.isNotEmpty) ...[
+                    if (opsSugg.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final n in opsSugg)
+                            ActionChip(
+                              label: w.Text(
+                                n == batchTxn && n != widget.sys.txnAll && n != widget.sys.txn
+                                    ? 'عمليات الباتشات: $n'
+                                    : 'عمليات: $n',
+                              ),
+                              onPressed: () => setState(() => cntCtl.text = '$n'),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (cands.isNotEmpty || batchTot != null) ...[
                       const SizedBox(height: 8),
                       const Text(
                         'احتمالات مبالغ مقروءة من الصورة:',
@@ -16331,6 +16573,15 @@ class _SysReviewPageState extends State<SysReviewPage> {
                               label: w.Text(_fmtMoney(c)),
                               onPressed: () => setState(
                                 () => amtCtl.text = c.toStringAsFixed(2),
+                              ),
+                            ),
+                          // v109: مجموع باتشات الماكينة كاقتراح (انت اللي بتتأكد وتدوس «حفظ وتحديث»)
+                          if (batchTot != null &&
+                              !cands.any((x) => (x - batchTot!).abs() < 0.005))
+                            ActionChip(
+                              label: w.Text('مجموع الباتشات: ${_fmtMoney(batchTot)}'),
+                              onPressed: () => setState(
+                                () => amtCtl.text = batchTot!.toStringAsFixed(2),
                               ),
                             ),
                         ],
@@ -17270,6 +17521,7 @@ class ReviewPage extends StatefulWidget {
   final int initialIndex;
   final SysLine? Function(ReceiptItem)?
   sysLineOf; // سطر مطابقة السيستم (من التقفيل)
+  final void Function(ReceiptItem)? onAsSystem; // v109: «دي صورة سيستم» من ⋮ الشاشة
   const ReviewPage({
     super.key,
     required this.items,
@@ -17278,6 +17530,7 @@ class ReviewPage extends StatefulWidget {
     this.single = false,
     this.initialIndex = 0,
     this.sysLineOf,
+    this.onAsSystem,
   });
 
   @override
@@ -18678,6 +18931,23 @@ class _ReviewPageState extends State<ReviewPage> {
                         ? () => go(idx + 1)
                         : null,
                   ),
+                  if (widget.onAsSystem != null)
+                    PopupMenuButton<String>(
+                      enabled: !_manualBusy,
+                      onSelected: (v) {
+                        if (v == 'asSys') {
+                          final it0 = item;
+                          Navigator.pop(context, changed);
+                          widget.onAsSystem!(it0);
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'asSys',
+                          child: Text('دي صورة سيستم'),
+                        ),
+                      ],
+                    ),
                 ],
         ),
         body: SafeArea(
