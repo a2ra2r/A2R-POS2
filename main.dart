@@ -19008,6 +19008,37 @@ void saveMState(List<MResult> rs) {
   } catch (_) {}
 }
 
+// v105: ملف دفع قديم اتنزّل بالغلط — كل التواريخ المقروءة فيه (الورقة اللي عليها التاريخ + الإيصالات)
+// أقدم من أول يوم في الفترة، ومفيش ولا تاريخ واحد من الفترة. من نفس النص اللي اتقرا للتعريف (مفيش قراءة زيادة).
+// بيرجّع التاريخ الأغلب (يوم.شهر) لو الملف قديم، و null لو لأ أو مش متأكد (أقل من تاريخين).
+final RegExp _dmyRe = RegExp(r'(?<!\d)(\d{1,2})[./\-](\d{1,2})[./\-](20\d{2})(?!\d)');
+String? oldPdfDay(String text, DateTime cutoff, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final cnt = <String, int>{};
+  var old = 0;
+  void add(int y, int mo, int d) {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return;
+    final dt = DateTime(y, mo, d);
+    if (dt.month != mo) return; // تاريخ مش موجود (31.11)
+    if (dt.isAfter(today.add(const Duration(days: 1)))) return; // مستقبل = قراءة غلط
+    if (!dt.isBefore(cutoff)) {
+      old = -100000; // فيه تاريخ من الفترة: مش قديم
+      return;
+    }
+    old++;
+    final k = '$d.$mo';
+    cnt[k] = (cnt[k] ?? 0) + 1;
+  }
+  for (final m in _dateRe.allMatches(text)) {
+    add(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
+  }
+  for (final m in _dmyRe.allMatches(text)) {
+    add(int.parse(m.group(3)!), int.parse(m.group(2)!), int.parse(m.group(1)!));
+  }
+  if (old < 2 || cnt.isEmpty) return null;
+  return cnt.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+}
+
 // تعريف سريع: الماكينة (Terminal ID) + اليوم من نص صفحة أو أكتر
 class MIdent {
   String? tid, day, month;
@@ -22359,6 +22390,9 @@ class _MachinesPageState extends State<MachinesPage>
     });
   }
 
+  DateTime? _oldCutoff; // v105: أول يوم في الفترة (null = كل الأيام)
+  Set<String> _manualPicked = {}; // v105: ملفات اخترتها بإيدك: مبتتشالش لو قديمة
+
   // بيرجّع رسالة لو مفيش حاجة جديدة يفحصها
   Future<String?> _identifyAll(
     TextRecognizer rec, {
@@ -22371,6 +22405,8 @@ class _MachinesPageState extends State<MachinesPage>
         ? DateTime(2000)
         : DateTime(now.year, now.month, now.day).subtract(Duration(days: days));
     final have = results.map((r) => r.key).toSet();
+    _oldCutoff = days < 0 ? null : cutoff;
+    _manualPicked = {...?manualPaths};
     _dbg('DIRS: ${dirs.map((d) => d.path).join(' | ')}');
     final pdfs = <File>[];
     var skipped = 0;
@@ -22646,6 +22682,24 @@ class _MachinesPageState extends State<MachinesPage>
       r.idNotes.add(
         'Terminal ID مش واضح، الوحدة اتحددت من Merchant ID/الاسم جوه الـ PDF، راجع',
       );
+    }
+    // v105: ملف قديم (كل تواريخه قبل الفترة): يتشال لوحده من عد النهارده — بيفضل ظاهر، و ✓ ترجّعه
+    final co = _oldCutoff;
+    if (co != null && r.newName != null && !_manualPicked.contains(f.path)) {
+      final od = oldPdfDay(sb.toString(), co, DateTime.now());
+      if (od != null) {
+        final op = r.openPath;
+        try {
+          if (op != null && op != f.path && op.startsWith(destDir)) {
+            File(op).deleteSync();
+          }
+        } catch (_) {}
+        r.verdict = -1;
+        r.idNotes.add(
+          '📅 ملف قديم: تاريخه $od — اتشال من عد النهارده لوحده. لو هو تبع النهارده اضغط «صح ✓»',
+        );
+        _dbg('OLD_PDF ${r.pdfName}: $od');
+      }
     }
   }
 
