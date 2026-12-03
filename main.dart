@@ -1508,6 +1508,24 @@ String quickKeyOf(File f) {
 
 bool quickHasBaseline() => _readCfg()['quickSeen'] is List;
 
+// v107: الملفات اللي كانت جديدة (مش متشافة) واتقرت في آخر فحص (مفتاح «الاسم:الحجم» → المسار)
+Map<String, String> quickNewInRunG = <String, String>{};
+
+// v107: الملفات اللي وصلت مع بعض واتقرت في نفس الفحص التلقائي بس لسه ما كانتش «جاهزة» في دورة المراقبة:
+// تتضاف للإشعار لو حجمها ما اتغيرش من أول الفحص لآخره (يعني التنزيل كان خلص فعلاً)
+List<MapEntry<String, String>> quickExtraArrivals(
+  Map<String, String> newInRun,
+  Set<String> readyKeys,
+  String Function(String path) currentKey,
+) {
+  final out = <MapEntry<String, String>>[];
+  newInRun.forEach((k, p) {
+    if (readyKeys.contains(k)) return;
+    if (currentKey(p) == k) out.add(MapEntry(k, p));
+  });
+  return out;
+}
+
 Set<String> loadQuickSeen() {
   final v = _readCfg()['quickSeen'];
   return v is List ? v.map((e) => e.toString()).toSet() : <String>{};
@@ -9403,6 +9421,7 @@ void saveFix(ReceiptItem item) {
       if (item.dateFix != null) 'date': item.dateFix,
       'rep': item.reprintSummary,
       'nobc': item.missingBatchClosed,
+      'ux': item.userExcluded, // v107: «غلط»/«صح» اليدوي بيفضل محفوظ مع كل إعادة فحص
     };
     m[item.key] = record;
     try {
@@ -9457,6 +9476,13 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
       item.reprintSummary = fx['rep'];
     if (fx['nobc'] == true || fx['nobc'] == false)
       item.missingBatchClosed = fx['nobc'];
+    // v107: «غلط» اللي اخترته بإيدك بيفضل «غلط» بعد أي إعادة فحص/فحص الكل/فتح التطبيق، لحد ما تدوس «صح»
+    if (fx['ux'] == true) {
+      item.userExcluded = true;
+      item.ok = false;
+    } else if (fx['ux'] == false) {
+      item.userExcluded = false;
+    }
   }
 }
 
@@ -11684,9 +11710,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var openBad = false;
     try {
       final keys = ready.map((e) => e.key).toSet();
+      quickNewInRunG = <String, String>{};
       await runFullPipeline(auto: true, lite: true);
       quickMarkSeen(keys);
       if (!mounted) return;
+      // v107: الصورة التانية اللي نزلت مع الأولى اتقرت في نفس الفحص واتعلّمت «اتفحصت»،
+      // فلازم سطرها يتبعت في نفس الإشعار (قبل كده كانت بتتقرا من غير إشعار وكأنها ما اتفحصتش)
+      final extra = quickExtraArrivals(quickNewInRunG, keys, (p) => quickKeyOf(File(p)));
+      if (extra.length <= _kQuickBulk) {
+        for (final e in extra) {
+          keys.add(e.key);
+          ready = [...ready, MapEntry(e.key, File(e.value))];
+        }
+      }
+      _dbg('LITE ready=${keys.length} extra=${extra.length}');
       for (final en in ready) {
         final name = baseName(en.value.path);
         if (warnings.any((x) => x.startsWith('$name: فشلت القراءة'))) {
@@ -11733,6 +11770,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         badKeys: failLine ? const <String>[] : badKeys,
       );
     }
+    // v107: أي ملف وصل والفحص شغال (المراقبة كانت بتتجاهله) يتشاف على طول بدل ما يستنى 15-30 ثانية
+    if (mounted && autoScan) _onNativeDirChangeH();
   }
 
   String _sysLiteLine(SysTotal sy) {
@@ -14137,11 +14176,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     // الفحص التلقائي الخفيف: الملفات دي هتتفحص هنا، فنعتبرها اتفحصت علشان ما يجيش عنها إشعار تاني
     try {
-      quickMarkSeen(
-        todo
-            .where((f) => dirs.any((d) => f.parent.path == d.path))
-            .map(quickKeyOf),
-      );
+      final qk = <String, String>{};
+      for (final f in todo.where((f) => dirs.any((d) => f.parent.path == d.path))) {
+        qk[quickKeyOf(f)] = f.path;
+      }
+      // v107: الملفات الجديدة اللي الفحص ده بيقراها (علشان الفحص التلقائي يبعت نتيجتها هي كمان)
+      final had = loadQuickSeen();
+      quickNewInRunG = {
+        for (final e in qk.entries)
+          if (!had.contains(e.key)) e.key: e.value,
+      };
+      quickMarkSeen(qk.keys);
     } catch (_) {}
 
     // v101: لو «3 قرّايين» متفعّلة في الإعدادات، فحص التقفيل كمان بيقرا 3 صور مع بعض بدل 2
@@ -14256,8 +14301,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (ignPre == 'keep' && kind != 'receipt') hit = false;
             if (kindPre == 'sys' && kind != 'console') hit = false;
             // v106: باتش محفوظ من غير BATCH CLOSED قبل كشف ملخص A2R SYSTEM: يتقرا تاني مرة واحدة
+            // v107: «غلط» يدوي على باتش = يفضل باتش مستبعد (الكشف التلقائي ما يغيرهوش)
+            final uxPre = kindPre == null && fxPre is Map && fxPre['ux'] == true;
+            if (uxPre && kind == 'console') hit = false;
             if (kind == 'receipt' &&
                 kindPre == null &&
+                !uxPre &&
                 ce['nobc'] == true &&
                 ce['v106'] != true)
               hit = false;
@@ -14399,7 +14448,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               : ((fxm is Map && fxm['ign'] is String)
                     ? fxm['ign'] as String
                     : null);
-          if (ign != 'keep' || kindOv == 'sys') {
+          final uxPin = kindOv == null && fxm is Map && fxm['ux'] == true; // v107
+          if ((ign != 'keep' && !uxPin) || kindOv == 'sys') {
             final sp = parseSysConsole(
               res.text,
               baseName(f.path),
@@ -14437,7 +14487,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               continue;
             }
           }
-          if (ign != 'keep' && _isIdSlip(res)) {
+          if (ign != 'keep' && !uxPin && _isIdSlip(res)) {
             _cachePut(fkey, {'k': 'slip'});
             doneCount++;
             if (mounted) {
@@ -14450,11 +14500,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           var isReceipt =
               receiptScore(res.text) >= 2 || findTerminalIn([res.text]) != null;
-          if (ign == 'keep') isReceipt = true;
+          if (ign == 'keep' || uxPin) isReceipt = true;
           var skipPay = false;
           var autoPay = false;
           if (isReceipt &&
               ign != 'keep' &&
+              !uxPin &&
               classifyReceipt(res.text) == 'payment') {
             isReceipt = false;
             skipPay = true;
