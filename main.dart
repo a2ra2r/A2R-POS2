@@ -1655,6 +1655,7 @@ class SysTotal {
   String? paperTid; // الترمنل المقروء من الورقة نفسها (قبل الشريط)
   int? manualTotal; // إجمالي العمليات اللي اتكتب يدوي من شاشة التعديل (بيتحفظ مع التصحيح)
   String? reviewedMsg; // نص المراجعة اللي اتأكد عليها بـ ✓ (بيتحفظ مع التصحيح)
+  String? srcKey; // v106: مفتاح الصورة الأصلية (اسم:حجم) علشان «دي صورة باتش» من ⋮ الكارت
 
   SysTotal(
     this.tid,
@@ -1686,6 +1687,7 @@ class SysTotal {
     if (unitCode != null) 'uc': unitCode,
     if (stripTid != null) 'st': stripTid,
     if (paperTid != null) 'pt': paperTid,
+    if (srcKey != null) 'sk': srcKey,
   };
 
   static SysTotal fromJson(Map m) => SysTotal(
@@ -1704,7 +1706,7 @@ class SysTotal {
     unitCode: m['uc'] as String?,
     stripTid: m['st'] as String?,
     paperTid: m['pt'] as String?,
-  );
+  )..srcKey = m['sk'] as String?;
 }
 
 // حساب مسافة التعديل (تبديل/حذف/إضافة) لمعالجة مؤشر الماوس فوق الرقم
@@ -2013,6 +2015,42 @@ List<OcrLine> _linesFromText(String text) {
 }
 // ── v96slip:end ──
 
+// v106: علامات إيصال ملخص الفحص بتاع الكونسول الجديد (A2R SYSTEM) بالإنجليزي (قارئ ML Kit لاتيني بس)
+bool isA2rSystemSlipText(String text) {
+  final up = text.toUpperCase();
+  return RegExp(
+    r'A2R\s*SYS\s*T[E3]M|SYS\s*T[E3]M\s*T[O0]TAL',
+  ).hasMatch(up);
+}
+
+// v106: «دي صورة سيستم» / «دي صورة باتش» من ⋮ الكارت (بيتحفظ للمرة الجاية في .app_fix.json)
+String? kindOverrideOf(Map<String, dynamic> fixes, String key) {
+  final v = fixes['kind:$key'];
+  return v == 'sys' || v == 'batch' ? v as String : null;
+}
+
+void saveKindOverride(String key, String kind) {
+  if (key.isEmpty) return;
+  try {
+    final m = loadFixes();
+    m['kind:$key'] = kind;
+    final out = File('$fixPath.tmp')..createSync(recursive: true);
+    out.writeAsStringSync(jsonEncode(m));
+    out.renameSync(fixPath);
+  } catch (_) {}
+}
+
+// مفتاح الصورة الأصلية لصورة سيستم (اسم:حجم) زي مفتاح الفحص
+String? sysSourceKey(SysTotal s) {
+  if (s.srcKey != null && s.srcKey!.isNotEmpty) return s.srcKey;
+  try {
+    if (s.path.isNotEmpty && File(s.path).existsSync()) {
+      return '${baseName(s.path)}:${File(s.path).lengthSync()}';
+    }
+  } catch (_) {}
+  return null;
+}
+
 // ── sysstrip:begin ── شريط A2R SYS تحت صورة السيستم (تطبيق A2R بيكتبه من الوحدة المختارة):
 //   A2R SYS 50383702 MKAMEL 23.11.2026
 // الصور القديمة مفيهاش الشريط فبتتقرا بالطريقة القديمة زي ما هي.
@@ -2089,6 +2127,7 @@ SysTotal? parseSysConsole(
   String file, {
   RecognizedText? rt,
   String path = '',
+  bool force = false, // v106: «دي صورة سيستم» من ⋮ الكارت = اقراها سيستم من غير شروط الكشف
 }) {
   // الشريط بيتقرا لوحده وبيتشال من النص، علشان قراءة الورقة نفسها تفضل زي ما هي
   final strip = sysStripIn(text);
@@ -2136,7 +2175,13 @@ SysTotal? parseSysConsole(
   final slipLines = rt != null ? toLines(rt) : _linesFromText(text);
   final lab = slipLabelsOf(slipLines);
   final newSlip = lab.hits >= 2;
+  // v106: إيصال ملخص الكونسول الجديد (A2R SYSTEM): «A2R SYSTEM» / «SYSTEM TOTAL» أو العناوين الإنجليزي
+  // مع كود الوحدة (AGAMY-2 ...). إيصال الباتش الحقيقي فيه BATCH CLOSED فمبيتلخبطش.
+  final sysSlip = !_hasBatchClosedText(text) &&
+      (isA2rSystemSlipText(text) ||
+          (newSlip && slipUnitCodeIn(text) != null));
   final strong =
+      sysSlip ||
       hasTitle ||
       (titleish && extra >= 1) ||
       extra >= 3 ||
@@ -2169,7 +2214,9 @@ SysTotal? parseSysConsole(
   final cands = _sysCandidateAmounts(text);
   amount ??= cands.isNotEmpty ? cands.first : null;
 
-  if (!strong) {
+  if (force) {
+    // v106: اختيار يدوي، مفيش رفض
+  } else if (!strong) {
     // مفيش علامات كفاية: نتأكد من علامات تانية (Printed + EGP + ترمنل معروف) ومن إنه مش إيصال بنك
     // أو: (تاريخ يوم.شهر.سنة + مبلغ EGP + ترمنل معروف) من غير أي كلمة من إيصال بنك (صور الشاشة اللي العنوان فيها مش مقروء)
     final hasDmy = RegExp(
@@ -2189,7 +2236,7 @@ SysTotal? parseSysConsole(
     return null; // إيصال بنك حقيقي، مش سيستم
   }
   // صورة سيستم قوية بس الترمنل مش مقروء: برضه مش باتش (بتتسجل بترمنل فاضي وبيطلع تحذير)
-  if (tid == null && !strong) return null;
+  if (tid == null && !strong && !force) return null;
 
   String? date;
   final dm = RegExp(
@@ -2357,6 +2404,7 @@ Map<String, dynamic> _receiptToCache(ReceiptItem it, int? rot) => {
   if (it.multiNote != null) 'mn': it.multiNote,
   if (it.nearNote != null) 'nn': it.nearNote,
   'v101': true, // v101: اتقرت بعد إصلاح الإيصالات اللازقة في بعض
+  'v106': true, // v106: اتقرت بعد كشف إيصال ملخص A2R SYSTEM
 };
 
 // v101: قراءة محفوظة قبل إصلاح الإيصالات اللازقة، ومبلغها مش مؤكد أو صورتها فيها كذا باتش
@@ -7492,6 +7540,81 @@ void _rememberCropSourceAlias(
   }
 }
 
+// v106: الصورة اللي تتقرا (OCR): نتيجة السكنر اليدوي المحفوظة لو فيه (صفحة واحدة)، وإلا الصورة المستلمة.
+// «الصورة المستلمة» والـ PDF ومراحل الباتش زي ما هي، ده بيغيّر بس الصورة اللي المبلغ بيتقرا منها.
+String ocrImageOf(String path, {Map<String, dynamic>? store}) {
+  try {
+    final sel = pdfImageSelection(path, store: store);
+    if (sel.manual && !sel.needsChoice && sel.pages.length == 1) {
+      final e = sel.pages.first;
+      if (e != path && File(e).existsSync()) return e;
+    }
+  } catch (_) {}
+  return path;
+}
+
+class EditedBatchRead {
+  final Analysis a;
+  final double? alt;
+  final bool batchClosed, reprint;
+  EditedBatchRead(this.a, this.alt, this.batchClosed, this.reprint);
+}
+
+// v106: قراءة باتش من صورة (نفس قراءة الفحص بالظبط: قراءة + قراءة محسّنة لو محتاجة)
+Future<EditedBatchRead> readBatchImage(
+  String img,
+  TextRecognizer rec,
+  String enhPath,
+) async {
+  final res = await rec.processImage(InputImage.fromFilePath(img));
+  final a = analyzeLines(toLines(res));
+  double? alt;
+  var bc = _hasBatchClosedText(res.text);
+  var rp = RegExp(
+    r'REPRINT|SUMMARY|DUPLICATE',
+    caseSensitive: false,
+  ).hasMatch(res.text.toUpperCase());
+  if (_needSecondRead(a, res.text, rp)) {
+    try {
+      await enhanceImageAsync(img, enhPath);
+      final res2 = await rec.processImage(InputImage.fromFilePath(enhPath));
+      final a2 = analyzeLines(toLines(res2));
+      if (_hasBatchClosedText(res2.text)) bc = true;
+      if (RegExp(
+        r'REPRINT|SUMMARY|DUPLICATE',
+        caseSensitive: false,
+      ).hasMatch(res2.text.toUpperCase())) {
+        rp = true;
+      }
+      alt = mergeSecondRead(a, a2);
+    } catch (_) {}
+  }
+  return EditedBatchRead(a, alt, bc, rp);
+}
+
+// v106: نتيجة قراءة الصورة المتعدلة بتتحط على الباتش (الماكينة بتتغير بس لو اتقرت ترمنل معروف)
+void applyEditedRead(ReceiptItem it, EditedBatchRead er) {
+  final a = er.a;
+  if (a.tid != null && terminals.containsKey(a.tid)) {
+    it.tid = a.tid;
+    it.orderNum = terminals[a.tid]!.orderNum;
+    it.row = a.row;
+    it.unitName = a.unitName;
+    it.how = a.how;
+  }
+  it.amount = a.val;
+  it.batches = a.batches;
+  it.ok = a.ok;
+  it.alt = er.alt;
+  it.txn = a.txn;
+  it.cands = a.cands;
+  it.multiNote = a.multiNote;
+  it.nearNote = a.nearNote;
+  it.date = a.date ?? it.date;
+  it.reprintSummary = er.reprint;
+  it.missingBatchClosed = !er.batchClosed;
+}
+
 PdfImageSelection pdfImageSelection(
   String path, {
   Map<String, dynamic>? store,
@@ -12260,7 +12383,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final rec = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       Directory(tmpDir).createSync(recursive: true);
-      final res = await rec.processImage(InputImage.fromFilePath(item.path));
+      // v106: لو فيه نتيجة سكنر يدوي محفوظة بتتقرا هي (مش الصورة المستلمة)
+      final ocrSrc = ocrImageOf(item.path);
+      final res = await rec.processImage(InputImage.fromFilePath(ocrSrc));
       final a = analyzeLines(toLines(res));
       double? alt;
       var hasBatchClosed = _hasBatchClosedText(res.text);
@@ -12271,7 +12396,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (_needSecondRead(a, res.text, hasReprint)) {
         try {
           final ep = '$tmpDir/rescan_enh.jpg';
-          await enhanceImageAsync(item.path, ep);
+          await enhanceImageAsync(ocrSrc, ep);
           final res2 = await rec.processImage(InputImage.fromFilePath(ep));
           final a2 = analyzeLines(toLines(res2));
           if (_hasBatchClosedText(res2.text)) hasBatchClosed = true;
@@ -12300,9 +12425,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       item.reprintSummary = hasReprint;
       item.missingBatchClosed = !hasBatchClosed;
       if (item.key.isNotEmpty) {
-        _cachePut(item.key, _receiptToCache(item, null));
+        _cachePut(item.key, {
+          ..._receiptToCache(item, null),
+          if (ocrSrc != item.path) 'ed': sourceIdentity(ocrSrc),
+        });
         await saveScanCache();
+        // تصحيح محفوظ قديم (زي مبلغ متسجل قبل السكنر) يتحدّث بالقراءة الجديدة علشان التقفيل الجاي ميرجّعهوش
+        if (loadFixes().containsKey(item.key)) saveFix(item);
       }
+      if (ocrSrc != item.path) _dbg('RESCAN_EDITED ${item.key} amt=${item.amount}');
       if (!mounted) return;
       msg.hideCurrentSnackBar();
       msg.showSnackBar(
@@ -12321,6 +12452,201 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) {
         msg.hideCurrentSnackBar();
         msg.showSnackBar(SnackBar(content: w.Text('فشل إعادة الفحص: $e')));
+      }
+    } finally {
+      await rec.close();
+    }
+  }
+
+  // v106: «دي صورة سيستم» من ⋮ كارت الباتش: الصورة تتشال من الباتشات وتتقرا كصورة سيستم
+  // (نفس قراءة صورة السيستم). القرار بيتحفظ للتقفيل الجاي، وبيرجع بـ «دي صورة باتش» من صفحة صور السيستم.
+  Future<void> markReceiptAsSystem(ReceiptItem item) async {
+    if (busy) return;
+    var key = item.key;
+    if (key.isEmpty) {
+      try {
+        key = '${baseName(item.path)}:${File(item.path).lengthSync()}';
+      } catch (_) {}
+    }
+    final msg = ScaffoldMessenger.of(context);
+    if (key.isEmpty || !File(item.path).existsSync()) {
+      msg.showSnackBar(const SnackBar(content: w.Text('الصورة مش موجودة.')));
+      return;
+    }
+    final ok = await _confirm(
+      'دي صورة سيستم',
+      'الصورة دي هتتشال من الباتشات وتتقرا كصورة سيستم.\n'
+          'لو غلط: صفحة صور السيستم ← ⋮ ← «دي صورة باتش».',
+    );
+    if (!ok || !mounted) return;
+    msg.hideCurrentSnackBar();
+    msg.showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 30),
+        content: w.Text('بقرا الصورة كصورة سيستم...'),
+      ),
+    );
+    final rec = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final srcName = key.contains(':')
+          ? key.substring(0, key.lastIndexOf(':'))
+          : baseName(item.path);
+      // نسخة ثابتة (صورة الباتش اسمها رقم الماكينة وممكن تتكتب عليها في التقفيل الجاي)
+      final dir = Directory('$baseDir/.sys_moved')..createSync(recursive: true);
+      final dst = '${dir.path}/$srcName';
+      if (item.path != dst) File(item.path).copySync(dst);
+      final res = await rec.processImage(InputImage.fromFilePath(dst));
+      var sp = parseSysConsole(
+        res.text,
+        srcName,
+        rt: res,
+        path: dst,
+        force: true,
+      )!;
+      Directory(tmpDir).createSync(recursive: true);
+      sp = await _sysSecondRead(sp, dst, '$tmpDir/asys_enh.jpg', rec);
+      sp.srcKey = key;
+      applySysFix(sp);
+      saveKindOverride(key, 'sys');
+      await loadScanCache();
+      _cachePut(key, {'k': 'console', ...sp.toJson()});
+      await saveScanCache();
+      final oldPath = item.path;
+      if (!mounted) return;
+      setState(() {
+        processedItems.remove(item);
+        sysReads.removeWhere((x) => x.srcKey == key);
+        sysReads.add(sp);
+      });
+      // نسخة الباتش اللي في raw_images بس (الصورة الأصلية في الواتساب مبتتلمسش)
+      if (oldPath.startsWith('$rawImagesDir/') && oldPath != dst) {
+        try {
+          File(oldPath).deleteSync();
+        } catch (_) {}
+      }
+      _dbg('KIND_SYS $key tid=${sp.tid} amt=${sp.amount}');
+      _saveClosing(force: true);
+      msg.hideCurrentSnackBar();
+      msg.showSnackBar(
+        SnackBar(
+          content: w.Text(
+            '✅ اتنقلت لصور السيستم: ${sp.tid ?? 'الترمنل مش مقروء'} • ${sp.amount != null ? _fmtMoney(sp.amount!) : 'المبلغ مش مقروء'}',
+          ),
+        ),
+      );
+      await _refresh();
+    } catch (e) {
+      if (mounted) {
+        msg.hideCurrentSnackBar();
+        msg.showSnackBar(SnackBar(content: w.Text('فشل النقل: $e')));
+      }
+    } finally {
+      await rec.close();
+    }
+  }
+
+  // v106: «دي صورة باتش» من ⋮ كارت صورة السيستم: الصورة تتشال من صور السيستم وتتقرا باتش من جديد.
+  Future<void> markSystemAsBatch(SysTotal s) async {
+    if (busy) return;
+    final msg = ScaffoldMessenger.of(context);
+    final img = _sysImagePath(s);
+    final key = sysSourceKey(s);
+    if (img == null || key == null) {
+      msg.showSnackBar(const SnackBar(content: w.Text('الصورة مش موجودة.')));
+      return;
+    }
+    final ok = await _confirm(
+      'دي صورة باتش',
+      'الصورة دي هتتشال من صور السيستم وتتقرا باتش.\n'
+          'لو غلط: كارت الباتش ← ⋮ ← «دي صورة سيستم».',
+    );
+    if (!ok || !mounted) return;
+    msg.hideCurrentSnackBar();
+    msg.showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 30),
+        content: w.Text('بقرا الصورة كباتش...'),
+      ),
+    );
+    final rec = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final srcName = key.contains(':')
+          ? key.substring(0, key.lastIndexOf(':'))
+          : baseName(img);
+      Directory(rawImagesDir).createSync(recursive: true);
+      final dst = '$rawImagesDir/wa_$srcName';
+      if (img != dst) File(img).copySync(dst);
+      final res = await rec.processImage(InputImage.fromFilePath(dst));
+      final a = analyzeLines(toLines(res));
+      double? alt;
+      var hasBatchClosed = _hasBatchClosedText(res.text);
+      var hasReprint = RegExp(
+        r'REPRINT|SUMMARY|DUPLICATE',
+        caseSensitive: false,
+      ).hasMatch(res.text.toUpperCase());
+      if (_needSecondRead(a, res.text, hasReprint)) {
+        try {
+          Directory(tmpDir).createSync(recursive: true);
+          final ep = '$tmpDir/abat_enh.jpg';
+          await enhanceImageAsync(dst, ep);
+          final res2 = await rec.processImage(InputImage.fromFilePath(ep));
+          final a2 = analyzeLines(toLines(res2));
+          if (_hasBatchClosedText(res2.text)) hasBatchClosed = true;
+          if (RegExp(
+            r'REPRINT|SUMMARY|DUPLICATE',
+            caseSensitive: false,
+          ).hasMatch(res2.text.toUpperCase()))
+            hasReprint = true;
+          alt = mergeSecondRead(a, a2);
+        } catch (_) {}
+      }
+      final item = ReceiptItem(
+        path: dst,
+        tid: a.tid,
+        orderNum: a.tid != null ? terminals[a.tid]?.orderNum : null,
+        row: a.row,
+        unitName: a.unitName,
+        amount: a.val,
+        date: a.date,
+        key: key,
+        ok: a.ok,
+        how: a.how,
+        batches: a.batches,
+        alt: alt,
+        reprintSummary: hasReprint,
+        missingBatchClosed: !hasBatchClosed,
+      );
+      item.txn = a.txn;
+      item.cands = a.cands;
+      item.multiNote = a.multiNote;
+      item.nearNote = a.nearNote;
+      saveKindOverride(key, 'batch');
+      await loadScanCache();
+      _cachePut(key, {..._receiptToCache(item, null), 'g96': true});
+      await saveScanCache();
+      applyReceiptFix(item, loadFixes(), key);
+      if (!mounted) return;
+      setState(() {
+        sysReads.remove(s);
+        sysReads.removeWhere((x) => x.srcKey == key);
+        processedItems.removeWhere((x) => x.key == key);
+        processedItems.add(item);
+      });
+      _dbg('KIND_BATCH $key tid=${item.tid} amt=${item.amount}');
+      _saveClosing(force: true);
+      msg.hideCurrentSnackBar();
+      msg.showSnackBar(
+        SnackBar(
+          content: w.Text(
+            '✅ اتنقلت للباتشات: ${item.tid ?? 'الماكينة مش مقروءة'} • ${item.amount.toStringAsFixed(2)} ج.م',
+          ),
+        ),
+      );
+      await _refresh();
+    } catch (e) {
+      if (mounted) {
+        msg.hideCurrentSnackBar();
+        msg.showSnackBar(SnackBar(content: w.Text('فشل النقل: $e')));
       }
     } finally {
       await rec.close();
@@ -13049,6 +13375,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 if (v == 'share' && imgPath != null) {
                   Share.shareXFiles([XFile(imgPath)], text: nm);
                 }
+                if (v == 'asBatch') markSystemAsBatch(s);
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
@@ -13056,6 +13383,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   const PopupMenuItem(value: 'open', child: w.Text('فتح الصورة')),
                 if (imgPath != null)
                   const PopupMenuItem(value: 'share', child: w.Text('إرسال الصورة')),
+                if (imgPath != null)
+                  PopupMenuItem(
+                    value: 'asBatch',
+                    enabled: !busy,
+                    child: const w.Text('دي صورة باتش'),
+                  ),
               ],
             ),
           ],
@@ -13674,6 +14007,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ? <SysTotal>[]
         : List<SysTotal>.from(sysReads);
     final oldFixes = loadFixes();
+    // v106: اللي اتنقل من ⋮ الكارت (سيستم ↔ باتش) ميرجعش مرتين
+    previousReceipts.removeWhere(
+      (it) => kindOverrideOf(oldFixes, it.key) == 'sys',
+    );
+    previousSystems.removeWhere((s) {
+      final k = sysSourceKey(s);
+      return k != null && kindOverrideOf(oldFixes, k) == 'batch';
+    });
     for (final it in processedItems) {
       if (it.how == 'manual' || oldFixes.containsKey(it.key)) saveFix(it);
     }
@@ -13888,6 +14229,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var nextIdx = 0;
     var doneCount = 0;
 
+    final cropStore = _loadCrops(); // v106: مرة واحدة للفحص كله (السكنر اليدوي المحفوظ)
     Future<void> runWorker(int wid) async {
       final recognizer = recognizers[wid];
       while (true) {
@@ -13901,14 +14243,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           int? rotDeg;
           final ckey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxPre = fixes[ckey];
-          final ignPre = (fxPre is Map && fxPre['ign'] is String)
-              ? fxPre['ign'] as String
-              : null;
+          final kindPre = kindOverrideOf(fixes, ckey);
+          final ignPre = kindPre == 'batch'
+              ? 'keep'
+              : ((fxPre is Map && fxPre['ign'] is String)
+                    ? fxPre['ign'] as String
+                    : null);
           final ce = _scanCache[ckey];
           if (ce is Map && ce['v'] == _kScanVer) {
             final kind = ce['k'];
             var hit = true;
             if (ignPre == 'keep' && kind != 'receipt') hit = false;
+            if (kindPre == 'sys' && kind != 'console') hit = false;
+            // v106: باتش محفوظ من غير BATCH CLOSED قبل كشف ملخص A2R SYSTEM: يتقرا تاني مرة واحدة
+            if (kind == 'receipt' &&
+                kindPre == null &&
+                ce['nobc'] == true &&
+                ce['v106'] != true)
+              hit = false;
             if (kind == 'none' && autoRotate && ce['ar'] != true) hit = false;
             if (kind == 'pay' && ce['auto'] == null) hit = false;
             if (hit && kind == 'receipt') {
@@ -13952,6 +14304,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ...ce,
                   if (((ce['p'] as String?) ?? '').isEmpty) 'p': f.path,
                 });
+                cs0.srcKey ??= ckey;
                 applySysFix(cs0);
                 sysReads.add(cs0);
               } else if (kind == 'pay') {
@@ -13996,6 +14349,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ckey,
                   lf.path,
                 );
+                // v106: سكنر يدوي محفوظ بعد آخر قراءة: المبلغ يتقرا تاني من نتيجة السكنر (مرة واحدة)
+                final edC = ocrImageOf(lf.path, store: cropStore);
+                if (edC != lf.path && !stopReq) {
+                  final edId = sourceIdentity(edC);
+                  if (ce['ed'] != edId) {
+                    try {
+                      final er = await readBatchImage(
+                        edC,
+                        recognizer,
+                        '$tmpDir/w${wid}_ed_enh.jpg',
+                      );
+                      applyEditedRead(cItem, er);
+                      _cachePut(ckey, {
+                        ..._receiptToCache(cItem, ce['rot'] as int?),
+                        'g96': true,
+                        'ed': edId,
+                      });
+                      _dbg('EDITED_READ ${baseName(f.path)} amt=${cItem.amount}');
+                    } catch (_) {}
+                  }
+                }
                 applyReceiptFix(cItem, fixes, ckey);
                 receiptAt[i] = cItem;
                 processedItems.add(cItem);
@@ -14019,15 +14393,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (stopReq) break;
           final fkey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxm = fixes[fkey];
-          final ign = (fxm is Map && fxm['ign'] is String)
-              ? fxm['ign'] as String
-              : null;
-          if (ign != 'keep') {
+          final kindOv = kindOverrideOf(fixes, fkey);
+          final ign = kindOv == 'batch'
+              ? 'keep'
+              : ((fxm is Map && fxm['ign'] is String)
+                    ? fxm['ign'] as String
+                    : null);
+          if (ign != 'keep' || kindOv == 'sys') {
             final sp = parseSysConsole(
               res.text,
               baseName(f.path),
               rt: res,
               path: f.path,
+              force: kindOv == 'sys',
             );
             if (sp != null) {
               final spFull = stopReq
@@ -14038,6 +14416,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       '$tmpDir/w${wid}_sys_enh.jpg',
                       recognizer,
                     );
+              spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
               _cachePut(fkey, {'k': 'console', ...spFull.toJson()});
@@ -14141,6 +14520,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     '$tmpDir/w${wid}_sys_enh.jpg',
                     recognizer,
                   );
+            spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
             _cachePut(fkey, {'k': 'console', ...spFull.toJson()});
@@ -14161,7 +14541,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           if (isReceipt) {
             final key = '${baseName(f.path)}:${f.lengthSync()}';
-            final a = analyzeLines(toLines(res));
+            var a = analyzeLines(toLines(res));
             double? alt;
             bool hasBatchClosed = _hasBatchClosedText(res.text);
             bool hasReprint = RegExp(
@@ -14234,6 +14614,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               await fixImageAsync(f.path, dst, 0);
               localFile = File(dst);
             }
+            // v106: الصورة دي عليها سكنر يدوي محفوظ: المبلغ يتقرا من نتيجة السكنر (مش الصورة المستلمة)
+            final edited = ocrImageOf(localFile.path, store: cropStore);
+            if (edited != localFile.path && !stopReq) {
+              try {
+                final er = await readBatchImage(
+                  edited,
+                  recognizer,
+                  '$tmpDir/w${wid}_ed_enh.jpg',
+                );
+                final tid0 = a.tid, row0 = a.row, unit0 = a.unitName, how0 = a.how;
+                a = er.a;
+                if (a.tid == null && tid0 != null) {
+                  a.tid = tid0;
+                  a.row = row0;
+                  a.unitName = unit0;
+                  a.how = how0;
+                }
+                alt = er.alt;
+                hasBatchClosed = er.batchClosed;
+                hasReprint = er.reprint;
+                _dbg('EDITED_READ ${baseName(f.path)} amt=${a.val}');
+              } catch (_) {}
+            }
 
             final item = ReceiptItem(
               path: localFile.path,
@@ -14259,6 +14662,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _cachePut(key, {
               ..._receiptToCache(item, workPath != f.path ? rotDeg : null),
               'g96': true, // اتعدّى فحص "مستند ولا لأ" بتاع v96
+              if (edited != localFile.path) 'ed': sourceIdentity(edited),
             });
             applyReceiptFix(item, fixes, key);
             receiptAt[i] = item;
@@ -14996,6 +15400,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               reReadTerminal(item);
                             } else if (v == 'rescan') {
                               rescanSingleReceipt(item);
+                            } else if (v == 'asSys') {
+                              markReceiptAsSystem(item);
                             }
                           },
                           itemBuilder: (_) => [
@@ -15034,6 +15440,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   context,
                                   'إعادة فحص الصورة دي فقط',
                                   'Rescan this image only',
+                                ),
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'asSys',
+                              enabled: !busy,
+                              child: w.Text(
+                                _l(
+                                  context,
+                                  'دي صورة سيستم',
+                                  'This is a system photo',
                                 ),
                               ),
                             ),
@@ -17354,6 +17771,8 @@ class _ReviewPageState extends State<ReviewPage> {
             ),
           ),
         );
+      // v106: المبلغ يتقرا من نتيجة السكنر (صفحة واحدة) ويتحط في الخانة، وانت اللي بتدوس «حفظ»
+      if (created.length == 1) await _readEditedAmount(created.first);
     } catch (e) {
       if (!saved)
         for (final f in created) {
@@ -17367,6 +17786,45 @@ class _ReviewPageState extends State<ReviewPage> {
         ).showSnackBar(SnackBar(content: Text('السكنر اليدوي ما اتحفظش: $e')));
     } finally {
       if (mounted) setState(() => _manualBusy = false);
+    }
+  }
+
+  Future<void> _readEditedAmount(String page) async {
+    final it = item;
+    final rec = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      Directory(tmpDir).createSync(recursive: true);
+      final er = await readBatchImage(page, rec, '$tmpDir/rv_ed_enh.jpg');
+      if (er.a.val <= 0) return;
+      applyEditedRead(it, er);
+      if (it.key.isNotEmpty) {
+        await loadScanCache();
+        final prev = _scanCache[it.key];
+        final rot = prev is Map ? prev['rot'] : null;
+        _cachePut(it.key, {
+          ..._receiptToCache(it, rot is int ? rot : null),
+          'g96': true,
+          'ed': sourceIdentity(page),
+        });
+        await saveScanCache();
+      }
+      changed = true;
+      _dbg('EDITED_READ(review) ${it.key} amt=${it.amount}');
+      if (!mounted || !identical(item, it)) return;
+      setState(() {
+        amt.text = it.amount.toStringAsFixed(2);
+        if (it.orderNum != null) order = it.orderNum;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'المبلغ اتقرا من نتيجة السكنر: ${it.amount.toStringAsFixed(2)} ج.م — راجعه ودوس «حفظ».',
+          ),
+        ),
+      );
+    } catch (_) {
+    } finally {
+      await rec.close();
     }
   }
 
