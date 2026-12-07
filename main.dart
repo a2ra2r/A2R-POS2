@@ -9046,6 +9046,128 @@ String _tableXml(int id, String name, String ref, List<String> cols) {
   return sb.toString();
 }
 
+// ───────── v110d: تنسيق موحّد لخلايا المبالغ (رقمين عشريين + نفس الخط) + عرض الأعمدة ─────────
+String _xmlSetAttr(String open, String name, String val) {
+  final re = RegExp('\\s$name="[^"]*"');
+  if (re.hasMatch(open)) return open.replaceFirst(re, ' $name="$val"');
+  final end = open.endsWith('/>') ? open.length - 2 : open.length - 1;
+  return '${open.substring(0, end)} $name="$val"${open.substring(end)}';
+}
+
+// كتالوج الـ xf بتاع styles.xml: بينسخ ستايل خلية ويغيّر الخط/شكل الرقم بس (اللون والخلفية والحدود زي ما هم)
+class XfBookV110d {
+  final String prefix, suffix, cxOpen;
+  final List<String> xfs;
+  XfBookV110d._(this.prefix, this.cxOpen, this.xfs, this.suffix);
+  static XfBookV110d? parse(String? styles) {
+    if (styles == null) return null;
+    final m = RegExp(r'(<cellXfs\b[^>]*>)(.*?)</cellXfs>', dotAll: true).firstMatch(styles);
+    if (m == null) return null;
+    final xfs = [
+      for (final x in RegExp(r'<xf\b[^>]*?/>|<xf\b[^>]*?[^/]>.*?</xf>', dotAll: true).allMatches(m.group(2)!))
+        x.group(0)!,
+    ];
+    if (xfs.isEmpty) return null;
+    return XfBookV110d._(styles.substring(0, m.start), m.group(1)!, xfs, styles.substring(m.end));
+  }
+
+  int fontOf(int s) {
+    if (s < 0 || s >= xfs.length) return 0;
+    return int.tryParse(RegExp(r'\bfontId="(\d+)"').firstMatch(xfs[s])?.group(1) ?? '') ?? 0;
+  }
+
+  final Map<String, int> _cache = {};
+  int restyle(int s, {required int fontId, int? numFmtId}) {
+    final key = '$s|$fontId|$numFmtId';
+    final c = _cache[key];
+    if (c != null) return c;
+    final src = (s >= 0 && s < xfs.length) ? xfs[s] : xfs[0];
+    final om = RegExp(r'<xf\b[^>]*?>').firstMatch(src)!;
+    var open = om.group(0)!;
+    open = _xmlSetAttr(open, 'fontId', '$fontId');
+    open = _xmlSetAttr(open, 'applyFont', '1');
+    if (numFmtId != null) {
+      open = _xmlSetAttr(open, 'numFmtId', '$numFmtId');
+      open = _xmlSetAttr(open, 'applyNumberFormat', '1');
+    }
+    final nx = src.replaceRange(om.start, om.end, open);
+    var idx = xfs.indexOf(nx);
+    if (idx < 0) {
+      xfs.add(nx);
+      idx = xfs.length - 1;
+    }
+    _cache[key] = idx;
+    return idx;
+  }
+
+  String build() {
+    final open = _xmlSetAttr(cxOpen, 'count', '${xfs.length}');
+    return '$prefix$open${xfs.join()}</cellXfs>$suffix';
+  }
+}
+
+// بيغيّر s="..." لخلية موجودة (الخلية الفاضية اللي مش موجودة بتفضل زي ما هي)
+String _restyleCellV110d(String sheet, String col, int row, int Function(int s) f) {
+  final rm = _findRow(sheet, row);
+  if (rm == null) return sheet;
+  var rowXml = rm.group(0)!;
+  for (final m in _cellRe.allMatches(rowXml)) {
+    final cell = m.group(0)!;
+    final om = RegExp(r'<c\b[^>]*?>').firstMatch(cell)!;
+    final r = RegExp(r'\br="([A-Z]+)\d+"').firstMatch(om.group(0)!);
+    if (r == null || r.group(1) != col) continue;
+    final s0 = int.tryParse(RegExp(r'\bs="(\d+)"').firstMatch(om.group(0)!)?.group(1) ?? '') ?? 0;
+    final open = _xmlSetAttr(om.group(0)!, 's', '${f(s0)}');
+    rowXml = rowXml.replaceRange(m.start, m.end, cell.replaceRange(om.start, om.end, open));
+    return sheet.replaceRange(rm.start, rm.end, rowXml);
+  }
+  return sheet;
+}
+
+// أقل عرض للعمود: لو أصغر بنكبّره (ولو متعرّف ضمن مدى بنفصله)
+String _minColWidthV110d(String xml, int col, double width) {
+  final cm = RegExp(r'<cols>(.*?)</cols>', dotAll: true).firstMatch(xml);
+  if (cm == null) return _ensureColWidth(xml, col, width);
+  final inner = cm.group(1)!;
+  for (final c in RegExp(r'<col\b[^>]*/?>').allMatches(inner)) {
+    final t = c.group(0)!;
+    final mn = int.tryParse(RegExp(r'\bmin="(\d+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    final mx = int.tryParse(RegExp(r'\bmax="(\d+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    if (col < mn || col > mx) continue;
+    final w0 = double.tryParse(RegExp(r'\bwidth="([\d.]+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    if (w0 >= width) return xml;
+    String piece(int a, int b, {double? w}) {
+      var p = _xmlSetAttr(_xmlSetAttr(t, 'min', '$a'), 'max', '$b');
+      if (w != null) p = _xmlSetAttr(_xmlSetAttr(p, 'width', '$w'), 'customWidth', '1');
+      return p;
+    }
+
+    final parts = [
+      if (mn < col) piece(mn, col - 1),
+      piece(col, col, w: width),
+      if (mx > col) piece(col + 1, mx),
+    ].join();
+    final ni = inner.replaceRange(c.start, c.end, parts);
+    return xml.replaceRange(cm.start, cm.end, '<cols>$ni</cols>');
+  }
+  return _ensureColWidth(xml, col, width);
+}
+
+// أكتر خط مستخدم في خلايا الجدول العادية (من غير صف العناوين والإجمالي)
+int bodyFontV110d(String sheet, XfBookV110d book, int r1, int r2, int c1, int c2) {
+  final cnt = <int, int>{};
+  for (var r = r1; r <= r2; r++) {
+    for (var c = c1; c <= c2; c++) {
+      final s = _cellStyle(sheet, _colNameV110b(c), r);
+      if (s == null) continue;
+      final f = book.fontOf(int.parse(s));
+      cnt[f] = (cnt[f] ?? 0) + 1;
+    }
+  }
+  if (cnt.isEmpty) return book.fontOf(0);
+  return cnt.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+}
+
 MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
   final arc = ZipDecoder().decodeBytes(tpl);
   final sheetPath = _firstSheetPath(arc);
@@ -9216,6 +9338,30 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
   final add = <String, String>{};
   final drop = <String>{};
 
+  // ── v110d: كل خلايا المبالغ بنفس الخط ورقمين عشريين (0.00)، والأعمدة عريضة كفاية (من غير ########) ──
+  var shD = sheet;
+  final book = XfBookV110d.parse(textOf('xl/styles.xml'));
+  final totalCol = colOf((h) => h == 'total' || h == 'الاجمالي' || h == 'الإجمالي');
+  final grandCol = colOf((h) => (h.contains('اجمالي') || h.contains('إجمالي')) && h != 'الاجمالي' && h != 'الإجمالي') ??
+      colOf((h) => h.contains('اجمالي') || h.contains('إجمالي'));
+  final moneyCols = <int>{visaCol, sysCol, ?totalCol, ?grandCol};
+  if (book != null) {
+    final bodyFont = bodyFontV110d(shD, book, hdrRow + 1, lastData, firstCol, lastCol);
+    final endRow = math.max(lastRow, totalRow ?? 0);
+    for (var r = hdrRow + 1; r <= endRow; r++) {
+      for (final c in moneyCols) {
+        shD = _restyleCellV110d(shD, _colNameV110b(c), r, (s0) => book.restyle(s0, fontId: bodyFont, numFmtId: 2));
+      }
+      shD = _restyleCellV110d(shD, dL, r, (s0) => book.restyle(s0, fontId: bodyFont));
+    }
+    replace['xl/styles.xml'] = book.build();
+  }
+  for (final c in moneyCols) {
+    shD = _minColWidthV110d(shD, c, 16);
+  }
+  shD = _minColWidthV110d(shD, diffCol, 26);
+  sheet = shD;
+
   // ── توسيع الجدول بالعمودين ──
   if (tableXml != null && tablePath != null) {
     var tx = tableXml;
@@ -9359,14 +9505,14 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
     ..write('<sheetFormatPr defaultRowHeight="18"/>')
     ..write('<cols>'
         '<col min="1" max="1" width="$wName" customWidth="1"/>'
-        '<col min="2" max="2" width="14" customWidth="1"/>'
+        '<col min="2" max="2" width="16" customWidth="1"/>'
         '<col min="3" max="3" width="3" customWidth="1"/>'
         '<col min="4" max="4" width="$wName" customWidth="1"/>'
-        '<col min="5" max="5" width="14" customWidth="1"/>'
+        '<col min="5" max="5" width="16" customWidth="1"/>'
         '<col min="6" max="6" width="3" customWidth="1"/>'
         '<col min="7" max="7" width="$wName" customWidth="1"/>'
-        '<col min="8" max="9" width="14" customWidth="1"/>'
-        '<col min="10" max="10" width="24" customWidth="1"/>'
+        '<col min="8" max="9" width="16" customWidth="1"/>'
+        '<col min="10" max="10" width="26" customWidth="1"/>'
         '</cols>')
     ..write('<sheetData>');
   final rowsSorted = cells.keys.toList()..sort();
