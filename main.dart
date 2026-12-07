@@ -8392,6 +8392,420 @@ List<int> fillTemplate(
   return enc;
 }
 
+// ───────────────── v110: تقرير آخر اليوم (زيادة وعجز) + إشعار «الماكينة تمام» ─────────────────
+// الزيادة/العجز = مجموع الباتشات − السيستم (موجب = زيادة، سالب = عجز) بنفس إشارة فرق السيستم في الكروت.
+String dayDiffWord(double d) {
+  final r = round2(d);
+  if (r == 0) return 'مظبوط';
+  return r > 0
+      ? 'زيادة ${r.toStringAsFixed(2)}'
+      : 'عجز ${(-r).toStringAsFixed(2)}';
+}
+
+// ماكينة واحدة في يوم التقفيل: مجموع باتشاتها ومبلغ السيستم بتاعها
+class MachineDayIn {
+  final int orderNum;
+  final int row; // صف الوحدة في القالب (2..11)
+  final String label; // «أبيس 1»
+  final double batch; // مجموع الباتشات اللي بتتحسب
+  final bool hasBatch;
+  final bool hasSys;
+  final double? sysAmount; // null = صورة السيستم موجودة بس المبلغ محتاج مراجعة
+  const MachineDayIn({
+    required this.orderNum,
+    required this.row,
+    required this.label,
+    required this.batch,
+    required this.hasBatch,
+    required this.hasSys,
+    this.sysAmount,
+  });
+}
+
+// نتيجة الوحدة في التقرير: عمود «السيستم» + عمود «زيادة / عجز»
+class UnitDayResult {
+  final double? sys; // مجموع السيستم المتاح (null = مفيش ولا صورة سيستم)
+  final double? diff; // null = مش محسوب (ناقص صورة / محتاج مراجعة / مفيش شغل)
+  final String text; // اللي بيتكتب في عمود «زيادة / عجز»
+  const UnitDayResult(this.sys, this.diff, this.text);
+}
+
+UnitDayResult unitDayResult(List<MachineDayIn> ms) {
+  final used = ms.where((m) => m.hasBatch || m.hasSys).toList()
+    ..sort((a, b) => a.orderNum.compareTo(b.orderNum));
+  if (used.isEmpty) return const UnitDayResult(null, null, '');
+  var sys = 0.0, batch = 0.0;
+  var anySys = false;
+  final noSys = <String>[], noBatch = <String>[], rv = <String>[];
+  for (final m in used) {
+    batch += m.batch;
+    if (m.hasSys) {
+      if (m.sysAmount == null) {
+        rv.add(m.label);
+      } else {
+        sys += m.sysAmount!;
+        anySys = true;
+      }
+    }
+    if (m.hasBatch && !m.hasSys) noSys.add(m.label);
+    if (m.hasSys && !m.hasBatch) noBatch.add(m.label);
+  }
+  final sysV = anySys ? round2(sys) : null;
+  final notes = <String>[
+    if (noSys.isNotEmpty) 'ناقص سيستم: ${noSys.join('، ')}',
+    if (noBatch.isNotEmpty) 'ناقص باتش: ${noBatch.join('، ')}',
+    if (rv.isNotEmpty) 'السيستم محتاج مراجعة: ${rv.join('، ')}',
+  ];
+  if (notes.isNotEmpty) return UnitDayResult(sysV, null, notes.join(' - '));
+  final d = round2(batch - sys);
+  return UnitDayResult(sysV, d, dayDiffWord(d));
+}
+
+// سطر إشعار اكتمال ماكينة (الباتش + السيستم وصلوا). null = لسه ناقص واحد منهم
+String? machineDoneLine(MachineDayIn m) {
+  if (!m.hasBatch || !m.hasSys) return null;
+  if (m.sysAmount == null) return '⚠️ ${m.label}: السيستم محتاج مراجعة';
+  final d = round2(m.batch - m.sysAmount!);
+  if (d == 0) return '✅ ${m.label} تمام';
+  return '⚠️ ${m.label}: ${dayDiffWord(d)}';
+}
+
+// مرة واحدة لكل ماكينة في اليوم: بيرجع السطور اللي لازم تتبعت ويحدّث الذاكرة.
+// النتيجة لو اتغيرت (صورة اتبعتت تاني/اتصلحت) بتتبعت تاني.
+List<String> doneLinesToSend(
+  Map<String, dynamic> memo,
+  String day,
+  Map<int, String> current,
+) {
+  if (memo['day'] != day) {
+    memo
+      ..clear()
+      ..['day'] = day
+      ..['m'] = <String, dynamic>{};
+  }
+  final m = (memo['m'] is Map)
+      ? Map<String, dynamic>.from(memo['m'] as Map)
+      : <String, dynamic>{};
+  final out = <String>[];
+  final keys = current.keys.toList()..sort();
+  for (final k in keys) {
+    final line = current[k]!;
+    if (m['$k'] == line) continue;
+    m['$k'] = line;
+    out.add(line);
+  }
+  memo['m'] = m;
+  return out;
+}
+
+String _xmlEsc(String s) => s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+
+String? _cellStyle(String xml, String col, int row) {
+  final rm = _findRow(xml, row);
+  if (rm == null) return null;
+  for (final m in _cellRe.allMatches(rm.group(0)!)) {
+    final open = RegExp(r'<c\b[^>]*?>').firstMatch(m.group(0)!)!.group(0)!;
+    final r = RegExp(r'\br="([A-Z]+)\d+"').firstMatch(open);
+    if (r == null || r.group(1) != col) continue;
+    return RegExp(r'\bs="(\d+)"').firstMatch(open)?.group(1);
+  }
+  return null;
+}
+
+List<String> _sharedStrings(Archive arc) {
+  for (final f in arc.files) {
+    if (f.name != 'xl/sharedStrings.xml') continue;
+    final x = utf8.decode(f.content as List<int>, allowMalformed: true);
+    return [
+      for (final si in RegExp(r'<si\b[^>]*>(.*?)</si>', dotAll: true)
+          .allMatches(x))
+        RegExp(r'<t\b[^>]*>([^<]*)</t>')
+            .allMatches(si.group(1)!)
+            .map((t) => _xmlUnesc(t.group(1)!))
+            .join(),
+    ];
+  }
+  return const <String>[];
+}
+
+String _xmlUnesc(String s) => s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+
+String _cellText(String xml, String col, int row, List<String> sst) {
+  final rm = _findRow(xml, row);
+  if (rm == null) return '';
+  for (final m in _cellRe.allMatches(rm.group(0)!)) {
+    final cell = m.group(0)!;
+    final open = RegExp(r'<c\b[^>]*?>').firstMatch(cell)!.group(0)!;
+    final r = RegExp(r'\br="([A-Z]+)\d+"').firstMatch(open);
+    if (r == null || r.group(1) != col) continue;
+    final t = RegExp(r'\bt="([^"]+)"').firstMatch(open)?.group(1);
+    if (t == 'inlineStr') {
+      return RegExp(r'<t\b[^>]*>([^<]*)</t>')
+          .allMatches(cell)
+          .map((x) => _xmlUnesc(x.group(1)!))
+          .join()
+          .trim();
+    }
+    final v = RegExp(r'<v>([^<]*)</v>').firstMatch(cell)?.group(1);
+    if (v == null) return '';
+    if (t == 's') {
+      final i = int.tryParse(v);
+      return (i != null && i >= 0 && i < sst.length) ? sst[i].trim() : '';
+    }
+    return _xmlUnesc(v).trim();
+  }
+  return '';
+}
+
+String _strCell(String ref, String? st, String text) => text.isEmpty
+    ? '<c r="$ref"${st != null ? ' s="$st"' : ''}/>'
+    : '<c r="$ref"${st != null ? ' s="$st"' : ''} t="inlineStr"><is><t>${_xmlEsc(text)}</t></is></c>';
+
+String _numCell(String ref, String? st, double? v) => v == null
+    ? '<c r="$ref"${st != null ? ' s="$st"' : ''}/>'
+    : '<c r="$ref"${st != null ? ' s="$st"' : ''}><v>${round2(v)}</v></c>';
+
+// عرض عمود لو مش متعرّف في القالب
+String _ensureColWidth(String xml, int col, double width) {
+  final cm = RegExp(r'<cols>(.*?)</cols>', dotAll: true).firstMatch(xml);
+  if (cm != null) {
+    for (final c in RegExp(r'<col\b[^>]*/?>').allMatches(cm.group(1)!)) {
+      final mn = int.tryParse(
+            RegExp(r'\bmin="(\d+)"').firstMatch(c.group(0)!)?.group(1) ?? '',
+          ) ??
+          0;
+      final mx = int.tryParse(
+            RegExp(r'\bmax="(\d+)"').firstMatch(c.group(0)!)?.group(1) ?? '',
+          ) ??
+          0;
+      if (col >= mn && col <= mx) return xml;
+    }
+    final add = '<col min="$col" max="$col" width="$width" customWidth="1"/>';
+    // الأعمدة لازم تكون مترتبة: نحطه قبل أول عمود أكبر منه
+    final inner = cm.group(1)!;
+    var pos = inner.length;
+    for (final c in RegExp(r'<col\b[^>]*/?>').allMatches(inner)) {
+      final mn = int.tryParse(
+            RegExp(r'\bmin="(\d+)"').firstMatch(c.group(0)!)?.group(1) ?? '',
+          ) ??
+          0;
+      if (mn > col) {
+        pos = c.start;
+        break;
+      }
+    }
+    final ni = inner.replaceRange(pos, pos, add);
+    return xml.replaceRange(cm.start, cm.end, '<cols>$ni</cols>');
+  }
+  final i = xml.indexOf('<sheetData');
+  if (i < 0) return xml;
+  return xml.replaceRange(
+    i,
+    i,
+    '<cols><col min="$col" max="$col" width="$width" customWidth="1"/></cols>',
+  );
+}
+
+double _colWidthOf(String xml, int col, double def) {
+  final cm = RegExp(r'<cols>(.*?)</cols>', dotAll: true).firstMatch(xml);
+  if (cm == null) return def;
+  for (final c in RegExp(r'<col\b[^>]*/?>').allMatches(cm.group(1)!)) {
+    final t = c.group(0)!;
+    final mn = int.tryParse(RegExp(r'\bmin="(\d+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    final mx = int.tryParse(RegExp(r'\bmax="(\d+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    if (col >= mn && col <= mx) {
+      return double.tryParse(
+            RegExp(r'\bwidth="([\d.]+)"').firstMatch(t)?.group(1) ?? '',
+          ) ??
+          def;
+    }
+  }
+  return def;
+}
+
+// نفس الإكسيل اليومي بالظبط (نفس القالب ونفس C/D/F) + عمودين «السيستم» و«زيادة / عجز» بنفس تنسيق
+// آخر عمود في القالب + صفحة تانية «زيادة وعجز». كله بتعديل XML القالب علشان التنسيق ميتغيرش.
+List<int> buildDayDiffXlsx(
+  List<int> tpl,
+  Map<int, double> totals,
+  Map<int, int> counts,
+  Map<int, UnitDayResult> units,
+) {
+  final filled = fillTemplate(tpl, totals, counts);
+  final arc = ZipDecoder().decodeBytes(filled);
+  final sheetPath = _firstSheetPath(arc);
+  final sst = _sharedStrings(arc);
+  String? textOf(String n) {
+    for (final f in arc.files) {
+      if (f.name == n) {
+        return utf8.decode(f.content as List<int>, allowMalformed: true);
+      }
+    }
+    return null;
+  }
+
+  var sheet = textOf(sheetPath);
+  if (sheet == null) throw Exception('sheet not found: $sheetPath');
+  final hdrSt = _cellStyle(sheet, 'G', 1) ?? _cellStyle(sheet, 'B', 1);
+  final plus = <List<Object>>[], minus = <List<Object>>[];
+  for (var r = 1; r <= 11; r++) {
+    if (r == 1) {
+      sheet = _setCell(sheet!, 'H', 1, (ref, st, f) => _strCell(ref, hdrSt, 'السيستم'));
+      sheet = _setCell(sheet, 'I', 1, (ref, st, f) => _strCell(ref, hdrSt, 'زيادة / عجز'));
+      continue;
+    }
+    final st = _cellStyle(sheet!, 'G', r) ?? _cellStyle(sheet, 'B', r);
+    final u = units[r] ?? const UnitDayResult(null, null, '');
+    sheet = _setCell(sheet, 'H', r, (ref, s0, f) => _numCell(ref, st, u.sys));
+    sheet = _setCell(sheet, 'I', r, (ref, s0, f) => _strCell(ref, st, u.text));
+    if (u.diff != null && u.diff != 0) {
+      final name = _cellText(sheet, 'B', r, sst);
+      final sup = _cellText(sheet, 'G', r, sst);
+      (u.diff! > 0 ? plus : minus).add([name, u.diff!.abs(), sup]);
+    }
+  }
+  final wI = math.max(_colWidthOf(sheet!, 6, 13.6), 24.0);
+  sheet = _ensureColWidth(sheet, 8, _colWidthOf(sheet, 7, 14.95));
+  sheet = _ensureColWidth(sheet, 9, wI);
+  sheet = sheet.replaceFirstMapped(
+    RegExp(r'<dimension ref="([A-Z]+\d+):[A-Z]+(\d+)"'),
+    (m) => '<dimension ref="${m.group(1)}:I${m.group(2)}"',
+  );
+
+  // ── الصفحة التانية ──
+  final bodySt = _cellStyle(sheet, 'B', 2);
+  final rtl = RegExp(r'<sheetView\b[^>]*rightToLeft="1"').hasMatch(sheet);
+  final wUnit = _colWidthOf(sheet, 2, 19.25);
+  final rowsN = math.max(plus.length, minus.length);
+  final sb = StringBuffer()
+    ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+    ..write(
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
+    )
+    ..write('<sheetViews><sheetView workbookViewId="0"${rtl ? ' rightToLeft="1"' : ''}/></sheetViews>')
+    ..write('<sheetFormatPr defaultRowHeight="15"/>')
+    ..write('<cols>'
+        '<col min="1" max="1" width="$wUnit" customWidth="1"/>'
+        '<col min="2" max="3" width="15" customWidth="1"/>'
+        '<col min="4" max="4" width="3" customWidth="1"/>'
+        '<col min="5" max="5" width="$wUnit" customWidth="1"/>'
+        '<col min="6" max="7" width="15" customWidth="1"/>'
+        '</cols>')
+    ..write('<sheetData>');
+  sb.write('<row r="1">');
+  for (final e in const [
+    ['A', 'وحدات فيها زيادة'],
+    ['B', 'الزيادة'],
+    ['C', 'المشرف'],
+    ['E', 'وحدات فيها عجز'],
+    ['F', 'العجز'],
+    ['G', 'المشرف'],
+  ]) {
+    sb.write(_strCell('${e[0]}1', hdrSt, e[1]));
+  }
+  sb.write('</row>');
+  for (var i = 0; i < rowsN; i++) {
+    final r = i + 2;
+    sb.write('<row r="$r">');
+    if (i < plus.length) {
+      sb
+        ..write(_strCell('A$r', bodySt, plus[i][0] as String))
+        ..write(_numCell('B$r', bodySt, plus[i][1] as double))
+        ..write(_strCell('C$r', bodySt, plus[i][2] as String));
+    }
+    if (i < minus.length) {
+      sb
+        ..write(_strCell('E$r', bodySt, minus[i][0] as String))
+        ..write(_numCell('F$r', bodySt, minus[i][1] as double))
+        ..write(_strCell('G$r', bodySt, minus[i][2] as String));
+    }
+    sb.write('</row>');
+  }
+  if (rowsN == 0) {
+    sb.write('<row r="2">${_strCell('A2', bodySt, 'مفيش زيادة ولا عجز')}</row>');
+  }
+  sb
+    ..write('</sheetData>')
+    ..write('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>')
+    ..write('</worksheet>');
+
+  // اسم ملف ومعرّف مش مستخدمين
+  final names = arc.files.map((f) => f.name).toSet();
+  var n = 2;
+  while (names.contains('xl/worksheets/sheet$n.xml')) {
+    n++;
+  }
+  final newPath = 'xl/worksheets/sheet$n.xml';
+  var wb = textOf('xl/workbook.xml')!;
+  var rels = textOf('xl/_rels/workbook.xml.rels')!;
+  var ct = textOf('[Content_Types].xml')!;
+  var rid = 'rIdA2R1';
+  var k = 1;
+  while (rels.contains('Id="$rid"')) {
+    rid = 'rIdA2R${++k}';
+  }
+  var maxId = 0;
+  for (final m in RegExp(r'<sheet\b[^>]*\bsheetId="(\d+)"').allMatches(wb)) {
+    maxId = math.max(maxId, int.parse(m.group(1)!));
+  }
+  // نفس بادئة الـ namespace بتاعة r:id اللي في الملف
+  final pfx =
+      RegExp(r'<sheet\b[^>]*?\s([A-Za-z0-9]+):id="').firstMatch(wb)?.group(1) ?? 'r';
+  wb = wb.replaceFirst(
+    '</sheets>',
+    '<sheet name="زيادة وعجز" sheetId="${maxId + 1}" $pfx:id="$rid"/></sheets>',
+  );
+  rels = rels.replaceFirst(
+    '</Relationships>',
+    '<Relationship Id="$rid" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet$n.xml"/></Relationships>',
+  );
+  if (!ct.contains('PartName="/$newPath"')) {
+    ct = ct.replaceFirst(
+      '</Types>',
+      '<Override PartName="/$newPath" '
+          'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+    );
+  }
+
+  final out = Archive();
+  void put(String name, String s) {
+    final b = utf8.encode(s);
+    out.addFile(ArchiveFile(name, b.length, b));
+  }
+
+  for (final f in arc.files) {
+    if (!f.isFile) continue;
+    if (f.name == sheetPath) {
+      put(f.name, sheet);
+    } else if (f.name == 'xl/workbook.xml') {
+      put(f.name, wb);
+    } else if (f.name == 'xl/_rels/workbook.xml.rels') {
+      put(f.name, rels);
+    } else if (f.name == '[Content_Types].xml') {
+      put(f.name, ct);
+    } else {
+      final c = f.content as List<int>;
+      out.addFile(ArchiveFile(f.name, c.length, c));
+    }
+  }
+  put(newPath, sb.toString());
+  final enc = ZipEncoder().encode(out);
+  if (enc == null) throw Exception('zip encode failed');
+  return enc;
+}
+
 // ───────────────── قنوات النظام (واتساب مباشر / فتح فولدر) ─────────────────
 const MethodChannel _chan = MethodChannel('pos/native');
 
@@ -11824,6 +12238,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final badKeys = <String>[]; // v101: الكروت اللي عليها ⚠️ في الإشعار ده
     String? openKey;
     var openBad = false;
+    var doneLines = <String>[]; // v110: ماكينات اكتمل لها الباتش + السيستم
     try {
       final keys = ready.map((e) => e.key).toSet();
       quickNewInRunG = <String, String>{};
@@ -11872,6 +12287,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           openBad = isBad;
         }
       }
+      // v110: الماكينات اللي وصلها حاجة جديدة في الفحص ده، لو بقى عندها باتش + سيستم = إشعار «تمام» على طول
+      try {
+        final affected = <int>{
+          for (final it in processedItems)
+            if (keys.contains(it.key) && it.orderNum != null) it.orderNum!,
+          for (final sy in sysReads)
+            if (newNames.contains(sy.file) &&
+                sy.tid != null &&
+                terminals[sy.tid] != null)
+              terminals[sy.tid]!.orderNum,
+        };
+        if (affected.isNotEmpty) doneLines = await _doneLinesFor(affected);
+      } catch (e) {
+        _dbg('DONE_FAIL $e');
+      }
     } catch (e) {
       _dbg('LITE_FAIL $e');
     } finally {
@@ -11879,15 +12309,188 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     // سطر «فشل الفحص» مالوش كارت يتوافق عليه: التنبيه ده بيفضل لحد ما تفتح السجل
     final failLine = lines.any((l) => l.startsWith('⚠️ فشل الفحص'));
-    if (lines.isNotEmpty) {
+    if (lines.isNotEmpty || doneLines.isNotEmpty) {
+      // v110: سطر الاكتمال الأول، وعنوان الإشعار نفسه «✅ أبيس 1 تمام» / «⚠️ أبيس 1: عجز ...»
+      final all = <String>[
+        for (final d in doneLines)
+          d.startsWith('✅') ? '$d (الباتش مطابق للسيستم)' : d,
+        ...lines,
+      ];
       await _quickNotify(
-        lines,
+        all,
         openKey: openKey,
         badKeys: failLine ? const <String>[] : badKeys,
+        title: doneLines.isEmpty
+            ? null
+            : (doneLines.length == 1
+                  ? doneLines.first
+                  : '${doneLines.any((d) => d.startsWith('⚠️')) ? '⚠️' : '✅'} اكتمل ${doneLines.length} ماكينات'),
       );
     }
     // v107: أي ملف وصل والفحص شغال (المراقبة كانت بتتجاهله) يتشاف على طول بدل ما يستنى 15-30 ثانية
     if (mounted && autoScan) _onNativeDirChangeH();
+  }
+
+  // ── v110: بيانات كل ماكينة في يوم التقفيل (الباتشات + السيستم) ──
+  String? _closingDay() {
+    final dc = <String, int>{};
+    for (final r in processedItems) {
+      if (r.date != null) dc[r.date!] = (dc[r.date!] ?? 0) + 1;
+    }
+    if (dc.isEmpty) return null;
+    return dc.entries.reduce((a, b) => a.value > b.value ? a : b).key;
+  }
+
+  List<MachineDayIn> _machineDayInputs({Set<int>? only}) {
+    final day = _closingDay();
+    bool sameDay(String? d) => d == null || day == null || d == day;
+    final batch = <int, double>{};
+    for (final x in processedItems) {
+      if (x.counts && x.amount > 0 && x.orderNum != null && sameDay(x.date)) {
+        batch[x.orderNum!] = (batch[x.orderNum!] ?? 0) + x.amount;
+      }
+    }
+    final sys = <int, SysTotal>{};
+    for (final s in sysReads) {
+      final info = s.tid != null ? terminals[s.tid] : null;
+      if (info == null || !sameDay(s.date)) continue;
+      final cur = sys[info.orderNum];
+      if (cur == null || s.printed.compareTo(cur.printed) > 0) {
+        sys[info.orderNum] = s;
+      }
+    }
+    final out = <MachineDayIn>[];
+    final orders = {...batch.keys, ...sys.keys}.toList()..sort();
+    for (final o in orders) {
+      if (only != null && !only.contains(o)) continue;
+      final tid = numToTid[o];
+      final info = tid != null ? terminals[tid] : null;
+      if (info == null) continue;
+      out.add(
+        MachineDayIn(
+          orderNum: o,
+          row: info.excelRow,
+          label: machineLabel(o, info.unitName),
+          batch: round2(batch[o] ?? 0),
+          hasBatch: batch.containsKey(o),
+          hasSys: sys.containsKey(o),
+          sysAmount: sys[o]?.amount,
+        ),
+      );
+    }
+    return out;
+  }
+
+  // مرة واحدة لكل ماكينة في اليوم (بتتبعت تاني بس لو النتيجة اتغيرت)
+  Future<List<String>> _doneLinesFor(Set<int> affected) async {
+    final cur = <int, String>{};
+    for (final m in _machineDayInputs(only: affected)) {
+      final l = machineDoneLine(m);
+      if (l != null) cur[m.orderNum] = l;
+    }
+    if (cur.isEmpty) return const <String>[];
+    final p = await SharedPreferences.getInstance();
+    Map<String, dynamic> memo;
+    try {
+      memo = Map<String, dynamic>.from(
+        jsonDecode(p.getString('doneNotifV110') ?? '{}') as Map,
+      );
+    } catch (_) {
+      memo = <String, dynamic>{};
+    }
+    final n = DateTime.now();
+    final day =
+        '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+    final out = doneLinesToSend(memo, day, cur);
+    await p.setString('doneNotifV110', jsonEncode(memo));
+    return out;
+  }
+
+  // ── v110: «📊 تقرير آخر اليوم»: نفس إكسيل اليوم + السيستم + زيادة/عجز + صفحة «زيادة وعجز» ──
+  Future<void> makeDayDiffReport() async {
+    void snack(String t) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: w.Text(t)));
+    }
+
+    if (processedItems.isEmpty && sysReads.isEmpty) {
+      snack('مفيش إيصالات. شغّل فحص التقفيل الأول.');
+      return;
+    }
+    final tpl = await loadTemplateBytes();
+    if (tpl == null) {
+      snack('قالب "الاسكندريه 00.xlsx" مش موجود في فولدر A2R@POS.');
+      return;
+    }
+    final day = _closingDay() ?? 'اليوم';
+    // نفس حساب الإكسيل اليومي بالظبط (عمود C و D)
+    final totals = <int, double>{for (var r = 2; r <= 11; r++) r: 0.0};
+    final devs = <int, Set<String>>{};
+    for (final it in processedItems) {
+      if (!it.counts || (it.date != null && it.date != day)) continue;
+      if (it.row != null && it.amount > 0) {
+        totals[it.row!] = (totals[it.row!] ?? 0.0) + it.amount;
+        devs
+            .putIfAbsent(it.row!, () => <String>{})
+            .add('${it.orderNum ?? it.tid ?? it.path}');
+      }
+    }
+    final counts = {for (final e in devs.entries) e.key: e.value.length};
+    final byRow = <int, List<MachineDayIn>>{};
+    for (final m in _machineDayInputs()) {
+      byRow.putIfAbsent(m.row, () => <MachineDayIn>[]).add(m);
+    }
+    final units = {
+      for (final e in byRow.entries) e.key: unitDayResult(e.value),
+    };
+    String path;
+    try {
+      final bytes = buildDayDiffXlsx(tpl, totals, counts, units);
+      final f = File('$outputDir/الاسكندريه زيادة وعجز $day.xlsx');
+      f.createSync(recursive: true);
+      f.writeAsBytesSync(bytes);
+      path = f.path;
+    } catch (e) {
+      snack('⚠️ فشل عمل التقرير: $e');
+      return;
+    }
+    if (!mounted) return;
+    final plus = units.values.where((u) => (u.diff ?? 0) > 0).length;
+    final minus = units.values.where((u) => (u.diff ?? 0) < 0).length;
+    final miss = units.values.where((u) => u.diff == null && u.text.isNotEmpty).length;
+    final rv = processedItems.where((e) => e.needsReview).length;
+    final act = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const w.Text('📊 تقرير آخر اليوم'),
+        content: w.Text(
+          'اتعمل: ${baseName(path)}\n'
+          '• زيادة: $plus وحدة • عجز: $minus وحدة'
+          '${miss > 0 ? '\n• $miss وحدة ناقصها صورة (مكتوبة في التقرير)' : ''}'
+          '${rv > 0 ? '\n⚠️ لسه $rv إيصال محتاج مراجعة، الأرقام ممكن تتغير' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'share'),
+            child: const w.Text('مشاركة'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'open'),
+            child: const w.Text('فتح'),
+          ),
+        ],
+      ),
+    );
+    if (act == 'open') {
+      await openFile(
+        path,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+    } else if (act == 'share') {
+      try {
+        await Share.shareXFiles([XFile(path)], text: 'زيادة وعجز $day');
+      } catch (_) {}
+    }
   }
 
   String _sysLiteLine(SysTotal sy) {
@@ -11962,6 +12565,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     List<String> lines, {
     String? openKey,
     List<String> badKeys = const <String>[],
+    String? title, // v110: عنوان «أبيس 1 تمام» لما ماكينة تكمل
   }) async {
     final text = lines.join('\n');
     final bad = lines.any((l) => l.startsWith('⚠️'));
@@ -11985,6 +12589,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await postAutoNotify(
       tab: 'home',
       title:
+          title ??
           '${bad ? '⚠️' : '✅'} A2R POS - فحص تلقائي${lines.length > 1 ? ' (${lines.length} ملفات)' : ''}',
       text: text,
       bad: bad,
@@ -13280,6 +13885,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           subtitleOf: subtitleOf,
           onOpen: editReceipt,
           onOpenSys: editSysTotal,
+          onDayReport: makeDayDiffReport,
         ),
       ),
     );
@@ -21780,6 +22386,7 @@ class ClosingReportPage extends StatefulWidget {
   final String Function(ReceiptItem) subtitleOf;
   final Future<void> Function(ReceiptItem) onOpen;
   final Future<void> Function(SysTotal)? onOpenSys;
+  final Future<void> Function()? onDayReport; // v110
   const ClosingReportPage({
     super.key,
     required this.items,
@@ -21789,6 +22396,7 @@ class ClosingReportPage extends StatefulWidget {
     required this.subtitleOf,
     required this.onOpen,
     this.onOpenSys,
+    this.onDayReport,
   });
 
   @override
@@ -21969,6 +22577,22 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
             ListView(
               padding: const EdgeInsets.all(8),
               children: [
+                // v110: تقرير آخر اليوم (إكسيل زيادة وعجز لكل وحدة)
+                if (widget.onDayReport != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: FilledButton.icon(
+                      onPressed: () => widget.onDayReport!(),
+                      icon: const Icon(Icons.table_chart_outlined),
+                      label: w.Text(
+                        _l(
+                          context,
+                          '📊 تقرير آخر اليوم (زيادة وعجز)',
+                          '📊 End-of-day report (over/short)',
+                        ),
+                      ),
+                    ),
+                  ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
