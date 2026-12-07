@@ -55,6 +55,16 @@ jobs:
             sed -i 's|^  uses-material-design: true|  uses-material-design: true\n  assets:\n    - assets/template.xlsx|' pubspec.yaml
             grep -n -A2 "assets" pubspec.yaml
           fi
+          if [ -f ../machines.xlsx ]; then
+            mkdir -p assets
+            cp ../machines.xlsx assets/machines.xlsx
+            if grep -q "^  assets:" pubspec.yaml; then
+              sed -i 's|^  assets:|  assets:\n    - assets/machines.xlsx|' pubspec.yaml
+            else
+              sed -i 's|^  uses-material-design: true|  uses-material-design: true\n  assets:\n    - assets/machines.xlsx|' pubspec.yaml
+            fi
+            grep -n -A3 "assets" pubspec.yaml
+          fi
 
           # ---- native: FileProvider + MainActivity (فتح فولدر / إرسال واتساب مباشر) ----
           mkdir -p android/app/src/main/res/xml
