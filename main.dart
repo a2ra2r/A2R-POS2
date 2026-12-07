@@ -8806,6 +8806,629 @@ List<int> buildDayDiffXlsx(
   return enc;
 }
 
+// ───────────────── v110b: تقرير آخر اليوم على «شيت الماكينات» (كل ماكينة في صفها) ─────────────────
+// القالب بتاع أحمد نفسه (مش متكتب في الكود): «تقرير الماكينات.xlsx» في فولدر A2R@POS.
+// بيتملا عمود visa بمبلغ باتشات كل ماكينة، والكاش بيفضل زي ما هو، ويتضاف عمودين «السيستم» و«زيادة / عجز»
+// كأعمدة في نفس الجدول (Table) علشان التنسيق يفضل واحد، + صفحة «زيادة وعجز».
+const String kMachineSheetName = 'تقرير الماكينات.xlsx';
+
+String _arNormV110b(String s) {
+  var t = s.replaceAll('\u0640', '');
+  t = t
+      .replaceAll(RegExp('[أإآ]'), 'ا')
+      .replaceAll('ة', 'ه')
+      .replaceAll('ى', 'ي');
+  const ad = '٠١٢٣٤٥٦٧٨٩';
+  for (var i = 0; i < 10; i++) {
+    t = t.replaceAll(ad[i], '$i');
+  }
+  return t;
+}
+
+// اسم الماكينة/الوحدة → مفتاح للمقارنة + رقم الماكينة (لو مكتوب في الآخر)
+({String key, int? num}) machineNameKey(String s) {
+  var t = _arNormV110b(s).trim();
+  int? n;
+  final m = RegExp(r'(\d+)\s*$').firstMatch(t);
+  if (m != null) {
+    n = int.parse(m.group(1)!);
+    t = t.substring(0, m.start);
+  }
+  t = t.replaceAll(RegExp(r'[\s\.\-_/،,]+'), '');
+  var changed = true;
+  while (changed) {
+    changed = false;
+    for (final p in const ['وحدهمرور', 'وحده', 'مرور', 'منفذ', 'مجمع', 'قم']) {
+      if (t.startsWith(p) && t.length > p.length + 2) {
+        t = t.substring(p.length);
+        changed = true;
+      }
+    }
+  }
+  return (key: t, num: n);
+}
+
+// ماكينة من جدول الماكينات في التطبيق + بيانات يومها
+class MachineRef {
+  final String unitName;
+  final int? k; // ترتيبها وسط الماكينات الأساسية في الوحدة (null = احتياطي)
+  final int mainCount; // عدد الماكينات الأساسية في الوحدة
+  final String label;
+  final MachineDayIn? day;
+  const MachineRef({
+    required this.unitName,
+    required this.k,
+    required this.mainCount,
+    required this.label,
+    this.day,
+  });
+}
+
+// زيادة/عجز لماكينة واحدة. '' = مفيش باتش ولا سيستم
+String machineDiffText(MachineDayIn? m) {
+  if (m == null || (!m.hasBatch && !m.hasSys)) return '';
+  if (m.hasBatch && !m.hasSys) return 'ناقص سيستم';
+  if (!m.hasBatch && m.hasSys) return 'ناقص باتش';
+  if (m.sysAmount == null) return 'السيستم محتاج مراجعة';
+  return dayDiffWord(m.batch - m.sysAmount!);
+}
+
+double? machineDiff(MachineDayIn? m) {
+  if (m == null || !m.hasBatch || !m.hasSys || m.sysAmount == null) return null;
+  return round2(m.batch - m.sysAmount!);
+}
+
+// صف الشيت → الماكينة. null = مش لاقيها
+MachineRef? matchSheetRow(String rowName, List<MachineRef> refs) {
+  final r = machineNameKey(rowName);
+  if (r.key.isEmpty) return null;
+  bool same(MachineRef m) {
+    final k = machineNameKey(m.unitName).key;
+    return k == r.key || (k.length >= 3 && r.key.contains(k)) || (r.key.length >= 3 && k.contains(r.key));
+  }
+
+  final cands = refs.where((m) => m.k != null && same(m)).toList();
+  if (cands.isEmpty) return null;
+  // لو أكتر من وحدة اتطابقت بالاحتواء، الأقرب في الطول
+  final exact = cands.where((m) => machineNameKey(m.unitName).key == r.key).toList();
+  final pool = exact.isNotEmpty ? exact : cands;
+  if (r.num == null) {
+    final one = pool.where((m) => m.mainCount == 1).toList();
+    return one.length == 1 ? one.first : null;
+  }
+  final hit = pool.where((m) => m.k == r.num).toList();
+  return hit.length == 1 ? hit.first : null;
+}
+
+class MachineSheetResult {
+  final List<int> bytes;
+  final List<String> unmatchedRows; // صفوف في الشيت ملهاش ماكينة
+  final List<MachineRef> notInSheet; // ماكينات اشتغلت النهارده ومش في الشيت (احتياطي مثلاً)
+  final List<String> mapping; // «صف 4: وحدة مرور ابيس 1 ← أبيس 1»
+  final int plus, minus, missing;
+  const MachineSheetResult(
+    this.bytes,
+    this.unmatchedRows,
+    this.notInSheet,
+    this.mapping,
+    this.plus,
+    this.minus,
+    this.missing,
+  );
+}
+
+String _colNameV110b(int n) {
+  var s = '';
+  while (n > 0) {
+    final r = (n - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    n = (n - 1) ~/ 26;
+  }
+  return s;
+}
+
+// بيضيف نص لـ sharedStrings وبيرجع رقمه (عناوين الجدول لازم تبقى نص عادي)
+int _sstAdd(List<String> sstXml, String text) {
+  var x = sstXml[0];
+  final items = RegExp(r'<si\b').allMatches(x).length;
+  x = x.replaceFirst('</sst>', '<si><t xml:space="preserve">${_xmlEsc(text)}</t></si></sst>');
+  x = x.replaceFirstMapped(RegExp(r'uniqueCount="\d+"'), (_) => 'uniqueCount="${items + 1}"');
+  x = x.replaceFirstMapped(RegExp(r'\bcount="(\d+)"'), (m) => 'count="${int.parse(m.group(1)!) + 1}"');
+  sstXml[0] = x;
+  return items;
+}
+
+String _headerCell(String ref, String? st, int sstIdx) =>
+    '<c r="$ref"${st != null ? ' s="$st"' : ''} t="s"><v>$sstIdx</v></c>';
+
+// قيم الخلايا الرقمية (للحساب)
+Map<String, double> _numValues(String sheet) {
+  final out = <String, double>{};
+  for (final m in _cellRe.allMatches(sheet)) {
+    final cell = m.group(0)!;
+    final open = RegExp(r'<c\b[^>]*?>').firstMatch(cell)?.group(0) ?? cell;
+    final r = RegExp(r'\br="([A-Z]+\d+)"').firstMatch(open)?.group(1);
+    if (r == null) continue;
+    final t = RegExp(r'\bt="([^"]+)"').firstMatch(open)?.group(1);
+    if (t != null && t != 'n') continue;
+    final v = RegExp(r'<v>([^<]*)</v>').firstMatch(cell)?.group(1);
+    final d = double.tryParse(v ?? '');
+    if (d != null) out[r] = d;
+  }
+  return out;
+}
+
+// بيحسب القيم المحفوظة للمعادلات البسيطة (جمع خلايا / SUM / SUBTOTAL 109 / visa+cash في الجدول)
+// علشان الملف يبان صح حتى في برامج الموبايل اللي مبتعيدش الحساب. المعادلات نفسها مبتتغيرش.
+String _recalcSimple(String sheet, {required int visaCol, required int cashCol}) {
+  for (var pass = 0; pass < 3; pass++) {
+    final vals = _numValues(sheet);
+    double cv(String ref) => vals[ref] ?? 0.0;
+    final edits = <(int, int, String)>[];
+    for (final m in _cellRe.allMatches(sheet)) {
+      final cell = m.group(0)!;
+      final fm = RegExp(r'<f>([^<]*)</f>').firstMatch(cell);
+      if (fm == null) continue;
+      final open = RegExp(r'<c\b[^>]*?>').firstMatch(cell)!.group(0)!;
+      final ref = RegExp(r'\br="([A-Z]+)(\d+)"').firstMatch(open);
+      if (ref == null) continue;
+      final row = int.parse(ref.group(2)!);
+      final f = _xmlUnesc(fm.group(1)!).replaceAll(' ', '');
+      double? val;
+      final sumCells = RegExp(r'^\(?([A-Z]+\d+(?:\+[A-Z]+\d+)*)\)?$').firstMatch(f);
+      final rng = RegExp(r'^(?:SUBTOTAL\(109,|SUM\()([A-Z]+)(\d+):([A-Z]+)(\d+)\)$').firstMatch(f);
+      if (sumCells != null) {
+        val = sumCells.group(1)!.split('+').fold<double>(0.0, (a, r) => a + cv(r));
+      } else if (rng != null) {
+        final c1 = _colNum(rng.group(1)!), c2 = _colNum(rng.group(3)!);
+        final r1 = int.parse(rng.group(2)!), r2 = int.parse(rng.group(4)!);
+        var s = 0.0;
+        for (var c = c1; c <= c2; c++) {
+          for (var r = r1; r <= r2; r++) {
+            s += cv('${_colNameV110b(c)}$r');
+          }
+        }
+        val = s;
+      } else if (f.contains('[visa]') && f.contains('[cash]') && f.contains('+')) {
+        val = cv('${_colNameV110b(visaCol)}$row') + cv('${_colNameV110b(cashCol)}$row');
+      }
+      if (val == null) continue;
+      final st = RegExp(r'\bs="(\d+)"').firstMatch(open)?.group(1);
+      final nc =
+          '<c r="${ref.group(1)}$row"${st != null ? ' s="$st"' : ''}>${fm.group(0)}<v>${round2(val)}</v></c>';
+      if (nc != cell) edits.add((m.start, m.end, nc));
+    }
+    if (edits.isEmpty) break;
+    for (final e in edits.reversed) {
+      sheet = sheet.replaceRange(e.$1, e.$2, e.$3);
+    }
+  }
+  return sheet;
+}
+
+List<int> _zipOut(Archive arc, Map<String, String> replace, Map<String, String> add, Set<String> drop) {
+  final out = Archive();
+  for (final f in arc.files) {
+    if (!f.isFile || drop.contains(f.name)) continue;
+    final r = replace[f.name];
+    if (r != null) {
+      final b = utf8.encode(r);
+      out.addFile(ArchiveFile(f.name, b.length, b));
+    } else {
+      final c = f.content as List<int>;
+      out.addFile(ArchiveFile(f.name, c.length, c));
+    }
+  }
+  for (final e in add.entries) {
+    final b = utf8.encode(e.value);
+    out.addFile(ArchiveFile(e.key, b.length, b));
+  }
+  final enc = ZipEncoder().encode(out);
+  if (enc == null) throw Exception('zip encode failed');
+  return enc;
+}
+
+String _tableXml(int id, String name, String ref, List<String> cols) {
+  final sb = StringBuffer()
+    ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+    ..write('<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'id="$id" name="$name" displayName="$name" ref="$ref" totalsRowShown="0">')
+    ..write('<autoFilter ref="$ref"/>')
+    ..write('<tableColumns count="${cols.length}">');
+  for (var i = 0; i < cols.length; i++) {
+    sb.write('<tableColumn id="${i + 1}" name="${_xmlEsc(cols[i])}"/>');
+  }
+  sb
+    ..write('</tableColumns>')
+    ..write('<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" '
+        'showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>')
+    ..write('</table>');
+  return sb.toString();
+}
+
+MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
+  final arc = ZipDecoder().decodeBytes(tpl);
+  final sheetPath = _firstSheetPath(arc);
+  String? textOf(String n) {
+    for (final f in arc.files) {
+      if (f.name == n) return utf8.decode(f.content as List<int>, allowMalformed: true);
+    }
+    return null;
+  }
+
+  var sheet = textOf(sheetPath);
+  if (sheet == null) throw Exception('sheet not found: $sheetPath');
+  final sstList = _sharedStrings(arc);
+  final sstXml = <String>[
+    textOf('xl/sharedStrings.xml') ??
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0" uniqueCount="0"></sst>',
+  ];
+  final hadSst = textOf('xl/sharedStrings.xml') != null;
+
+  // ── الجدول (Table) بتاع الصفحة الأولى لو موجود ──
+  final sheetFile = sheetPath.split('/').last;
+  final relsPath = 'xl/worksheets/_rels/$sheetFile.rels';
+  final sheetRels = textOf(relsPath);
+  String? tablePath, tableXml;
+  if (sheetRels != null) {
+    final tm = RegExp(r'Target="([^"]*tables/[^"]+)"').firstMatch(sheetRels);
+    if (tm != null) {
+      tablePath = 'xl/tables/${tm.group(1)!.split('/').last}';
+      tableXml = textOf(tablePath);
+    }
+  }
+  int hdrRow, lastRow, firstCol, lastCol;
+  if (tableXml != null) {
+    final rm = RegExp(r'\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"').firstMatch(tableXml)!;
+    firstCol = _colNum(rm.group(1)!);
+    hdrRow = int.parse(rm.group(2)!);
+    lastCol = _colNum(rm.group(3)!);
+    lastRow = int.parse(rm.group(4)!);
+  } else {
+    // من غير جدول: صف العناوين = الصف اللي فيه visa
+    hdrRow = -1;
+    firstCol = 1;
+    lastCol = 1;
+    lastRow = 0;
+    for (var r = 1; r <= 60 && hdrRow < 0; r++) {
+      for (var c = 1; c <= 20; c++) {
+        if (_cellText(sheet, _colNameV110b(c), r, sstList).toLowerCase().trim() == 'visa') {
+          hdrRow = r;
+          break;
+        }
+      }
+    }
+    if (hdrRow < 0) throw Exception('مش لاقي عمود visa في الشيت');
+    for (var c = 1; c <= 30; c++) {
+      if (_cellText(sheet, _colNameV110b(c), hdrRow, sstList).isNotEmpty) lastCol = c;
+    }
+    for (var r = hdrRow + 1; r <= hdrRow + 200; r++) {
+      if (_cellText(sheet, 'A', r, sstList).isNotEmpty) lastRow = r;
+    }
+  }
+  int? colOf(bool Function(String h) test) {
+    for (var c = firstCol; c <= lastCol; c++) {
+      if (test(_cellText(sheet!, _colNameV110b(c), hdrRow, sstList).toLowerCase().trim())) return c;
+    }
+    return null;
+  }
+
+  final visaCol = colOf((h) => h == 'visa' || h.contains('visa') || h.contains('فيزا'));
+  if (visaCol == null) throw Exception('مش لاقي عمود visa في الشيت');
+  final cashCol = colOf((h) => h == 'cash' || h.contains('كاش')) ?? -1;
+  final nameCol = firstCol;
+  final sysCol = lastCol + 1, diffCol = lastCol + 2;
+  final vL = _colNameV110b(visaCol), sL = _colNameV110b(sysCol), dL = _colNameV110b(diffCol);
+  final hdrSt = _cellStyle(sheet, _colNameV110b(lastCol), hdrRow);
+
+  // ── الصفوف ──
+  final used = <MachineRef>{};
+  final unmatched = <String>[], mapping = <String>[];
+  final plus = <List<Object>>[], minus = <List<Object>>[];
+  var missing = 0;
+  int? totalRow;
+  var lastData = hdrRow;
+  for (var r = hdrRow + 1; r <= lastRow; r++) {
+    final name = _cellText(sheet!, _colNameV110b(nameCol), r, sstList);
+    if (name.isEmpty) continue;
+    final ln = _arNormV110b(name).toLowerCase().replaceAll(' ', '');
+    if (ln == 'total' || ln.contains('اجمالي') || ln == 'الاجمالي') {
+      totalRow = r;
+      continue;
+    }
+    lastData = r;
+    final m = matchSheetRow(name, refs.where((x) => !used.contains(x)).toList());
+    final numSt = _cellStyle(sheet, vL, r);
+    final txtSt = _cellStyle(sheet, _colNameV110b(lastCol), r) ?? _cellStyle(sheet, 'A', r);
+    if (m == null) {
+      unmatched.add(name);
+      mapping.add('صف $r: $name ← ؟');
+      sheet = _setCell(sheet, sL, r, (ref, s0, f) => _numCell(ref, numSt, null));
+      sheet = _setCell(sheet, dL, r, (ref, s0, f) => _strCell(ref, txtSt, ''));
+      continue;
+    }
+    used.add(m);
+    mapping.add('صف $r: $name ← ${m.label}');
+    final d = m.day;
+    sheet = _setCell(
+      sheet,
+      vL,
+      r,
+      (ref, st, f) => _numCell(ref, st, (d != null && d.hasBatch) ? d.batch : null),
+    );
+    final sysV = (d != null && d.hasSys) ? d.sysAmount : null;
+    sheet = _setCell(sheet, sL, r, (ref, s0, f) => _numCell(ref, numSt, sysV));
+    final txt = machineDiffText(d);
+    sheet = _setCell(sheet, dL, r, (ref, s0, f) => _strCell(ref, txtSt, txt));
+    final df = machineDiff(d);
+    if (df != null && df != 0) (df > 0 ? plus : minus).add([name, df.abs()]);
+    if (txt.isNotEmpty && df == null) missing++;
+  }
+  // ماكينات اشتغلت ومش في الشيت
+  final notIn = refs
+      .where((m) => !used.contains(m) && m.day != null && (m.day!.hasBatch || m.day!.hasSys))
+      .toList();
+
+  // ── العناوين + صف الإجمالي ──
+  final iSys = _sstAdd(sstXml, 'السيستم');
+  final iDiff = _sstAdd(sstXml, 'زيادة / عجز');
+  sheet = _setCell(sheet!, sL, hdrRow, (ref, s0, f) => _headerCell(ref, hdrSt, iSys));
+  sheet = _setCell(sheet, dL, hdrRow, (ref, s0, f) => _headerCell(ref, hdrSt, iDiff));
+  if (totalRow != null) {
+    final tSt = _cellStyle(sheet, vL, totalRow);
+    final t2 = _cellStyle(sheet, 'A', totalRow);
+    final tr = totalRow;
+    sheet = _setCell(
+      sheet,
+      sL,
+      tr,
+      (ref, s0, f) => '<c r="$ref"${tSt != null ? ' s="$tSt"' : ''}>'
+          '<f>SUBTOTAL(109,$sL${hdrRow + 1}:$sL$lastData)</f><v>0</v></c>',
+    );
+    sheet = _setCell(sheet, dL, tr, (ref, s0, f) => _strCell(ref, t2, ''));
+  }
+  sheet = _recalcSimple(sheet, visaCol: visaCol, cashCol: cashCol);
+  // spans اختياري، بنشيله علشان الأعمدة الجديدة
+  sheet = sheet.replaceAll(RegExp(r'\sspans="[^"]*"'), '');
+  sheet = sheet.replaceFirstMapped(
+    RegExp(r'<dimension ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"'),
+    (m) {
+      final c2 = math.max(_colNum(m.group(3)!), diffCol);
+      return '<dimension ref="${m.group(1)}${m.group(2)}:${_colNameV110b(c2)}${m.group(4)}"';
+    },
+  );
+  sheet = _ensureColWidth(sheet, sysCol, math.max(_colWidthOf(sheet, visaCol, 14), 13));
+  sheet = _ensureColWidth(sheet, diffCol, 24);
+  // لو العمود كان متعرّف بعرض صغير، نكبّره لـ 24
+  sheet = sheet.replaceAllMapped(RegExp(r'<col\b[^>]*/?>'), (m) {
+    final t = m.group(0)!;
+    final mn = int.tryParse(RegExp(r'\bmin="(\d+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    final mx = int.tryParse(RegExp(r'\bmax="(\d+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+    if (mn == diffCol && mx == diffCol) {
+      final w0 = double.tryParse(RegExp(r'\bwidth="([\d.]+)"').firstMatch(t)?.group(1) ?? '') ?? 0;
+      if (w0 < 24) return t.replaceFirst(RegExp(r'\bwidth="[\d.]+"'), 'width="24"');
+    }
+    return t;
+  });
+
+  final replace = <String, String>{};
+  final add = <String, String>{};
+  final drop = <String>{};
+
+  // ── توسيع الجدول بالعمودين ──
+  if (tableXml != null && tablePath != null) {
+    var tx = tableXml;
+    final newRef = '${_colNameV110b(firstCol)}$hdrRow:$dL$lastRow';
+    tx = tableXml.replaceFirstMapped(
+      RegExp(r'(<table\b[^>]*?\bref=")([^"]+)(")'),
+      (m) => '${m.group(1)}$newRef${m.group(3)}',
+    );
+    tx = tx.replaceFirstMapped(
+      RegExp(r'(<autoFilter\b[^>]*?\bref=")([^"]+)(")'),
+      (m) => '${m.group(1)}$newRef${m.group(3)}',
+    );
+    var maxId = 0;
+    for (final m in RegExp(r'<tableColumn\b[^>]*?\bid="(\d+)"').allMatches(tx)) {
+      maxId = math.max(maxId, int.parse(m.group(1)!));
+    }
+    final cnt = RegExp(r'<tableColumn\b').allMatches(tx).length;
+    tx = tx.replaceFirstMapped(RegExp(r'<tableColumns count="\d+"'), (_) => '<tableColumns count="${cnt + 2}"');
+    tx = tx.replaceFirst(
+      '</tableColumns>',
+      '<tableColumn id="${maxId + 1}" name="السيستم"/><tableColumn id="${maxId + 2}" name="زيادة / عجز"/></tableColumns>',
+    );
+    replace[tablePath] = tx;
+  }
+
+  // ── workbook: إعادة الحساب عند الفتح + شيل calcChain (Excel بيبنيها تاني) ──
+  var wb = textOf('xl/workbook.xml')!;
+  var wbRels = textOf('xl/_rels/workbook.xml.rels')!;
+  var ct = textOf('[Content_Types].xml')!;
+  if (RegExp(r'<calcPr\b').hasMatch(wb)) {
+    wb = wb.replaceFirstMapped(RegExp(r'<calcPr\b([^>]*?)(/?)>'), (m) {
+      var a = m.group(1)!.replaceAll(RegExp(r'\sfullCalcOnLoad="[^"]*"'), '');
+      return '<calcPr$a fullCalcOnLoad="1"${m.group(2)}>';
+    });
+  }
+  if (textOf('xl/calcChain.xml') != null) {
+    drop.add('xl/calcChain.xml');
+    wbRels = wbRels.replaceAll(RegExp(r'<Relationship\b[^>]*calcChain[^>]*/>'), '');
+    ct = ct.replaceAll(RegExp(r'<Override\b[^>]*calcChain[^>]*/>'), '');
+  }
+
+  // ── الصفحة التانية «زيادة وعجز»: جداول بنفس شكل جدول الصفحة الأولى ──
+  final names = arc.files.map((f) => f.name).toSet();
+  var n = 2;
+  while (names.contains('xl/worksheets/sheet$n.xml')) {
+    n++;
+  }
+  final newSheet = 'xl/worksheets/sheet$n.xml';
+  var tblId = 0;
+  for (final f in arc.files) {
+    if (f.name.startsWith('xl/tables/')) {
+      final t = textOf(f.name) ?? '';
+      final m = RegExp(r'<table\b[^>]*?\bid="(\d+)"').firstMatch(t);
+      if (m != null) tblId = math.max(tblId, int.parse(m.group(1)!));
+    }
+  }
+  var tn = 1;
+  String nextTablePath() {
+    while (names.contains('xl/tables/table$tn.xml') || add.containsKey('xl/tables/table$tn.xml')) {
+      tn++;
+    }
+    return 'xl/tables/table$tn.xml';
+  }
+
+  final txtSt2 = _cellStyle(sheet, _colNameV110b(nameCol), hdrRow + 1);
+  final numSt2 = _cellStyle(sheet, vL, hdrRow) ?? txtSt2;
+  final hSt2 = _cellStyle(sheet, _colNameV110b(nameCol), hdrRow);
+  final blocks = <({String col, String name, List<String> heads, List<List<Object?>> rows})>[
+    (
+      col: 'A',
+      name: 'A2R_Ziada',
+      heads: ['الماكينة اللي فيها زيادة', 'الزيادة'],
+      rows: plus.isEmpty ? [['مفيش', null]] : [for (final p in plus) [p[0], p[1]]],
+    ),
+    (
+      col: 'D',
+      name: 'A2R_Agz',
+      heads: ['الماكينة اللي فيها عجز', 'العجز'],
+      rows: minus.isEmpty ? [['مفيش', null]] : [for (final p in minus) [p[0], p[1]]],
+    ),
+    if (notIn.isNotEmpty)
+      (
+        col: 'G',
+        name: 'A2R_Extra',
+        heads: ['ماكينة مش في الشيت', 'الباتش', 'السيستم', 'زيادة / عجز'],
+        rows: [
+          for (final m in notIn)
+            [
+              m.label,
+              m.day!.hasBatch ? m.day!.batch : null,
+              m.day!.hasSys ? m.day!.sysAmount : null,
+              machineDiffText(m.day),
+            ],
+        ],
+      ),
+  ];
+  final cells = <int, StringBuffer>{};
+  final tableRels = <String>[];
+  final tableParts = <String>[];
+  var rk = 1;
+  for (final b in blocks) {
+    final c0 = _colNum(b.col);
+    final r1 = 1;
+    for (var i = 0; i < b.heads.length; i++) {
+      final idx = _sstAdd(sstXml, b.heads[i]);
+      (cells[r1] ??= StringBuffer()).write(_headerCell('${_colNameV110b(c0 + i)}$r1', hSt2, idx));
+    }
+    for (var j = 0; j < b.rows.length; j++) {
+      final r = r1 + 1 + j;
+      for (var i = 0; i < b.heads.length; i++) {
+        final v = b.rows[j][i];
+        final ref = '${_colNameV110b(c0 + i)}$r';
+        (cells[r] ??= StringBuffer()).write(
+          v is num ? _numCell(ref, numSt2, v.toDouble()) : (v == null ? _numCell(ref, numSt2, null) : _strCell(ref, txtSt2, '$v')),
+        );
+      }
+    }
+    final ref = '${b.col}$r1:${_colNameV110b(c0 + b.heads.length - 1)}${r1 + b.rows.length}';
+    final tp = nextTablePath();
+    tblId++;
+    add[tp] = _tableXml(tblId, b.name, ref, b.heads);
+    final rid = 'rIdT$rk';
+    rk++;
+    tableRels.add(
+      '<Relationship Id="$rid" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" '
+      'Target="../tables/${tp.split('/').last}"/>',
+    );
+    tableParts.add('<tablePart r:id="$rid"/>');
+    ct = ct.replaceFirst(
+      '</Types>',
+      '<Override PartName="/$tp" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>',
+    );
+  }
+  final rtl = RegExp(r'<sheetView\b[^>]*rightToLeft="1"').hasMatch(sheet);
+  final wName = _colWidthOf(sheet, nameCol, 26);
+  final sb = StringBuffer()
+    ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+    ..write('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">')
+    ..write('<sheetViews><sheetView workbookViewId="0"${rtl ? ' rightToLeft="1"' : ''}/></sheetViews>')
+    ..write('<sheetFormatPr defaultRowHeight="18"/>')
+    ..write('<cols>'
+        '<col min="1" max="1" width="$wName" customWidth="1"/>'
+        '<col min="2" max="2" width="14" customWidth="1"/>'
+        '<col min="3" max="3" width="3" customWidth="1"/>'
+        '<col min="4" max="4" width="$wName" customWidth="1"/>'
+        '<col min="5" max="5" width="14" customWidth="1"/>'
+        '<col min="6" max="6" width="3" customWidth="1"/>'
+        '<col min="7" max="7" width="$wName" customWidth="1"/>'
+        '<col min="8" max="9" width="14" customWidth="1"/>'
+        '<col min="10" max="10" width="24" customWidth="1"/>'
+        '</cols>')
+    ..write('<sheetData>');
+  final rowsSorted = cells.keys.toList()..sort();
+  for (final r in rowsSorted) {
+    sb.write('<row r="$r">${cells[r]}</row>');
+  }
+  sb
+    ..write('</sheetData>')
+    ..write('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>')
+    ..write('<tableParts count="${tableParts.length}">${tableParts.join()}</tableParts>')
+    ..write('</worksheet>');
+  add[newSheet] = sb.toString();
+  add['xl/worksheets/_rels/sheet$n.xml.rels'] =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      '${tableRels.join()}</Relationships>';
+
+  var rid = 'rIdA2R1';
+  var k = 1;
+  while (wbRels.contains('Id="$rid"')) {
+    rid = 'rIdA2R${++k}';
+  }
+  var maxSheetId = 0;
+  for (final m in RegExp(r'<sheet\b[^>]*\bsheetId="(\d+)"').allMatches(wb)) {
+    maxSheetId = math.max(maxSheetId, int.parse(m.group(1)!));
+  }
+  final pfx = RegExp(r'<sheet\b[^>]*?\s([A-Za-z0-9]+):id="').firstMatch(wb)?.group(1) ?? 'r';
+  wb = wb.replaceFirst(
+    '</sheets>',
+    '<sheet name="زيادة وعجز" sheetId="${maxSheetId + 1}" $pfx:id="$rid"/></sheets>',
+  );
+  wbRels = wbRels.replaceFirst(
+    '</Relationships>',
+    '<Relationship Id="$rid" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet$n.xml"/></Relationships>',
+  );
+  ct = ct.replaceFirst(
+    '</Types>',
+    '<Override PartName="/$newSheet" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+  );
+  if (!hadSst) {
+    add['xl/sharedStrings.xml'] = sstXml[0];
+    wbRels = wbRels.replaceFirst(
+      '</Relationships>',
+      '<Relationship Id="rIdA2RS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" '
+          'Target="sharedStrings.xml"/></Relationships>',
+    );
+    ct = ct.replaceFirst(
+      '</Types>',
+      '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>',
+    );
+  } else {
+    replace['xl/sharedStrings.xml'] = sstXml[0];
+  }
+  replace[sheetPath] = sheet;
+  replace['xl/workbook.xml'] = wb;
+  replace['xl/_rels/workbook.xml.rels'] = wbRels;
+  replace['[Content_Types].xml'] = ct;
+  final bytes = _zipOut(arc, replace, add, drop);
+  return MachineSheetResult(bytes, unmatched, notIn, mapping, plus.length, minus.length, missing);
+}
+
 // ───────────────── قنوات النظام (واتساب مباشر / فتح فولدر) ─────────────────
 const MethodChannel _chan = MethodChannel('pos/native');
 
@@ -12406,7 +13029,63 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return out;
   }
 
-  // ── v110: «📊 تقرير آخر اليوم»: نفس إكسيل اليوم + السيستم + زيادة/عجز + صفحة «زيادة وعجز» ──
+  // ── v110b: كل ماكينة من جدول الماكينات + بيانات يومها (للتقرير على شيت الماكينات) ──
+  List<MachineRef> _machineRefs() {
+    final days = {for (final m in _machineDayInputs()) m.orderNum: m};
+    final byRow = <int, List<TerminalInfo>>{};
+    for (final t in terminals.values) {
+      byRow.putIfAbsent(t.excelRow, () => <TerminalInfo>[]).add(t);
+    }
+    final out = <MachineRef>[];
+    for (final list in byRow.values) {
+      list.sort((a, b) => a.orderNum.compareTo(b.orderNum));
+      final mains = list.where((t) => !t.spare).toList();
+      for (final t in list) {
+        final k = t.spare ? null : mains.indexOf(t) + 1;
+        final unit = t.unitName.trim();
+        out.add(
+          MachineRef(
+            unitName: unit,
+            k: k,
+            mainCount: mains.length,
+            label: t.spare
+                ? machineLabel(t.orderNum, t.unitName)
+                : (mains.length > 1 ? '$unit $k' : unit),
+            day: days[t.orderNum],
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  // شيت الماكينات بيتختار مرة واحدة ويتحفظ في فولدر A2R@POS باسم «تقرير الماكينات.xlsx»
+  Future<bool> _importMachineSheet() async {
+    final paths = await pickFilesViaChooser(
+      context,
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      title: 'اختار شيت الماكينات',
+      prefKey: 'defXlsx',
+    );
+    if (paths == null || paths.isEmpty) return false;
+    try {
+      final b = File(paths.first).readAsBytesSync();
+      buildMachineSheetXlsx(b, const <MachineRef>[]); // اتأكد إنه شيت ينفع (فيه عمود visa)
+      final f = File('$baseDir/$kMachineSheetName');
+      f.createSync(recursive: true);
+      f.writeAsBytesSync(b);
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: w.Text('⚠️ الشيت ده مش نافع: $e')),
+        );
+      }
+      return false;
+    }
+  }
+
+  // ── v110/v110b: «📊 تقرير آخر اليوم»: شيت الماكينات (visa لكل ماكينة) + السيستم + زيادة/عجز + صفحة «زيادة وعجز» ──
   Future<void> makeDayDiffReport() async {
     void snack(String t) {
       if (!mounted) return;
@@ -12417,59 +13096,76 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       snack('مفيش إيصالات. شغّل فحص التقفيل الأول.');
       return;
     }
-    final tpl = await loadTemplateBytes();
-    if (tpl == null) {
-      snack('قالب "الاسكندريه 00.xlsx" مش موجود في فولدر A2R@POS.');
-      return;
+    var tplFile = File('$baseDir/$kMachineSheetName');
+    // لو الشيت مش في الفولدر: ناخده من الشيت المرفوع على GitHub (machines.xlsx) لو موجود جوه التطبيق
+    if (!tplFile.existsSync()) {
+      try {
+        final d = await rootBundle.load('assets/machines.xlsx');
+        tplFile.createSync(recursive: true);
+        tplFile.writeAsBytesSync(d.buffer.asUint8List());
+      } catch (_) {}
+      if (!mounted) return;
+    }
+    if (!tplFile.existsSync()) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const w.Text('شيت الماكينات'),
+          content: const w.Text(
+            'اختار شيت الماكينات (الإكسيل اللي فيه كل ماكينة في صف) مرة واحدة بس، '
+            'وهيتحفظ في فولدر A2R@POS باسم «تقرير الماكينات.xlsx».',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const w.Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const w.Text('اختار الشيت'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+      if (!await _importMachineSheet()) return;
+      tplFile = File('$baseDir/$kMachineSheetName');
+      if (!tplFile.existsSync()) return;
     }
     final day = _closingDay() ?? 'اليوم';
-    // نفس حساب الإكسيل اليومي بالظبط (عمود C و D)
-    final totals = <int, double>{for (var r = 2; r <= 11; r++) r: 0.0};
-    final devs = <int, Set<String>>{};
-    for (final it in processedItems) {
-      if (!it.counts || (it.date != null && it.date != day)) continue;
-      if (it.row != null && it.amount > 0) {
-        totals[it.row!] = (totals[it.row!] ?? 0.0) + it.amount;
-        devs
-            .putIfAbsent(it.row!, () => <String>{})
-            .add('${it.orderNum ?? it.tid ?? it.path}');
-      }
-    }
-    final counts = {for (final e in devs.entries) e.key: e.value.length};
-    final byRow = <int, List<MachineDayIn>>{};
-    for (final m in _machineDayInputs()) {
-      byRow.putIfAbsent(m.row, () => <MachineDayIn>[]).add(m);
-    }
-    final units = {
-      for (final e in byRow.entries) e.key: unitDayResult(e.value),
-    };
     String path;
+    MachineSheetResult res;
     try {
-      final bytes = buildDayDiffXlsx(tpl, totals, counts, units);
+      res = buildMachineSheetXlsx(tplFile.readAsBytesSync(), _machineRefs());
       final f = File('$outputDir/الاسكندريه زيادة وعجز $day.xlsx');
       f.createSync(recursive: true);
-      f.writeAsBytesSync(bytes);
+      f.writeAsBytesSync(res.bytes);
       path = f.path;
     } catch (e) {
       snack('⚠️ فشل عمل التقرير: $e');
       return;
     }
     if (!mounted) return;
-    final plus = units.values.where((u) => (u.diff ?? 0) > 0).length;
-    final minus = units.values.where((u) => (u.diff ?? 0) < 0).length;
-    final miss = units.values.where((u) => u.diff == null && u.text.isNotEmpty).length;
     final rv = processedItems.where((e) => e.needsReview).length;
     final act = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const w.Text('📊 تقرير آخر اليوم'),
-        content: w.Text(
-          'اتعمل: ${baseName(path)}\n'
-          '• زيادة: $plus وحدة • عجز: $minus وحدة'
-          '${miss > 0 ? '\n• $miss وحدة ناقصها صورة (مكتوبة في التقرير)' : ''}'
-          '${rv > 0 ? '\n⚠️ لسه $rv إيصال محتاج مراجعة، الأرقام ممكن تتغير' : ''}',
+        content: SingleChildScrollView(
+          child: w.Text(
+            'اتعمل: ${baseName(path)}\n'
+            '• زيادة: ${res.plus} ماكينة • عجز: ${res.minus} ماكينة'
+            '${res.missing > 0 ? '\n• ${res.missing} ماكينة ناقصها صورة (مكتوبة في التقرير)' : ''}'
+            '${res.notInSheet.isNotEmpty ? '\n• مش في الشيت (في صفحة «زيادة وعجز»): ${res.notInSheet.map((m) => m.label).join('، ')}' : ''}'
+            '${res.unmatchedRows.isNotEmpty ? '\n⚠️ صفوف في الشيت ملهاش ماكينة: ${res.unmatchedRows.join('، ')}' : ''}'
+            '${rv > 0 ? '\n⚠️ لسه $rv إيصال محتاج مراجعة، الأرقام ممكن تتغير' : ''}',
+          ),
         ),
         actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'sheet'),
+            child: const w.Text('تغيير الشيت'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'share'),
             child: const w.Text('مشاركة'),
@@ -12490,6 +13186,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       try {
         await Share.shareXFiles([XFile(path)], text: 'زيادة وعجز $day');
       } catch (_) {}
+    } else if (act == 'sheet') {
+      if (await _importMachineSheet() && mounted) {
+        snack('اتحفظ الشيت الجديد. اعمل التقرير تاني.');
+      }
     }
   }
 
