@@ -9056,9 +9056,62 @@ String _xmlSetAttr(String open, String name, String val) {
 
 // كتالوج الـ xf بتاع styles.xml: بينسخ ستايل خلية ويغيّر الخط/شكل الرقم بس (اللون والخلفية والحدود زي ما هم)
 class XfBookV110d {
-  final String prefix, suffix, cxOpen;
+  String prefix; // v110e: بيتعدّل لما نضيف خط/خلفية جديدة
+  final String suffix, cxOpen;
   final List<String> xfs;
   XfBookV110d._(this.prefix, this.cxOpen, this.xfs, this.suffix);
+
+  // ── v110e: إضافة خط/خلفية + نسخ ستايل بخصائص جديدة ──
+  List<String> _itemsV110e(String tag) {
+    final m = RegExp('<${tag}s\\b[^>]*>(.*?)</${tag}s>', dotAll: true).firstMatch(prefix);
+    if (m == null) return const <String>[];
+    return [
+      for (final x in RegExp('<$tag(?:\\s[^>]*?)?/>|<$tag(?:\\s[^>]*)?>.*?</$tag>', dotAll: true)
+          .allMatches(m.group(1)!))
+        x.group(0)!,
+    ];
+  }
+
+  int addItemV110e(String tag, String xml) {
+    final m = RegExp('(<${tag}s\\b[^>]*>)(.*?)(</${tag}s>)', dotAll: true).firstMatch(prefix);
+    if (m == null) return -1;
+    final n = _itemsV110e(tag).length;
+    final open = _xmlSetAttr(m.group(1)!, 'count', '${n + 1}');
+    prefix = prefix.replaceRange(m.start, m.end, '$open${m.group(2)}$xml${m.group(3)}');
+    return n;
+  }
+
+  // نفس خط الجسم بلون تاني
+  String coloredFontV110e(int fontId, String rgb) {
+    final fonts = _itemsV110e('font');
+    final c = '<color rgb="$rgb"/>';
+    if (fontId < 0 || fontId >= fonts.length || !fonts[fontId].contains('</font>')) {
+      return '<font><b/><sz val="14"/>$c<name val="Arial"/></font>';
+    }
+    var f = fonts[fontId];
+    if (RegExp(r'<color\b[^>]*/>').hasMatch(f)) {
+      f = f.replaceFirst(RegExp(r'<color\b[^>]*/>'), c);
+    } else if (f.contains('<name')) {
+      f = f.replaceFirst('<name', '$c<name');
+    } else {
+      f = f.replaceFirst('</font>', '$c</font>');
+    }
+    return f;
+  }
+
+  int deriveV110e(int s, Map<String, String> attrs) {
+    final src = (s >= 0 && s < xfs.length) ? xfs[s] : xfs[0];
+    final om = RegExp(r'<xf\b[^>]*?>').firstMatch(src)!;
+    var open = om.group(0)!;
+    attrs.forEach((k, v) => open = _xmlSetAttr(open, k, v));
+    final nx = src.replaceRange(om.start, om.end, open);
+    var idx = xfs.indexOf(nx);
+    if (idx < 0) {
+      xfs.add(nx);
+      idx = xfs.length - 1;
+    }
+    return idx;
+  }
   static XfBookV110d? parse(String? styles) {
     if (styles == null) return null;
     final m = RegExp(r'(<cellXfs\b[^>]*>)(.*?)</cellXfs>', dotAll: true).firstMatch(styles);
@@ -9168,6 +9221,104 @@ int bodyFontV110d(String sheet, XfBookV110d book, int r1, int r2, int c1, int c2
   return cnt.entries.reduce((a, b) => b.value > a.value ? b : a).key;
 }
 
+// v110e: معادلة خلية (من غير =)، null = مفيش معادلة
+String? cellFormulaV110e(String xml, String col, int row) {
+  final rm = _findRow(xml, row);
+  if (rm == null) return null;
+  for (final m in _cellRe.allMatches(rm.group(0)!)) {
+    final cell = m.group(0)!;
+    final open = RegExp(r'<c\b[^>]*?>').firstMatch(cell)!.group(0)!;
+    final r = RegExp(r'\br="([A-Z]+)\d+"').firstMatch(open);
+    if (r == null || r.group(1) != col) continue;
+    final f = RegExp(r'<f\b[^>]*>([^<]*)</f>').firstMatch(cell)?.group(1);
+    return f == null ? null : _xmlUnesc(f);
+  }
+  return null;
+}
+
+// v110e: وحدة في صفحة «زيادة وعجز»
+class UnitNetV110e {
+  final String label;
+  final double? net; // null = ناقص صور
+  final String note;
+  const UnitNetV110e(this.label, this.net, this.note);
+}
+
+// الوحدات = معادلات عمود «الاجمالي» (كل معادلة بتجمع صفوف ماكيناتها) + اسم الوحدة في العمود اللي بعده.
+// الصفوف اللي مش في أي معادلة بتتجمع باسمها من غير رقم الماكينة.
+List<({String label, List<int> rows})> unitGroupsV110e(
+  String sheet,
+  List<String> sst,
+  Map<int, String> rowNames,
+  int? grandCol,
+  int lastCol,
+) {
+  final groups = <({String label, List<int> rows})>[];
+  final covered = <int>{};
+  if (grandCol != null && grandCol + 1 <= lastCol) {
+    final gL = _colNameV110b(grandCol), lL = _colNameV110b(grandCol + 1);
+    final rowsSorted = rowNames.keys.toList()..sort();
+    for (final r in rowsSorted) {
+      final f = cellFormulaV110e(sheet, gL, r);
+      if (f == null) continue;
+      final label = _cellText(sheet, lL, r, sst).trim();
+      if (label.isEmpty) continue;
+      final rows = <int>{};
+      for (final m in RegExp(r'\$?[A-Z]{1,3}\$?(\d+)(?::\$?[A-Z]{1,3}\$?(\d+))?').allMatches(f)) {
+        final a = int.parse(m.group(1)!);
+        final b = m.group(2) != null ? int.parse(m.group(2)!) : a;
+        for (var x = math.min(a, b); x <= math.max(a, b); x++) {
+          if (rowNames.containsKey(x) && !covered.contains(x)) rows.add(x);
+        }
+      }
+      if (rows.isEmpty) continue;
+      covered.addAll(rows);
+      groups.add((label: label, rows: rows.toList()..sort()));
+    }
+  }
+  String keyOf(int r) => machineNameKey(rowNames[r]!).key;
+  for (final r in rowNames.keys.toList()..sort()) {
+    if (covered.contains(r)) continue;
+    final k = keyOf(r);
+    final hit = groups.where((g) => g.rows.any((x) => keyOf(x) == k)).toList();
+    if (hit.isNotEmpty) {
+      hit.first.rows
+        ..add(r)
+        ..sort();
+      continue;
+    }
+    final nm = rowNames[r]!;
+    var lbl = nm.replaceAll(RegExp(r'[\s0-9٠-٩]+$'), '');
+    lbl = lbl.replaceFirst(RegExp(r'^\s*وحد[ةه]\s+مرور\s+'), '').trim();
+    groups.add((label: lbl.isEmpty ? nm.trim() : lbl, rows: [r]));
+  }
+  groups.sort((a, b) => a.rows.first.compareTo(b.rows.first));
+  return groups;
+}
+
+// صافي الوحدة = مجموع باتشات ماكيناتها − مجموع السيستم (الاحتياطي اللي من نفس الوحدة بيتحسب معاها)
+UnitNetV110e unitNetV110e(String label, List<MachineRef> ms) {
+  final worked = ms.where((m) => m.day != null && (m.day!.hasBatch || m.day!.hasSys)).toList();
+  if (worked.isEmpty) return UnitNetV110e(label, 0, 'مشتغلتش');
+  final notes = <String>[];
+  var b = 0.0, s = 0.0;
+  for (final m in worked) {
+    final d = m.day!;
+    if (d.hasBatch && !d.hasSys) {
+      notes.add('ناقص سيستم: ${m.label}');
+    } else if (!d.hasBatch && d.hasSys) {
+      notes.add('ناقص باتش: ${m.label}');
+    } else if (d.sysAmount == null) {
+      notes.add('السيستم محتاج مراجعة: ${m.label}');
+    } else {
+      b += d.batch;
+      s += d.sysAmount!;
+    }
+  }
+  if (notes.isNotEmpty) return UnitNetV110e(label, null, notes.join(' - '));
+  return UnitNetV110e(label, round2(b - s), '');
+}
+
 MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
   final arc = ZipDecoder().decodeBytes(tpl);
   final sheetPath = _firstSheetPath(arc);
@@ -9246,6 +9397,8 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
 
   // ── الصفوف ──
   final used = <MachineRef>{};
+  final rowNames = <int, String>{}; // v110e
+  final rowRefs = <int, MachineRef>{}; // v110e
   final unmatched = <String>[], mapping = <String>[];
   final plus = <List<Object>>[], minus = <List<Object>>[];
   var missing = 0;
@@ -9260,6 +9413,7 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
       continue;
     }
     lastData = r;
+    rowNames[r] = name;
     final m = matchSheetRow(name, refs.where((x) => !used.contains(x)).toList());
     final numSt = _cellStyle(sheet, vL, r);
     final txtSt = _cellStyle(sheet, _colNameV110b(lastCol), r) ?? _cellStyle(sheet, 'A', r);
@@ -9271,6 +9425,7 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
       continue;
     }
     used.add(m);
+    rowRefs[r] = m;
     mapping.add('صف $r: $name ← ${m.label}');
     final d = m.day;
     sheet = _setCell(
@@ -9354,7 +9509,6 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
       }
       shD = _restyleCellV110d(shD, dL, r, (s0) => book.restyle(s0, fontId: bodyFont));
     }
-    replace['xl/styles.xml'] = book.build();
   }
   for (final c in moneyCols) {
     shD = _minColWidthV110d(shD, c, 16);
@@ -9429,22 +9583,103 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
   final txtSt2 = _cellStyle(sheet, _colNameV110b(nameCol), hdrRow + 1);
   final numSt2 = _cellStyle(sheet, vL, hdrRow) ?? txtSt2;
   final hSt2 = _cellStyle(sheet, _colNameV110b(nameCol), hdrRow);
-  final blocks = <({String col, String name, List<String> heads, List<List<Object?>> rows})>[
+
+  // ── v110e: الصفحة التانية بالوحدات (مش بالماكينات): صافي كل وحدة ──
+  final groups = unitGroupsV110e(sheet, sstList, rowNames, grandCol, lastCol);
+  final uPlus = <UnitNetV110e>[], uMinus = <UnitNetV110e>[], uMiss = <UnitNetV110e>[];
+  for (final g in groups) {
+    final ms = <MachineRef>[for (final r in g.rows) ?rowRefs[r]];
+    final units = ms.map((m) => m.unitName).toSet();
+    for (final x in notIn) {
+      if (x.k == null && units.contains(x.unitName) && !ms.contains(x)) ms.add(x);
+    }
+    final u = unitNetV110e(g.label, ms);
+    if (u.net == null) {
+      uMiss.add(u);
+    } else if (u.net! > 0) {
+      uPlus.add(u);
+    } else if (u.net! < 0) {
+      uMinus.add(u);
+    }
+  }
+  // ألوان: الزيادة أخضر، العجز أحمر، الناقص أصفر (نفس خط الجسم ورقمين عشريين)
+  String? pT = txtSt2, pN = numSt2, mT = txtSt2, mN = numSt2, yT = txtSt2, totT = hSt2, totN = hSt2;
+  if (book != null) {
+    final bf = bodyFontV110d(sheet, book, hdrRow + 1, lastData, firstCol, lastCol);
+    final tb = int.tryParse(txtSt2 ?? '') ?? 0;
+    final nb = int.tryParse(_cellStyle(sheet, vL, hdrRow + 1) ?? '') ?? tb;
+    String fill(String rgb) =>
+        '<fill><patternFill patternType="solid"><fgColor rgb="$rgb"/><bgColor indexed="64"/></patternFill></fill>';
+    final gF = book.addItemV110e('font', book.coloredFontV110e(bf, 'FF006100'));
+    final rF = book.addItemV110e('font', book.coloredFontV110e(bf, 'FF9C0006'));
+    final yF = book.addItemV110e('font', book.coloredFontV110e(bf, 'FF9C5700'));
+    final gFi = book.addItemV110e('fill', fill('FFC6EFCE'));
+    final rFi = book.addItemV110e('fill', fill('FFFFC7CE'));
+    final yFi = book.addItemV110e('fill', fill('FFFFEB9C'));
+    if (gF >= 0 && rF >= 0 && yF >= 0 && gFi >= 0 && rFi >= 0 && yFi >= 0) {
+      Map<String, String> a(int f, int fi, bool num) => {
+            'fontId': '$f',
+            'applyFont': '1',
+            'fillId': '$fi',
+            'applyFill': '1',
+            if (num) 'numFmtId': '2',
+            if (num) 'applyNumberFormat': '1',
+          };
+      pT = '${book.deriveV110e(tb, a(gF, gFi, false))}';
+      pN = '${book.deriveV110e(nb, a(gF, gFi, true))}';
+      mT = '${book.deriveV110e(tb, a(rF, rFi, false))}';
+      mN = '${book.deriveV110e(nb, a(rF, rFi, true))}';
+      yT = '${book.deriveV110e(tb, a(yF, yFi, false))}';
+    }
+    final hb = int.tryParse(hSt2 ?? '');
+    final tFi = book.addItemV110e('fill', fill('FFBDD7EE')); // سطر الإجمالي أزرق فاتح
+    if (hb != null && tFi >= 0) {
+      totT = '${book.deriveV110e(hb, {'fillId': '$tFi', 'applyFill': '1'})}';
+      totN = '${book.deriveV110e(hb, {'fillId': '$tFi', 'applyFill': '1', 'numFmtId': '2', 'applyNumberFormat': '1'})}';
+    }
+  }
+  final missCol = 'G';
+  final extraCol = uMiss.isNotEmpty ? 'J' : 'G';
+  final blocks = <({
+    String col,
+    String name,
+    List<String> heads,
+    List<List<Object?>> rows,
+    String? tSt,
+    String? nSt,
+    bool total,
+  })>[
     (
       col: 'A',
       name: 'A2R_Ziada',
-      heads: ['الماكينة اللي فيها زيادة', 'الزيادة'],
-      rows: plus.isEmpty ? [['مفيش', null]] : [for (final p in plus) [p[0], p[1]]],
+      heads: ['وحدات فيها زيادة', 'الزيادة'],
+      rows: uPlus.isEmpty ? [['مفيش', null]] : [for (final u in uPlus) [u.label, u.net!]],
+      tSt: uPlus.isEmpty ? txtSt2 : pT,
+      nSt: uPlus.isEmpty ? numSt2 : pN,
+      total: uPlus.isNotEmpty,
     ),
     (
       col: 'D',
       name: 'A2R_Agz',
-      heads: ['الماكينة اللي فيها عجز', 'العجز'],
-      rows: minus.isEmpty ? [['مفيش', null]] : [for (final p in minus) [p[0], p[1]]],
+      heads: ['وحدات فيها عجز', 'العجز'],
+      rows: uMinus.isEmpty ? [['مفيش', null]] : [for (final u in uMinus) [u.label, -u.net!]],
+      tSt: uMinus.isEmpty ? txtSt2 : mT,
+      nSt: uMinus.isEmpty ? numSt2 : mN,
+      total: uMinus.isNotEmpty,
     ),
+    if (uMiss.isNotEmpty)
+      (
+        col: missCol,
+        name: 'A2R_Naqes',
+        heads: ['وحدات ناقصها صور', 'الناقص'],
+        rows: [for (final u in uMiss) [u.label, u.note]],
+        tSt: yT,
+        nSt: yT,
+        total: false,
+      ),
     if (notIn.isNotEmpty)
       (
-        col: 'G',
+        col: extraCol,
         name: 'A2R_Extra',
         heads: ['ماكينة مش في الشيت', 'الباتش', 'السيستم', 'زيادة / عجز'],
         rows: [
@@ -9456,6 +9691,9 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
               machineDiffText(m.day),
             ],
         ],
+        tSt: txtSt2,
+        nSt: numSt2,
+        total: false,
       ),
   ];
   final cells = <int, StringBuffer>{};
@@ -9475,9 +9713,19 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
         final v = b.rows[j][i];
         final ref = '${_colNameV110b(c0 + i)}$r';
         (cells[r] ??= StringBuffer()).write(
-          v is num ? _numCell(ref, numSt2, v.toDouble()) : (v == null ? _numCell(ref, numSt2, null) : _strCell(ref, txtSt2, '$v')),
+          v is num ? _numCell(ref, b.nSt, v.toDouble()) : (v == null ? _numCell(ref, b.nSt, null) : _strCell(ref, b.tSt, '$v')),
         );
       }
+    }
+    if (b.total) {
+      // سطر «الإجمالي» تحت الجدول (برّه الجدول علشان الفلتر/الترتيب ميحركوش)
+      final rt = r1 + b.rows.length + 1;
+      final aC = _colNameV110b(c0 + 1);
+      final sum = b.rows.fold<double>(0.0, (a, x) => a + ((x[1] is num) ? (x[1] as num).toDouble() : 0.0));
+      (cells[rt] ??= StringBuffer())
+        ..write(_strCell('${b.col}$rt', totT, 'الإجمالي'))
+        ..write('<c r="$aC$rt"${totN != null ? ' s="$totN"' : ''}><f>SUM($aC${r1 + 1}:$aC${r1 + b.rows.length})</f>'
+            '<v>${round2(sum)}</v></c>');
     }
     final ref = '${b.col}$r1:${_colNameV110b(c0 + b.heads.length - 1)}${r1 + b.rows.length}';
     final tp = nextTablePath();
@@ -9497,23 +9745,19 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
   }
   final rtl = RegExp(r'<sheetView\b[^>]*rightToLeft="1"').hasMatch(sheet);
   final wName = _colWidthOf(sheet, nameCol, 26);
+  // عرض عمود اسم الوحدة على قد أطول اسم (علشان عمود المبلغ يبان جنبه على الموبايل)
+  var maxLen = 'وحدات فيها زيادة'.length;
+  for (final u in [...uPlus, ...uMinus, ...uMiss]) {
+    maxLen = math.max(maxLen, u.label.length);
+  }
+  final wUnit = math.min(28.0, math.max(16.0, (maxLen * 1.15 + 3).roundToDouble()));
   final sb = StringBuffer()
     ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
     ..write('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">')
     ..write('<sheetViews><sheetView workbookViewId="0"${rtl ? ' rightToLeft="1"' : ''}/></sheetViews>')
     ..write('<sheetFormatPr defaultRowHeight="18"/>')
-    ..write('<cols>'
-        '<col min="1" max="1" width="$wName" customWidth="1"/>'
-        '<col min="2" max="2" width="16" customWidth="1"/>'
-        '<col min="3" max="3" width="3" customWidth="1"/>'
-        '<col min="4" max="4" width="$wName" customWidth="1"/>'
-        '<col min="5" max="5" width="16" customWidth="1"/>'
-        '<col min="6" max="6" width="3" customWidth="1"/>'
-        '<col min="7" max="7" width="$wName" customWidth="1"/>'
-        '<col min="8" max="9" width="16" customWidth="1"/>'
-        '<col min="10" max="10" width="26" customWidth="1"/>'
-        '</cols>')
+    ..write(_cols2V110e(wUnit, wName, uMiss.isNotEmpty))
     ..write('<sheetData>');
   final rowsSorted = cells.keys.toList()..sort();
   for (final r in rowsSorted) {
@@ -9567,12 +9811,39 @@ MachineSheetResult buildMachineSheetXlsx(List<int> tpl, List<MachineRef> refs) {
   } else {
     replace['xl/sharedStrings.xml'] = sstXml[0];
   }
+  if (book != null) replace['xl/styles.xml'] = book.build();
   replace[sheetPath] = sheet;
   replace['xl/workbook.xml'] = wb;
   replace['xl/_rels/workbook.xml.rels'] = wbRels;
   replace['[Content_Types].xml'] = ct;
   final bytes = _zipOut(arc, replace, add, drop);
-  return MachineSheetResult(bytes, unmatched, notIn, mapping, plus.length, minus.length, missing);
+  return MachineSheetResult(bytes, unmatched, notIn, mapping, uPlus.length, uMinus.length, missing);
+}
+
+// أعمدة الصفحة التانية: زيادة A–B، فاصل C، عجز D–E، فاصل F، ناقص G–H، ثم الاحتياطي
+String _cols2V110e(double wUnit, double wName, bool hasMiss) {
+  String c(int a, int b, double w) => '<col min="$a" max="$b" width="$w" customWidth="1"/>';
+  final sb = StringBuffer('<cols>')
+    ..write(c(1, 1, wUnit))
+    ..write(c(2, 2, 16))
+    ..write(c(3, 3, 3))
+    ..write(c(4, 4, wUnit))
+    ..write(c(5, 5, 16))
+    ..write(c(6, 6, 3));
+  var x = 7;
+  if (hasMiss) {
+    sb
+      ..write(c(7, 7, wUnit))
+      ..write(c(8, 8, 36))
+      ..write(c(9, 9, 3));
+    x = 10;
+  }
+  sb
+    ..write(c(x, x, wName))
+    ..write(c(x + 1, x + 2, 16))
+    ..write(c(x + 3, x + 3, 26))
+    ..write('</cols>');
+  return sb.toString();
 }
 
 // ───────────────── قنوات النظام (واتساب مباشر / فتح فولدر) ─────────────────
@@ -13300,7 +13571,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         content: SingleChildScrollView(
           child: w.Text(
             'اتعمل: ${baseName(path)}\n'
-            '• زيادة: ${res.plus} ماكينة • عجز: ${res.minus} ماكينة'
+            '• زيادة: ${res.plus} وحدة • عجز: ${res.minus} وحدة'
             '${res.missing > 0 ? '\n• ${res.missing} ماكينة ناقصها صورة (مكتوبة في التقرير)' : ''}'
             '${res.notInSheet.isNotEmpty ? '\n• مش في الشيت (في صفحة «زيادة وعجز»): ${res.notInSheet.map((m) => m.label).join('، ')}' : ''}'
             '${res.unmatchedRows.isNotEmpty ? '\n⚠️ صفوف في الشيت ملهاش ماكينة: ${res.unmatchedRows.join('، ')}' : ''}'
