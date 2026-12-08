@@ -1972,8 +1972,9 @@ class SlipLabels {
 SlipLabels slipLabelsOf(List<OcrLine> lines) {
   final out = SlipLabels();
   final labels = <RegExp>[
-    RegExp(r'(?<![A-Z])T[O0]TAL(?![A-Z])'),
-    RegExp(r'(?<![A-Z])C[A4]RD(?![A-Z])'),
+    // v113: متساهل مع غلطات تصوير الشاشة (T0TAI / CARO / C4RD)
+    RegExp(r'(?<![A-Z])T[O0Q]T[A4][L1I|](?![A-Z])'),
+    RegExp(r'(?<![A-Z])C[A4][R][D0O](?![A-Z])'),
     RegExp(r'(?<![A-Z])MANU[A4]L(?![A-Z])'),
     RegExp(r'(?<![A-Z])V[O0][I1L|]D(?![A-Z])'),
   ];
@@ -2065,6 +2066,130 @@ List<int?>? slipCountsByLabels(SlipLabels lab) {
   }
   if (best != null) return best;
   return [t, null];
+}
+
+// v113: أعداد إيصال A2R SYSTEM بالترتيب (من غير عناوين): الصفوف بين التاريخ/العنوان و«SYSTEM TOTAL».
+// القيمة مطبوعة على الشمال في كل صف. لازم الحساب يتطابق، غير كده null (مفيش رقم بيتألف).
+List<int?>? slipCountsByRows(List<OcrLine> lines) {
+  if (lines.isEmpty) return null;
+  final sysLab = RegExp(r'SYS\s*T[E3]M\s*T[O0]TAL|STEM\s*T[O0]TAL|\d[.,]\d{2}\s*E\s?G\s?[PRF]');
+  double? bottomY;
+  for (final l in lines) {
+    if (sysLab.hasMatch(l.text.toUpperCase())) {
+      if (bottomY == null || l.top < bottomY) bottomY = l.top;
+    }
+  }
+  if (bottomY == null) return null;
+  final dateRe = RegExp(r'\d{1,2}\s?[.\-/]\s?\d{1,2}\s?[.\-/]\s?20\d{2}');
+  final titleRe = RegExp(r'A2R\s*SYS\s*T[E3]M|OPERAT|CONSOL');
+  double? topY;
+  for (final l in lines) {
+    if (l.top >= bottomY) continue;
+    final up = l.text.toUpperCase();
+    // شريط A2R SYS تحت الصورة مش جوه الإيصال
+    if (RegExp(r'A2R\s*SYS\s+\d').hasMatch(up)) continue;
+    if (dateRe.hasMatch(l.text) || titleRe.hasMatch(up)) {
+      if (topY == null || l.bottom > topY) topY = l.bottom;
+    }
+  }
+  if (topY == null) return null;
+  final tokRe = RegExp(r'(?<![A-Za-z\d.,:/%])([\dOIl|]{1,5}(?:,\d{3})?)(?![A-Za-z\d.,:/%])');
+  final cand = <OcrLine>[];
+  for (final l in lines) {
+    if (l.cy <= topY || l.cy >= bottomY) continue;
+    cand.add(l);
+  }
+  cand.sort((a, b) => a.cy.compareTo(b.cy));
+  // صفوف: سطور على نفس الارتفاع = صف واحد، القيمة = أشمل رقم في الصف
+  final rows = <List<OcrLine>>[];
+  for (final l in cand) {
+    if (rows.isNotEmpty) {
+      final r0 = rows.last.first;
+      if ((l.cy - r0.cy).abs() <= math.max(l.h, r0.h) * 0.6) {
+        rows.last.add(l);
+        continue;
+      }
+    }
+    rows.add([l]);
+  }
+  final vals = <int>[];
+  for (final r in rows) {
+    int? best;
+    double bestX = 1e9;
+    for (final l in r) {
+      for (final m in tokRe.allMatches(l.text)) {
+        final g = m.group(1)!;
+        if (!RegExp(r'\d').hasMatch(g)) continue;
+        final d = g
+            .replaceAll(',', '')
+            .replaceAll('O', '0')
+            .replaceAll(RegExp(r'[Il|]'), '1');
+        final v = int.tryParse(d);
+        if (v == null) continue;
+        // مكان الرقم تقريبياً في السطر (الأشمل = القيمة)
+        final x = l.left + (l.right - l.left) * (m.start / math.max(1, l.text.length));
+        if (x < bestX) {
+          bestX = x;
+          best = v;
+        }
+      }
+    }
+    if (best != null) vals.add(best);
+  }
+  if (vals.length < 2 || vals.length > 4) return null;
+  final t = vals[0], c = vals[1];
+  if (c > t) return null;
+  final rest = vals.sublist(2);
+  final ok = rest.isEmpty
+      ? t == c
+      : (rest.length == 1
+          ? (t == c + rest[0] || t == c)
+          : (t == c + rest[0] || t == c + rest[0] + rest[1]));
+  if (!ok) return null;
+  return [t, c];
+}
+
+// v114: سطر الكود في إيصال الكونسول v117 تحت الإجمالي (خط ثابت):
+// «A2R <TID أو -> T<الإجمالي> C<الإلكترونية> M<اليدوية> V<الملغية> <المبلغ>».
+// بيتقري الأول. لازم الإجمالي = إلكترونية + يدوية (+ ملغية)، غير كده بنتجاهله ونرجع للقراءة العادية.
+// الإيصالات الأقدم (v116 ومن غير سطر الكود، و v51–v96) مالهاش السطر ده فبتتقري زي الأول بالظبط.
+class SysCodeLine {
+  final String? tid;
+  final int total, card, manual, voids;
+  final double amount;
+  const SysCodeLine(this.tid, this.total, this.card, this.manual, this.voids, this.amount);
+}
+
+String _codeDigits(String s) => s
+    .replaceAll(RegExp(r'\s'), '')
+    .replaceAll(RegExp('[OQD]'), '0')
+    .replaceAll(RegExp(r'[IL|!]'), '1')
+    .replaceAll('S', '5')
+    .replaceAll('B', '8')
+    .replaceAll('Z', '2');
+
+SysCodeLine? sysCodeLineIn(String text) {
+  final up = text.toUpperCase();
+  const d = r'[0-9OQDIL|!SBZ]';
+  final re = RegExp(
+    'A\\s?[2Z]\\s?R\\s{0,3}(5\\s?[0OQD](?:\\s?$d){6}|[-–—_~])\\s{0,3}'
+    'T\\s?($d{1,5})\\s{0,3}[C(]\\s?($d{1,5})\\s{0,3}[MN]\\s?($d{1,5})\\s{0,3}[VY]\\s?($d{1,5})\\s{1,3}'
+    '($d{1,7}\\s?[.,]\\s?$d{2})(?![0-9])',
+  );
+  for (final m in re.allMatches(up)) {
+    final t = int.tryParse(_codeDigits(m.group(2)!));
+    final c = int.tryParse(_codeDigits(m.group(3)!));
+    final mn = int.tryParse(_codeDigits(m.group(4)!));
+    final v = int.tryParse(_codeDigits(m.group(5)!));
+    final a = double.tryParse(_codeDigits(m.group(6)!).replaceAll(',', '.'));
+    if (t == null || c == null || mn == null || v == null || a == null) continue;
+    if (c > t || !(t == c + mn || t == c + mn + v)) continue; // نفس قاعدة التأكيد
+    if (a < 0 || a > 10000000) continue;
+    String? tid = _codeDigits(m.group(1)!);
+    if (!RegExp(r'^50\d{6}$').hasMatch(tid)) tid = null;
+    return SysCodeLine(tid, t, c, mn, v, round2(a));
+  }
+  return null;
 }
 
 List<OcrLine> _linesFromText(String text) {
@@ -2256,6 +2381,8 @@ SysTotal? parseSysConsole(
         if (!strip.lines.contains(i)) ls[i],
     ].join('\n');
   }
+  // v114: سطر الكود (إيصال الكونسول v117) — لو موجود ومتطابق هو الأساس
+  final code = sysCodeLineIn(text);
   final up = text.toUpperCase();
   final hasTitle = RegExp(r'OPERATIONS?\s*CONS|A2R\s*OPER').hasMatch(up);
   final printedM = RegExp(
@@ -2292,13 +2419,16 @@ SysTotal? parseSysConsole(
   // v96: العناوين الإنجليزي (TOTAL/CARD/MANUAL/VOID) موجودة بس في الإيصال الجديد
   final slipLines = rt != null ? toLines(rt) : _linesFromText(text);
   final lab = slipLabelsOf(slipLines);
-  final newSlip = lab.hits >= 2;
+  // v113: إيصال A2R SYSTEM (الكونسول الجديد v116) متصور من الشاشة: كفاية عنوان واحد مقروء
+  final a2rSys = isA2rSystemSlipText(text);
+  final newSlip = lab.hits >= 2 || (a2rSys && lab.hits >= 1);
   // v106: إيصال ملخص الكونسول الجديد (A2R SYSTEM): «A2R SYSTEM» / «SYSTEM TOTAL» أو العناوين الإنجليزي
   // مع كود الوحدة (AGAMY-2 ...). إيصال الباتش الحقيقي فيه BATCH CLOSED فمبيتلخبطش.
   final sysSlip = !_hasBatchClosedText(text) &&
       (isA2rSystemSlipText(text) ||
           (newSlip && slipUnitCodeIn(text) != null));
   final strong =
+      code != null ||
       sysSlip ||
       hasTitle ||
       (titleish && extra >= 1) ||
@@ -2321,6 +2451,8 @@ SysTotal? parseSysConsole(
   // قراءة غلط في رقم أو اتنين: أقرب ترمنل معروف (بشرط يكون واحد بس)
   tid ??= findTerminalFuzzyIn([text], null);
   tid ??= _findSysTidFuzzy(text);
+  // v114: الترمنل المطبوع في سطر الكود أدق من قراءة الرقم الكبير
+  if (code?.tid != null) tid = code!.tid;
   final paperTid = tid;
   final stripTid = strip?.tid;
   // الشريط هو الأساس: لو الورقة مش مقروءة أو فرقها رقم واحد بس (غلطة قراءة) ناخد ترمنل الشريط.
@@ -2338,6 +2470,15 @@ SysTotal? parseSysConsole(
     amount ??= byLabel;
   }
   amount ??= cands.isNotEmpty ? cands.first : null;
+  if (code != null) {
+    // v114: مبلغ سطر الكود. لو المبلغ الكبير اتقري ومختلف، بيفضل هو والكود يتضاف كمرشح (المراجعة زي ما هي).
+    if (!cands.any((x) => (x - code.amount).abs() < 0.005)) {
+      cands.insert(amount == null ? 0 : math.min(1, cands.length), code.amount);
+    }
+    amount ??= code.amount;
+    _dbg('SYS_CODE $file tid=${code.tid} T${code.total} C${code.card} M${code.manual} V${code.voids} '
+        'amt=${code.amount} read=$amount');
+  }
 
   if (force) {
     // v106: اختيار يدوي، مفيش رفض
@@ -2387,6 +2528,18 @@ SysTotal? parseSysConsole(
     final byLab = slipCountsByLabels(lab);
     if (byLab != null) cnt = byLab;
     unitCode = slipUnitCodeIn(text);
+  }
+  // v113: إيصال الكونسول الجديد (A2R SYSTEM / عناوين إنجليزي) والعناوين مش مقروءة كفاية:
+  // الأرقام بالترتيب تحت التاريخ وفوق SYSTEM TOTAL (TOTAL ثم CARD ثم MANUAL/VOID لو موجودين).
+  // الصف اللي مش مطبوع = صفر (الكونسول من v100 بيطبع MANUAL/VOID بس لو أكبر من صفر).
+  if (cnt[1] == null && (a2rSys || newSlip)) {
+    final byRows = slipCountsByRows(slipLines);
+    if (byRows != null) cnt = byRows;
+  }
+  // v114: سطر الكود متطابق = الأعداد منه (الأدق). المكتوب بإيدك بيغلب بعدين زي الأول.
+  if (code != null) {
+    cnt = [code.total, code.card];
+    unitCode ??= slipUnitCodeIn(text);
   }
   return SysTotal(
     tid,
@@ -2653,7 +2806,20 @@ void _publishClosing(
     final n = terminals[e.key]?.orderNum;
     if (n != null) {
       sums[n] = sysCountOf(e.value)!;
-      if (e.value.txn != null) sysMap[n] = e.value.txn!; // تبويب إيصالات الدفع يفضل على الإلكتروني زي ما هو
+      // v113: العدد اللي اتكتب بإيدك بيغلب في تبويب إيصالات الدفع كمان (كان بيفضل «—»)
+      final shown = sysPayCountOf(e.value);
+      if (shown != null) sysMap[n] = shown; // تبويب إيصالات الدفع يفضل على الإلكتروني زي ما هو
+    }
+  }
+  // v113: لو عدد السيستم في تبويب إيصالات الدفع اتغير (زي تعديل يدوي) لازم التبويب يتحدث حتى لو أعداد التقفيل زي ما هي
+  final prevSys = sysTxnByNum;
+  var sysChanged = prevSys.length != sysMap.length;
+  if (!sysChanged) {
+    for (final e in sysMap.entries) {
+      if (prevSys[e.key] != e.value) {
+        sysChanged = true;
+        break;
+      }
     }
   }
   sysTxnByNum = sysMap;
@@ -2680,8 +2846,10 @@ void _publishClosing(
       }
     }
   }
-  if (same) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) => closingTxn.value = sums);
+  if (same && !sysChanged) return;
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => closingTxn.value = Map<int, int>.from(sums),
+  );
 }
 
 // تأكيد قبل الإرسال لو فيه حاجات لسه مفتوحة
@@ -11148,8 +11316,13 @@ void applySysFix(SysTotal s) {
   if (fx['rv'] is String) s.reviewedMsg = fx['rv'] as String;
   if (fx['mt'] is num) s.manualTotal = (fx['mt'] as num).toInt();
   if (fx['cnt'] == true) {
-    s.txn = (fx['tx'] as num?)?.toInt();
-    s.txnAll = (fx['ta'] as num?)?.toInt();
+    final stx = (fx['tx'] as num?)?.toInt();
+    final sta = (fx['ta'] as num?)?.toInt();
+    // v113: عدد محفوظ = يغلب. محفوظ فاضي (كان متناقض وقت الحفظ) ما يمسحش قراءة جديدة متأكدة بالحساب.
+    if (stx != null || s.txn == null) {
+      s.txn = stx;
+      s.txnAll = sta;
+    }
   }
 }
 
@@ -14453,7 +14626,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysFix(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -16280,6 +16453,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ce['v112'] != true) {
               hit = false;
             }
+            // v113: صورة سيستم من غير عدد إلكتروني (إيصال A2R SYSTEM متصور من الشاشة): تتقرا تاني مرة واحدة.
+            // التعديل اليدوي محفوظ في التصحيحات وبيترجع فوق القراءة الجديدة (مش بيضيع)
+            if (kind == 'console' && ce['tx'] == null && ce['v113'] != true) {
+              hit = false;
+            }
             if (kind == 'pay' && ce['auto'] == null) hit = false;
             if (hit && kind == 'receipt') {
               final ct = ce['tid'];
@@ -16438,7 +16616,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -16545,7 +16723,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -21193,6 +21371,15 @@ void saveMOut(String? f) {
 
 // عدد الإيصالات الإلكترونية من صورة السيستم لكل ماكينة (رقم الماكينة -> العدد). مقياس بس
 // عدد العمليات الإجمالي من أعلى صورة السيستم (إلكتروني + يدوي + ملغي). null لو العدد متناقض/مش مقروء
+// v113: عدد السيستم في تبويب إيصالات الدفع: الإلكتروني، والمكتوب بإيدك بيغلب
+// (لو كتبت نفس إجمالي العمليات المقروء يفضل الإلكتروني المقروء).
+int? sysPayCountOf(SysTotal s) {
+  final mt = s.manualTotal;
+  if (mt == null) return s.txn;
+  if (s.txn != null && s.txnAll != null && mt == s.txnAll) return s.txn;
+  return mt;
+}
+
 int? sysCountOf(SysTotal s) =>
     s.manualTotal ?? (s.txn == null ? null : (s.txnAll ?? s.txn));
 
