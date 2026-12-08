@@ -1962,6 +1962,10 @@ String? tidOfUnitCode(String? code) {
 class SlipLabels {
   int? total, card, manual, voids;
   int hits = 0; // عدد العناوين الإنجليزي اللي اتلقت (TOTAL/CARD/MANUAL/VOID)
+  // v112: كل الأرقام المرشحة لكل عنوان بالترتيب (الأقوى الأول). العربي اللي جنب العنوان الإنجليزي
+  // بيتقري بالقارئ اللاتيني كلام متلخبط وساعات فيه رقم (زي «CARD ‎ul 1Jl»)، فكان بياخد الرقم الغلط
+  // ويطلع العدد «متناقض» حتى لو الصورة واضحة. دلوقتي بنجرب المرشحين لحد ما الحساب يتطابق.
+  List<List<int>> cands = [<int>[], <int>[], <int>[], <int>[]];
 }
 
 // الأعداد بالعناوين الإنجليزي: الرقم في نفس السطر (على الشمال) أو في سطر لوحده جنبه.
@@ -1978,45 +1982,55 @@ SlipLabels slipLabelsOf(List<OcrLine> lines) {
   );
   final pureRe = RegExp(r'^[^A-Za-z\d]{0,3}(\d{1,3}(?:,\d{3})+|\d{1,5})[^A-Za-z\d]{0,3}$');
   int? parseN(String g) => int.tryParse(g.replaceAll(',', ''));
-  final vals = List<int?>.filled(4, null);
   for (var k = 0; k < 4; k++) {
+    final c = out.cands[k];
+    void add(int? v) {
+      if (v != null && !c.contains(v)) c.add(v);
+    }
+
+    var found = false;
     for (final l in lines) {
       final up = l.text.toUpperCase();
       // "SYSTEM TOTAL" والمبلغ (EGP) مش من الأعداد
       if (k == 0 && RegExp(r'SYS|STEM|EGP|E\s?G\s?P').hasMatch(up)) continue;
       final lm = labels[k].firstMatch(up);
       if (lm == null) continue;
-      if (vals[k] == null) out.hits++;
-      final rest = up.replaceRange(lm.start, lm.end, ' ');
-      final nm = numRe.firstMatch(rest);
-      int? v = nm == null ? null : parseN(nm.group(1)!);
-      if (v == null) {
-        // الرقم في سطر لوحده على نفس الارتفاع (ML Kit ساعات بيفصلهم)
-        double best = 1e9;
-        for (final o in lines) {
-          if (identical(o, l)) continue;
-          final pm = pureRe.firstMatch(o.text.trim());
-          if (pm == null) continue;
-          final h = math.max(l.h, o.h);
-          final dy = (o.cy - l.cy).abs();
-          if (dy > h * 0.6) continue;
-          if (dy < best) {
-            best = dy;
-            v = parseN(pm.group(1)!);
-          }
-        }
+      if (!found) out.hits++;
+      found = true;
+      // 1) رقم في نفس السطر قبل العنوان (الإيصال يمين لشمال: الرقم على الشمال من العنوان الإنجليزي)
+      final before = up.substring(0, lm.start);
+      final after = up.substring(lm.end);
+      for (final m in numRe.allMatches(before).toList().reversed) {
+        add(parseN(m.group(1)!));
       }
-      if (v != null) {
-        vals[k] = v;
-        break;
+      // 2) الرقم في سطر لوحده على نفس الارتفاع (ML Kit ساعات بيفصلهم) — الأقرب الأول
+      final near = <MapEntry<double, int>>[];
+      for (final o in lines) {
+        if (identical(o, l)) continue;
+        final pm = pureRe.firstMatch(o.text.trim());
+        if (pm == null) continue;
+        final h = math.max(l.h, o.h);
+        final dy = (o.cy - l.cy).abs();
+        if (dy > h * 0.6) continue;
+        final v = parseN(pm.group(1)!);
+        if (v != null) near.add(MapEntry(dy, v));
       }
+      near.sort((a, b) => a.key.compareTo(b.key));
+      for (final e in near) {
+        add(e.value);
+      }
+      // 3) رقم بعد العنوان في نفس السطر (زي «TOTAL 82»، أو كلام عربي متلخبط) — الأضعف
+      for (final m in numRe.allMatches(after)) {
+        add(parseN(m.group(1)!));
+      }
+      if (c.isNotEmpty) break; // نفس القديم: أول سطر عنوان فيه رقم
     }
   }
   out
-    ..total = vals[0]
-    ..card = vals[1]
-    ..manual = vals[2]
-    ..voids = vals[3];
+    ..total = out.cands[0].isEmpty ? null : out.cands[0].first
+    ..card = out.cands[1].isEmpty ? null : out.cands[1].first
+    ..manual = out.cands[2].isEmpty ? null : out.cands[2].first
+    ..voids = out.cands[3].isEmpty ? null : out.cands[3].first;
   return out;
 }
 
@@ -2025,13 +2039,32 @@ SlipLabels slipLabelsOf(List<OcrLine> lines) {
 List<int?>? slipCountsByLabels(SlipLabels lab) {
   final t = lab.total, c = lab.card;
   if (t == null) return null;
-  if (c == null || c > t) return [t, null];
   // v100: صف MANUAL/VOID بيتطبع بس لو أكبر من صفر، فالغايب = صفر مش «مش مقروء».
   // الإجمالي = إلكترونية + يدوية، والملغي ممكن يتضاف أو لأ (قاعدة التأكيد القديمة).
-  final m = lab.manual ?? 0, v = lab.voids ?? 0;
-  final ok = t == c + m || t == c + m + v;
-  if (!ok) return [t, null];
-  return [t, c];
+  bool ok(int t, int c, int m, int v) => c <= t && (t == c + m || t == c + m + v);
+  if (c != null && ok(t, c, lab.manual ?? 0, lab.voids ?? 0)) return [t, c];
+  // v112: القراءة الأولى متناقضة: نجرب باقي الأرقام المرشحة لكل عنوان (بالترتيب) لحد ما الحساب يتطابق.
+  // لازم الإجمالي والإلكترونية الاتنين مقروين جنب عناوينهم — مفيش أي رقم بيتألف.
+  // الأقرب للقراءة الأولى يكسب (أقل مجموع ترتيب للمرشحين).
+  List<int> opt(List<int> l) => l.isEmpty ? const [0] : l;
+  final ts = lab.cands[0], cs = lab.cands[1], ms = opt(lab.cands[2]), vs = opt(lab.cands[3]);
+  List<int>? best;
+  var bestScore = 1 << 30;
+  for (var i = 0; i < ts.length; i++) {
+    for (var j = 0; j < cs.length; j++) {
+      for (var a = 0; a < ms.length; a++) {
+        for (var b = 0; b < vs.length; b++) {
+          final sc = i + j + a + b;
+          if (sc < bestScore && ok(ts[i], cs[j], ms[a], vs[b])) {
+            bestScore = sc;
+            best = [ts[i], cs[j]];
+          }
+        }
+      }
+    }
+  }
+  if (best != null) return best;
+  return [t, null];
 }
 
 List<OcrLine> _linesFromText(String text) {
@@ -10572,8 +10605,10 @@ final String closingStatePath = '$baseDir/.app_closing.json';
 
 // لو true: الإكسيل / الـ PDF مش بيتعملوا لحد ما كل الإيصالات اللي محتاجة مراجعة (باتش غلط، ماكينة أو مبلغ
 // مش متحدد، مشكوك فيه...) تتصحح. غيّر أي واحدة لـ false لو عايز الملف ده يتعمل في كل الأحوال.
-const bool kHoldExcelUntilReviewed = true;
-const bool kHoldPdfUntilReviewed = true;
+// v111 (أحمد 2026-12-08): الإكسيل والـ PDF بيتعملوا دايماً حتى لو فيه إيصالات محتاجة مراجعة،
+// وبيتعملوا تاني تلقائي بعد كل تصحيح في المراجعة.
+const bool kHoldExcelUntilReviewed = false;
+const bool kHoldPdfUntilReviewed = false;
 
 void saveClosingState({
   required List<ReceiptItem> items,
@@ -14418,7 +14453,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysFix(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -14934,12 +14969,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final noAmount = pendingRv
         .where((e) => !e.ignoredDoc && e.amount <= 0)
         .length;
-    final holdLine = (holdXlsx || financialPdfHold)
+    final holdLine = pendingRv.isEmpty
+        ? ''
+        : (holdXlsx || financialPdfHold)
         ? '\n⏸️ لسه ${pendingRv.length} إيصال محتاج مراجعة'
               '${noMachine > 0 ? ' ($noMachine من غير ماكينة محددة)' : ''}'
               '${noAmount > 0 ? ' ($noAmount من غير مبلغ مقروء)' : ''}'
               ' - الإكسيل والـ PDF هيتعملوا تلقائي أول ما تخلّصهم.'
-        : '';
+        : '\n⚠️ لسه ${pendingRv.length} إيصال محتاج مراجعة'
+              '${noMachine > 0 ? ' ($noMachine من غير ماكينة محددة)' : ''}'
+              '${noAmount > 0 ? ' ($noAmount من غير مبلغ مقروء)' : ''}'
+              ' - الإكسيل والـ PDF اتعملوا بالأرقام الحالية، وهيتحدّثوا تلقائي بعد ما تراجعهم.';
 
     setState(
       () => status =
@@ -16231,6 +16271,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (kind == 'none' && autoRotate && ce['ar'] != true) hit = false;
             // v109: صورة سيستم اتسجلت ومبلغها مش مقروء: تتقرا تاني مرة واحدة (قراءة SYSTEM TOTAL + إزالة التموجات)
             if (kind == 'console' && ce['amt'] == null && ce['v109'] != true) hit = false;
+            // v112: صورة سيستم اتسجلت وأعدادها «متناقضة» (الإجمالي مقروء والإلكترونية لأ): تتقرا تاني مرة واحدة
+            // بقراءة العناوين الجديدة (العربي المتلخبط جنب CARD كان بيدّي رقم غلط)
+            if (kind == 'console' &&
+                ce['ta'] != null &&
+                ce['tx'] == null &&
+                ce['man'] != true &&
+                ce['v112'] != true) {
+              hit = false;
+            }
             if (kind == 'pay' && ce['auto'] == null) hit = false;
             if (hit && kind == 'receipt') {
               final ct = ce['tid'];
@@ -16389,7 +16438,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -16496,7 +16545,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
