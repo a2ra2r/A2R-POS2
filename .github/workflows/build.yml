@@ -41,7 +41,7 @@ jobs:
           cp main.dart app/lib/main.dart
           cd app
           flutter pub add google_mlkit_text_recognition permission_handler pdf "archive:^3.6.1" share_plus image printing shared_preferences
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="vnd.android.document/directory"/></intent><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="resource/folder"/></intent></queries>\n    <application|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="vnd.android.document/directory"/></intent><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="resource/folder"/></intent></queries>\n    <application|' android/app/src/main/AndroidManifest.xml
           sed -i 's|<application|<application android:largeHeap=\"true\"|' android/app/src/main/AndroidManifest.xml
           sed -i -E 's/^( *)compileSdk *=.*/\1compileSdk = 37/' android/app/build.gradle.kts
           grep -n "compileSdk" android/app/build.gradle.kts
@@ -72,6 +72,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <paths>
               <external-path name="all_ext" path="." />
+              <cache-path name="upd_cache" path="." />
           </paths>
           EOX
           sed -i 's|</application>|    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.pos_fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/pos_file_paths"/></provider>\n    <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync\|specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="receipt_ocr_monitoring"/></service>\n    </application>|' android/app/src/main/AndroidManifest.xml
@@ -266,6 +267,58 @@ jobs:
                                   val src = call.argument<String>("src") ?: ""
                                   val dst = call.argument<String>("dst") ?: ""
                                   nativeRectPrep(src, dst, result)
+                              }
+                              "updCacheDir" -> {
+                                  val d = externalCacheDir ?: cacheDir
+                                  result.success(d.absolutePath)
+                              }
+                              "updCanInstall" -> {
+                                  if (Build.VERSION.SDK_INT >= 26) {
+                                      result.success(packageManager.canRequestPackageInstalls())
+                                  } else {
+                                      result.success(true)
+                                  }
+                              }
+                              "updOpenUnknownSources" -> {
+                                  try {
+                                      if (Build.VERSION.SDK_INT >= 26) {
+                                          startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
+                                      }
+                                      result.success(true)
+                                  } catch (e: Exception) {
+                                      result.success(false)
+                                  }
+                              }
+                              "updInstall" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  try {
+                                      val f = File(path)
+                                      val i = Intent(Intent.ACTION_VIEW)
+                                      if (Build.VERSION.SDK_INT >= 24) {
+                                          val u = FileProvider.getUriForFile(this, packageName + ".pos_fileprovider", f)
+                                          i.setDataAndType(u, "application/vnd.android.package-archive")
+                                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                      } else {
+                                          f.setReadable(true, false)
+                                          i.setDataAndType(Uri.fromFile(f), "application/vnd.android.package-archive")
+                                      }
+                                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                      startActivity(i)
+                                      result.success(true)
+                                  } catch (e: Exception) {
+                                      result.error("install", e.message, null)
+                                  }
+                              }
+                              "updOpenUrl" -> {
+                                  val url = call.argument<String>("url") ?: ""
+                                  try {
+                                      val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                      startActivity(i)
+                                      result.success(true)
+                                  } catch (e: Exception) {
+                                      result.success(false)
+                                  }
                               }
                               else -> result.notImplemented()
                           }
