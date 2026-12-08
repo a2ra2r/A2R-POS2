@@ -992,6 +992,8 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
         showAutoLog(context);
       } else if (v == 'wipe') {
         wipeEverything(context);
+      } else if (v == 'update') {
+        updManualCheck(context);
       }
     },
     itemBuilder: (_) => [
@@ -1043,6 +1045,10 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
               ? '🧹 مسح كل حاجة (كاش + مؤقت)'
               : '🧹 Wipe everything (cache + temp)',
         ),
+      ),
+      PopupMenuItem(
+        value: 'update',
+        child: w.Text(ar ? '🔄 دوّر على تحديث' : '🔄 Check for update'),
       ),
       const PopupMenuItem(enabled: false, child: Text('الإصدار $kAppVersion')),
     ],
@@ -1223,8 +1229,16 @@ class _RootPageState extends State<RootPage> {
     chainStep.addListener(_onChain);
     openReqG.addListener(_onOpenReq);
     _chan.setMethodCallHandler(_onNative);
-    _lcl = AppLifecycleListener(onResume: _pullOpen);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pullOpen());
+    _lcl = AppLifecycleListener(
+      onResume: () {
+        _pullOpen();
+        if (mounted) updAutoCheck(context);
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pullOpen();
+      if (mounted) updAutoCheck(context);
+    });
   }
 
   @override
@@ -27656,5 +27670,409 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
     if (!mounted) return;
     setState(() => ignored = loadIgnoredMachines());
     _snack('📥 اتستورد: ${plan.ops.length} تغيير');
+  }
+}
+
+// ───────────────────── التحديث من جوه التطبيق (GitHub Releases) ─────────────────────
+// بيسأل GitHub عن آخر Release (tag = build-N) ويقارن N برقم البناء اللي جوه kAppVersion (1.4.0+N).
+// مفيش تثبيت تلقائي: المستخدم بيدوس «حدّث» وبعدين «تثبيت» في شاشة النظام.
+const String _updRepo = 'mra2r/A2R-POS2';
+const String _updApkName = 'A2R-POS.apk';
+
+class UpdInfo {
+  const UpdInfo({
+    required this.build,
+    required this.tag,
+    required this.label,
+    required this.apkUrl,
+    required this.pageUrl,
+    this.size = 0,
+  });
+  final int build;
+  final String tag;
+  final String label;
+  final String? apkUrl;
+  final String pageUrl;
+  final int size;
+}
+
+// رقم البناء من "1.4.0+57" → 57 (null لو مش معروف، زي النسخة التجريبية)
+int? updLocalBuild(String v) {
+  final m = RegExp(r'\+(\d+)\s*$').firstMatch(v.trim());
+  return m == null ? null : int.tryParse(m.group(1)!);
+}
+
+// رقم البناء من tag زي "build-58" → 58
+int? updTagBuild(String tag) {
+  final m = RegExp(r'^build-(\d+)$').firstMatch(tag.trim());
+  return m == null ? null : int.tryParse(m.group(1)!);
+}
+
+// true بس لو الـ Release أحدث من المتسطّب فعلاً
+bool updIsNewer(String localVersion, String remoteTag) {
+  final l = updLocalBuild(localVersion);
+  final r = updTagBuild(remoteTag);
+  if (l == null || r == null) return false;
+  return r > l;
+}
+
+// "1.4.0+57" → "v1.4.0 (57)"
+String updLocalLabel(String v) {
+  final m = RegExp(r'^\s*([^+\s]+)\+(\d+)\s*$').firstMatch(v);
+  return m == null ? v : 'v${m.group(1)} (${m.group(2)})';
+}
+
+// اسم الـ Release "A2R POS 1.4.0 (58)" → "v1.4.0 (58)"
+String updRemoteLabel(String name, String tag) {
+  final m = RegExp(r'(\d+(?:\.\d+)+)\s*\((\d+)\)').firstMatch(name);
+  if (m != null) return 'v${m.group(1)} (${m.group(2)})';
+  final b = updTagBuild(tag);
+  return b == null ? tag : 'build $b';
+}
+
+UpdInfo? updParseRelease(Map<String, dynamic> j) {
+  final tag = (j['tag_name'] ?? '').toString();
+  final b = updTagBuild(tag);
+  if (b == null) return null;
+  String? apk;
+  int size = 0;
+  final assets = j['assets'];
+  if (assets is List) {
+    for (final a in assets) {
+      if (a is! Map) continue;
+      final n = (a['name'] ?? '').toString();
+      final u = (a['browser_download_url'] ?? '').toString();
+      if (!n.toLowerCase().endsWith('.apk') || u.isEmpty) continue;
+      if (apk == null || n == _updApkName) {
+        apk = u;
+        size = (a['size'] is int) ? a['size'] as int : 0;
+      }
+    }
+  }
+  return UpdInfo(
+    build: b,
+    tag: tag,
+    label: updRemoteLabel((j['name'] ?? '').toString(), tag),
+    apkUrl: apk,
+    pageUrl: (j['html_url'] ?? 'https://github.com/$_updRepo/releases/latest')
+        .toString(),
+    size: size,
+  );
+}
+
+// طلب واحد بس (API)، ولو فشل (rate limit مثلاً) نقرا تحويلة صفحة releases/latest
+Future<UpdInfo?> updFetchLatest() async {
+  final hc = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  hc.userAgent = 'A2R-POS-updater';
+  try {
+    try {
+      final rq = await hc.getUrl(
+        Uri.parse('https://api.github.com/repos/$_updRepo/releases/latest'),
+      );
+      rq.headers.set('Accept', 'application/vnd.github+json');
+      final rs = await rq.close().timeout(const Duration(seconds: 20));
+      final body = await rs
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 20));
+      if (rs.statusCode == 200) {
+        final j = jsonDecode(body);
+        if (j is Map<String, dynamic>) return updParseRelease(j);
+      }
+    } catch (_) {}
+    // بديل: https://github.com/<repo>/releases/latest → .../releases/tag/build-N
+    final rq = await hc.getUrl(
+      Uri.parse('https://github.com/$_updRepo/releases/latest'),
+    );
+    rq.followRedirects = false;
+    final rs = await rq.close().timeout(const Duration(seconds: 20));
+    final loc = rs.headers.value(HttpHeaders.locationHeader) ?? '';
+    try {
+      await rs.drain<void>();
+    } catch (_) {}
+    final m = RegExp(r'/releases/tag/([^/?#]+)').firstMatch(loc);
+    if (m == null) return null;
+    final tag = Uri.decodeComponent(m.group(1)!);
+    final b = updTagBuild(tag);
+    if (b == null) return null;
+    return UpdInfo(
+      build: b,
+      tag: tag,
+      label: 'build $b',
+      apkUrl:
+          'https://github.com/$_updRepo/releases/download/$tag/$_updApkName',
+      pageUrl: 'https://github.com/$_updRepo/releases/tag/$tag',
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    hc.close(force: true);
+  }
+}
+
+DateTime? _updLastCheck;
+bool _updSkipped = false; // «بعدين» = منسألش تاني لحد ما التطبيق يتفتح من جديد
+bool _updDialogOpen = false;
+
+// تلقائي: أول ما التطبيق يفتح، وبعدها مرة كل ~6 ساعات بالكتير وهو مفتوح
+Future<void> updAutoCheck(BuildContext context) async {
+  if (_updSkipped || _updDialogOpen) return;
+  if (updLocalBuild(kAppVersion) == null) return;
+  final now = DateTime.now();
+  if (_updLastCheck != null &&
+      now.difference(_updLastCheck!) < const Duration(hours: 6)) {
+    return;
+  }
+  _updLastCheck = now;
+  final info = await updFetchLatest();
+  if (info == null || info.apkUrl == null) return;
+  if (!updIsNewer(kAppVersion, info.tag)) return;
+  if (!context.mounted) return;
+  // مانقاطعش شغل: لو الفحص الشامل شغال نستنى لحد ما يخلص
+  if (chainStep.value != 0) {
+    void l() {
+      if (chainStep.value != 0) return;
+      chainStep.removeListener(l);
+      if (context.mounted && !_updSkipped) _updOffer(context, info);
+    }
+
+    chainStep.addListener(l);
+    return;
+  }
+  await _updOffer(context, info);
+}
+
+// يدوي من قايمة ⋮ «دوّر على تحديث»
+Future<void> updManualCheck(BuildContext context) async {
+  final ar = appSettings.isAr;
+  final m = ScaffoldMessenger.maybeOf(context);
+  m?.showSnackBar(
+    SnackBar(
+      content: w.Text(ar ? 'بدوّر على تحديث…' : 'Checking for update…'),
+      duration: const Duration(seconds: 2),
+    ),
+  );
+  _updLastCheck = DateTime.now();
+  final info = await updFetchLatest();
+  if (!context.mounted) return;
+  m?.hideCurrentSnackBar();
+  final cur = updLocalLabel(kAppVersion);
+  if (info == null) {
+    m?.showSnackBar(
+      SnackBar(
+        content: w.Text(
+          ar
+              ? 'مقدرتش أوصل لـ GitHub دلوقتي، جرّب تاني بعد شوية'
+              : 'Could not reach GitHub, try again later',
+        ),
+      ),
+    );
+    return;
+  }
+  if (!updIsNewer(kAppVersion, info.tag) || info.apkUrl == null) {
+    m?.showSnackBar(
+      SnackBar(
+        content: w.Text(
+          updLocalBuild(kAppVersion) == null
+              ? (ar
+                    ? 'النسخة دي تجريبية (من غير رقم بناء) — آخر نسخة ${info.label}'
+                    : 'Test build (no build number) — latest is ${info.label}')
+              : (ar
+                    ? 'إنت على آخر نسخة $cur'
+                    : 'You are on the latest version $cur'),
+        ),
+      ),
+    );
+    return;
+  }
+  _updSkipped = false;
+  await _updOffer(context, info);
+}
+
+Future<void> _updOffer(BuildContext context, UpdInfo info) async {
+  if (_updDialogOpen) return;
+  _updDialogOpen = true;
+  final ar = appSettings.isAr;
+  bool? go;
+  try {
+    go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: w.Text(
+          ar
+              ? 'في تحديث جديد ${info.label} — حدّث دلوقتي'
+              : 'New update ${info.label} — update now',
+        ),
+        content: w.Text(
+          ar
+              ? 'النسخة اللي عندك ${updLocalLabel(kAppVersion)}.\nبياناتك مش هتتمسح.'
+              : 'Installed: ${updLocalLabel(kAppVersion)}.\nYour data stays.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: w.Text(ar ? 'بعدين' : 'Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: w.Text(ar ? 'حدّث' : 'Update'),
+          ),
+        ],
+      ),
+    );
+  } finally {
+    _updDialogOpen = false;
+  }
+  if (go != true) {
+    _updSkipped = true;
+    return;
+  }
+  if (!context.mounted) return;
+  await _updDownloadAndInstall(context, info);
+}
+
+Future<void> _updOpenInBrowser(UpdInfo info) async {
+  try {
+    await _chan.invokeMethod('updOpenUrl', {
+      'url': info.apkUrl ?? info.pageUrl,
+    });
+  } catch (_) {}
+}
+
+// بيستنى لحد ما المستخدم يرجع للتطبيق (بعد صفحة «مصادر غير معروفة»)
+Future<void> _updWaitResume() {
+  final c = Completer<void>();
+  late final AppLifecycleListener l;
+  l = AppLifecycleListener(
+    onResume: () {
+      if (!c.isCompleted) c.complete();
+      l.dispose();
+    },
+  );
+  return c.future.timeout(
+    const Duration(minutes: 5),
+    onTimeout: () => l.dispose(),
+  );
+}
+
+Future<void> _updDownloadAndInstall(BuildContext context, UpdInfo info) async {
+  final ar = appSettings.isAr;
+  final progress = ValueNotifier<double>(-1);
+  var cancelled = false;
+  HttpClient? hc;
+  final nav = Navigator.of(context);
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: w.Text(ar ? 'بنزّل التحديث…' : 'Downloading update…'),
+        content: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          builder: (_, p, child) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LinearProgressIndicator(value: p < 0 ? null : p),
+              const SizedBox(height: 8),
+              w.Text(p < 0 ? '…' : '${(p * 100).toStringAsFixed(0)}%'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              hc?.close(force: true);
+              Navigator.pop(ctx);
+            },
+            child: w.Text(ar ? 'إلغاء' : 'Cancel'),
+          ),
+        ],
+      ),
+    ),
+  );
+  String? path;
+  try {
+    final dir = await _chan.invokeMethod<String>('updCacheDir');
+    if (dir == null || dir.isEmpty) throw 'no dir';
+    final f = File('$dir/a2r_update.apk');
+    if (f.existsSync()) f.deleteSync();
+    hc = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    hc.userAgent = 'A2R-POS-updater';
+    final rq = await hc.getUrl(Uri.parse(info.apkUrl!));
+    final rs = await rq.close();
+    if (rs.statusCode != 200) throw 'http ${rs.statusCode}';
+    final total = rs.contentLength > 0 ? rs.contentLength : info.size;
+    final sink = f.openWrite();
+    var got = 0;
+    try {
+      await for (final chunk in rs) {
+        if (cancelled) break;
+        sink.add(chunk);
+        got += chunk.length;
+        if (total > 0) progress.value = (got / total).clamp(0.0, 1.0);
+      }
+    } finally {
+      await sink.close();
+    }
+    if (cancelled) {
+      try {
+        f.deleteSync();
+      } catch (_) {}
+      return;
+    }
+    if (total > 0 && got != total) throw 'size';
+    final raf = f.openSync();
+    final head = raf.readSync(2);
+    raf.closeSync();
+    if (head.length < 2 || head[0] != 0x50 || head[1] != 0x4B) throw 'not apk';
+    path = f.path;
+  } catch (_) {
+    path = null;
+  } finally {
+    hc?.close(force: true);
+    if (!cancelled && nav.mounted) nav.pop();
+  }
+  if (cancelled) return;
+  if (path == null) {
+    // التنزيل فشل (نت / TLS قديم) → نفتح لينك التنزيل في المتصفح
+    final m = context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
+    m?.showSnackBar(
+      SnackBar(
+        content: w.Text(
+          ar
+              ? 'التنزيل من جوه التطبيق مانفعش، هفتحلك اللينك في المتصفح'
+              : 'In-app download failed, opening the link in the browser',
+        ),
+      ),
+    );
+    await _updOpenInBrowser(info);
+    return;
+  }
+  try {
+    var can = await _chan.invokeMethod<bool>('updCanInstall') ?? true;
+    if (!can) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: w.Text(
+              ar
+                  ? 'فعّل «السماح من المصدر ده» وارجع للتطبيق'
+                  : 'Allow installs from this source, then come back',
+            ),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+      await _chan.invokeMethod('updOpenUnknownSources');
+      await _updWaitResume();
+      can = await _chan.invokeMethod<bool>('updCanInstall') ?? true;
+      if (!can) return;
+    }
+    await _chan.invokeMethod('updInstall', {'path': path});
+  } catch (_) {
+    await _updOpenInBrowser(info);
   }
 }
