@@ -29,11 +29,48 @@ Future<void> main() async {
     );
     FlutterError.presentError(d);
   };
+  // v116: لو عنصر واحد وقع وهو بيتبني، يظهر مكانه كارت صغير «تعذر عرض العنصر» بدل ما الشاشة كلها
+  // تبقى رمادي (الخطأ نفسه بيتكتب في id_debug.txt من FlutterError.onError اللي فوق).
+  ErrorWidget.builder = _safeErrorCard;
   WidgetsBinding.instance.platformDispatcher.onError = (e, st) {
     _dbg('UNCAUGHT $e\n$st');
     return true;
   };
   runApp(const PosApp());
+}
+
+// v116: بديل الصندوق الرمادي بتاع Flutter: كارت صغير محدود الارتفاع (جوه اللستة مايبقاش 100000 بكسل)
+String _lastItemErr = '';
+bool _pdfSrcOpenG = false; // v116: كارت «مصدر الـ PDF» في مراجعة الباتش مفتوح/مقفول (للجلسة بس)
+Widget _safeErrorCard(FlutterErrorDetails d) {
+  final m = d.exceptionAsString();
+  if (m != _lastItemErr) {
+    _lastItemErr = m;
+    _dbg('ITEM_BUILD_ERROR $m');
+  }
+  return Directionality(
+    textDirection: TextDirection.rtl,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 48),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: const Color(0x22FF9800),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0x88FF9800)),
+        ),
+        alignment: Alignment.center,
+        child: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: w.Text(
+            '⚠️ تعذر عرض العنصر',
+            style: TextStyle(fontSize: 13, color: Color(0xFFFF9800)),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 // بيختار DPI بحيث الضلع الأطول ما يزيدش عن ~2500 بكسل (PDF الممسوح بيبقى مقاسه كبير وبيخلّي الذاكرة تخلص)
@@ -491,6 +528,10 @@ Widget _settingsCollapsed(
     child: Theme(
       data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
       child: ExpansionTile(
+        // v116: مفتاح خاص بيه في الـ PageStorage. من غيره كان بيقرا مكان السكرول (رقم) بتاع
+        // لستة التقفيل (PageStorageKey بتاعها) على إنه «مفتوح/مقفول» لما يرجع يتبني بعد النزول والطلوع
+        // → type 'double' is not a subtype of 'bool?' → الشاشة كلها رمادي.
+        key: const PageStorageKey<String>('pos2-settings-collapsed'),
         tilePadding: const EdgeInsets.symmetric(horizontal: 10),
         childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
         dense: true,
@@ -589,6 +630,7 @@ Widget _countMethodsPanel({
     builder: (context) => Theme(
       data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
       child: ExpansionTile(
+        key: const PageStorageKey<String>('pos2-count-methods'), // v116: نفس سبب الشاشة الرمادي
         tilePadding: EdgeInsets.zero,
         childrenPadding: const EdgeInsets.only(bottom: 8),
         dense: true,
@@ -18406,7 +18448,14 @@ class ZoomableImage extends StatefulWidget {
   onZoom; // بيبلّغ لما الصورة تتكبّر/ترجع (علشان السحب بين الباتشات)
   final List<String>?
   paths; // لو موجودة: بتتعرض بدل الصورة الأصلية (الباتشات بعد القص، جنب بعض)
-  const ZoomableImage({super.key, required this.path, this.onZoom, this.paths});
+  final VoidCallback? onTap; // v116: ضغطة واحدة على الصورة (في مراجعة الباتش بتفتح التكبير)
+  const ZoomableImage({
+    super.key,
+    required this.path,
+    this.onZoom,
+    this.paths,
+    this.onTap,
+  });
 
   @override
   State<ZoomableImage> createState() => _ZoomableImageState();
@@ -18452,6 +18501,7 @@ class _ZoomableImageState extends State<ZoomableImage> {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      onTap: widget.onTap,
       onDoubleTapDown: (d) => _tap = d.localPosition,
       onDoubleTap: _toggle,
       child: InteractiveViewer(
@@ -18946,157 +18996,275 @@ class _SysReviewPageState extends State<SysReviewPage>
               ),
           ],
         ),
-        body: Column(
-          children: [
-            Expanded(
-              flex: 5,
-              child: Container(
-                color: Colors.black,
-                width: double.infinity,
-                child: imgPath != null
-                    ? ZoomableImage(
-                        path: imgPath,
-                        onZoom: (z) => widget.pager?.zoomed.value = z,
-                      )
-                    : const Center(
-                        child: Text(
-                          'الصورة غير موجودة',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                      ),
-              ),
-            ),
-            Expanded(
-              flex: 5,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
+        // v116: الصورة أصغر (ليها حد أقصى)، والخانات والنتيجة تحتها في كروت مرتبة بتتسكرل،
+        // وأزرار «إعادة قراءة / حفظ» في شريط ثابت تحت فوق زراير الموبايل والكيبورد (مبتستخبّاش).
+        body: SafeArea(
+          top: false,
+          child: LayoutBuilder(
+            builder: (ctx, box) {
+              final kb = MediaQuery.viewInsetsOf(ctx).bottom > 0;
+              final imgH = box.maxHeight * (kb ? 0.22 : 0.36);
+              final cs = Theme.of(ctx).colorScheme;
+              Widget card(List<Widget> kids) => Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: cs.outlineVariant),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (batchTot != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: _statusBox(
-                          'مجموع باتشات الماكينة: ${_fmtMoney(batchTot)} ج.م',
-                        ),
-                      ),
-                    DropdownButtonFormField<String?>(
-                      value: tid,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'صورة سيستم ماكينة',
-                        isDense: true,
-                      ),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('غير محدد'),
-                        ),
-                        for (final n in nums)
-                          DropdownMenuItem<String?>(
-                            value: numToTid[n],
-                            child: w.Text(
-                              '${machineLabel(n, terminals[numToTid[n]]!.unitName)} (${numToTid[n]})',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (v) => setState(() => tid = v),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: amtCtl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'إجمالي مبالغ السيستم (ج.م)',
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: cntCtl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'إجمالي العمليات',
-                        isDense: true,
-                        helperText: 'الرقم اللي فوق في صورة السيستم',
-                      ),
-                    ),
-                    if (opsSugg.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final n in opsSugg)
-                            ActionChip(
-                              label: w.Text(
-                                n == batchTxn && n != widget.sys.txnAll && n != widget.sys.txn
-                                    ? 'عمليات الباتشات: $n'
-                                    : 'عمليات: $n',
-                              ),
-                              onPressed: () => setState(() => cntCtl.text = '$n'),
-                            ),
-                        ],
-                      ),
-                    ],
-                    if (cands.isNotEmpty || batchTot != null) ...[
-                      const SizedBox(height: 8),
-                      const Text(
-                        'احتمالات مبالغ مقروءة من الصورة:',
-                        style: TextStyle(fontSize: kFsSm),
-                      ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final c in cands)
-                            ActionChip(
-                              label: w.Text(_fmtMoney(c)),
-                              onPressed: () => setState(
-                                () => amtCtl.text = c.toStringAsFixed(2),
-                              ),
-                            ),
-                          // v109: مجموع باتشات الماكينة كاقتراح (انت اللي بتتأكد وتدوس «حفظ وتحديث»)
-                          if (batchTot != null &&
-                              !cands.any((x) => (x - batchTot!).abs() < 0.005))
-                            ActionChip(
-                              label: w.Text('مجموع الباتشات: ${_fmtMoney(batchTot)}'),
-                              onPressed: () => setState(
-                                () => amtCtl.text = batchTot!.toStringAsFixed(2),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: reading ? null : _reRead,
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('إعادة قراءة الترمنل'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: _save,
-                            icon: const Icon(Icons.save),
-                            label: const Text('حفظ وتحديث'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                  children: kids,
                 ),
-              ),
-            ),
-          ],
+              );
+              return Column(
+                children: [
+                  SizedBox(
+                    height: imgH,
+                    child: Container(
+                      color: Colors.black,
+                      width: double.infinity,
+                      child: imgPath != null
+                          ? ZoomableImage(
+                              path: imgPath,
+                              onZoom: (z) => widget.pager?.zoomed.value = z,
+                            )
+                          : const Center(
+                              child: Text(
+                                'الصورة غير موجودة',
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          card([
+                            DropdownButtonFormField<String?>(
+                              value: tid,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'صورة سيستم ماكينة',
+                                isDense: true,
+                              ),
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text('غير محدد'),
+                                ),
+                                for (final n in nums)
+                                  DropdownMenuItem<String?>(
+                                    value: numToTid[n],
+                                    child: w.Text(
+                                      '${machineLabel(n, terminals[numToTid[n]]!.unitName)} (${numToTid[n]})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (v) => setState(() => tid = v),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: TextField(
+                                    controller: amtCtl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    decoration: const InputDecoration(
+                                      labelText: 'إجمالي مبالغ السيستم (ج.م)',
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: cntCtl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'إجمالي العمليات',
+                                      isDense: true,
+                                      helperText: 'الرقم اللي فوق في الصورة',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            // مقارنة السيستم بمجموع الباتشات + النتيجة تحت المبالغ على طول
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: amtCtl,
+                              builder: (c2, v, _) {
+                                final sv = double.tryParse(
+                                  v.text.replaceAll(',', '').trim(),
+                                );
+                                if (batchTot == null) {
+                                  return const SizedBox.shrink();
+                                }
+                                final d = sv == null
+                                    ? null
+                                    : round2(batchTot - sv);
+                                final m = d == null
+                                    ? Colors.blueGrey
+                                    : (d == 0 ? kOk : kErr);
+                                return Container(
+                                  margin: const EdgeInsets.only(top: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _tintBg(c2, m, soft: true),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _tintBorder(c2, m).withAlpha(150),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: w.Text(
+                                              'السيستم: ${sv == null ? '—' : _fmtMoney(sv)}',
+                                              style: const TextStyle(
+                                                fontSize: kFsSm,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: w.Text(
+                                              'مجموع باتشات الماكينة: ${_fmtMoney(batchTot)}',
+                                              textAlign: TextAlign.end,
+                                              style: const TextStyle(
+                                                fontSize: kFsSm,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      w.Text(
+                                        d == null
+                                            ? 'اكتب مبلغ السيستم'
+                                            : (d == 0
+                                                  ? 'مطابق ✓'
+                                                  : '${dayDiffWord(d)} ج.م'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: kFsMd,
+                                          fontWeight: FontWeight.w800,
+                                          color: _tintFg(c2, m),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ]),
+                          if (opsSugg.isNotEmpty ||
+                              cands.isNotEmpty ||
+                              batchTot != null)
+                            card([
+                              const Text(
+                                'اقتراحات من الصورة (دوس علشان تتكتب):',
+                                style: TextStyle(fontSize: kFsSm),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  for (final c in cands)
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: w.Text(_fmtMoney(c)),
+                                      onPressed: () => setState(
+                                        () => amtCtl.text = c.toStringAsFixed(2),
+                                      ),
+                                    ),
+                                  // v109: مجموع باتشات الماكينة كاقتراح (انت اللي بتتأكد وتدوس «حفظ وتحديث»)
+                                  if (batchTot != null &&
+                                      !cands.any(
+                                        (x) => (x - batchTot!).abs() < 0.005,
+                                      ))
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: w.Text(
+                                        'مجموع الباتشات: ${_fmtMoney(batchTot)}',
+                                      ),
+                                      onPressed: () => setState(
+                                        () => amtCtl.text =
+                                            batchTot!.toStringAsFixed(2),
+                                      ),
+                                    ),
+                                  for (final n in opsSugg)
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: w.Text(
+                                        n == batchTxn &&
+                                                n != widget.sys.txnAll &&
+                                                n != widget.sys.txn
+                                            ? 'عمليات الباتشات: $n'
+                                            : 'عمليات: $n',
+                                      ),
+                                      onPressed: () =>
+                                          setState(() => cntCtl.text = '$n'),
+                                    ),
+                                ],
+                              ),
+                            ]),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // الشريط الثابت تحت
+                  Material(
+                    elevation: 6,
+                    color: cs.surfaceContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: reading ? null : _reRead,
+                              icon: const Icon(Icons.refresh),
+                              label: const FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text('إعادة قراءة الترمنل'),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: _save,
+                              icon: const Icon(Icons.save),
+                              label: const Text('حفظ وتحديث'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -20867,6 +21035,19 @@ class _ReviewPageState extends State<ReviewPage> {
   Widget _buildReview(BuildContext context) {
     AppSettings.of(context);
     final it = item;
+    void openZoom() => Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReceiptZoomPage(
+          path: (!showOrig && (_cropPages[it.path]?.length ?? 0) == 1)
+              ? _cropPages[it.path]!.first
+              : it.path,
+          title: it.orderNum != null
+              ? machineLabel(it.orderNum, it.unitName)
+              : (it.unitName ?? '؟'),
+        ),
+      ),
+    );
     final image = Container(
       key: const ValueKey('pos2-review-image'),
       color: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -20895,16 +21076,58 @@ class _ReviewPageState extends State<ReviewPage> {
             onZoom: (zz) {
               if (i == idx) _zoomed.value = zz;
             },
+            // v116: الضغط على الصورة بيفتح التكبير (بدل زرار «تكبير الصورة»)
+            onTap: i == idx && !_manualBusy ? openZoom : null,
           ),
         ),
       ),
     );
     final chosen = pdfImageSelection(it.path);
     final choiceNote = _pdfChoiceNotes[it.path];
+    final srcOpen = _pdfSrcOpenG || choiceNote != null || _manualBusy;
+    // v116: «مصدر الـ PDF» بقى سطر واحد: chip المصدر + ⓘ + معاينة PDF + سهم يفتح «المستلمة | متسكنرة»
+    final cs0 = Theme.of(context).colorScheme;
+    final scanned = chosen.manual && choiceNote == null;
+    Widget seg(String label, bool on, VoidCallback? tap, {Widget? extra}) =>
+        Expanded(
+          child: Material(
+            color: on ? cs0.primary.withAlpha(46) : Colors.transparent,
+            child: InkWell(
+              onTap: tap,
+              child: SizedBox(
+                height: 36,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (on) ...[
+                      Icon(Icons.check, size: 16, color: cs0.primary),
+                      const SizedBox(width: 4),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: kFsSm,
+                          fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                          color: _manualBusy
+                              ? Theme.of(context).disabledColor
+                              : (on ? cs0.primary : cs0.onSurface),
+                        ),
+                      ),
+                    ),
+                    ?extra,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
     final imageTools = Container(
       key: const ValueKey('pos2-image-tools'),
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
       decoration: BoxDecoration(
         border: Border.all(color: Theme.of(context).colorScheme.outline),
         borderRadius: BorderRadius.circular(14),
@@ -20912,128 +21135,139 @@ class _ReviewPageState extends State<ReviewPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            choiceNote != null
-                ? 'الـ PDF مستني اختيار الصورة'
-                : chosen.manual
-                ? 'مصدر الـ PDF: نتيجة سكنر يدوي محفوظة'
-                : 'مصدر الـ PDF: الصورة المستلمة كما هي',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: kFsMd),
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  choiceNote != null
+                      ? 'الـ PDF مستني اختيار الصورة'
+                      : 'مصدر الـ PDF:',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: kFsSm,
+                  ),
+                ),
+              ),
+              if (choiceNote == null) ...[
+                const SizedBox(width: 6),
+                _statusPill(
+                  context,
+                  scanned ? 'متسكنرة ✓' : 'المستلمة',
+                  scanned ? kOk : Colors.blueGrey,
+                ),
+              ],
+              const Spacer(),
+              IconButton(
+                tooltip: 'ملاحظة',
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                icon: const Icon(Icons.info_outline),
+                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'المراجعة والـ PDF مش بيشغّلوا السكنر لوحدهم. استخدم «متسكنرة» علشان تسكنر بإيدك.',
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'معاينة PDF',
+                visualDensity: VisualDensity.compact,
+                iconSize: 20,
+                icon: Icon(
+                  Icons.picture_as_pdf_outlined,
+                  color: showOrig ? null : cs0.primary,
+                ),
+                onPressed: _manualBusy
+                    ? null
+                    : () => setState(() => showOrig = false),
+              ),
+              IconButton(
+                tooltip: srcOpen ? 'اقفل' : 'افتح',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(srcOpen ? Icons.expand_less : Icons.expand_more),
+                onPressed: () => setState(() => _pdfSrcOpenG = !_pdfSrcOpenG),
+              ),
+            ],
           ),
-          const SizedBox(height: 5),
-          const Text(
-            'المراجعة والـ PDF مش بيشغّلوا السكنر لوحدهم. استخدم الزر اليدوي.',
-            style: TextStyle(fontSize: kFsSm),
-          ),
-          if (choiceNote != null)
+          if (srcOpen) ...[
+            if (choiceNote != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6, left: 6),
+                child: Text(
+                  choiceNote,
+                  style: TextStyle(color: cs0.error, fontSize: kFsSm),
+                ),
+              ),
+            if (choiceNote != null &&
+                recoverableManualPages(it.path).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6, left: 6),
+                child: OutlinedButton.icon(
+                  onPressed: _manualBusy ? null : _restoreSavedManual,
+                  icon: const Icon(Icons.restore),
+                  label: const Text('استرجاع السكنر المحفوظ'),
+                ),
+              ),
+            if (_manualBusy) ...[
+              const LinearProgressIndicator(),
+              const Text(
+                'جاري حفظ نتيجة السكنر اليدوي...',
+                style: TextStyle(fontSize: kFsSm),
+              ),
+              const SizedBox(height: 4),
+            ],
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Text(
-                choiceNote,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: kFsSm,
+              padding: const EdgeInsets.only(bottom: 6, left: 6),
+              child: Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  border: Border.all(color: cs0.outline),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  children: [
+                    // نفس «الصورة المستلمة» القديم
+                    seg(
+                      'المستلمة',
+                      !scanned,
+                      _manualBusy ? null : _useOriginal,
+                    ),
+                    Container(width: 1, height: 36, color: cs0.outline),
+                    // نفس «سكنر يدوي» القديم؛ لو متسكنرة بالفعل: ↻ يسكنر تاني
+                    seg(
+                      'متسكنرة',
+                      scanned,
+                      _manualBusy || scanned ? null : cropBatch,
+                      extra: scanned
+                          ? InkWell(
+                              onTap: _manualBusy ? null : cropBatch,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: Icon(
+                                  Icons.refresh,
+                                  size: 18,
+                                  color: cs0.primary,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ],
                 ),
               ),
             ),
-          if (choiceNote != null &&
-              recoverableManualPages(it.path).isNotEmpty) ...[
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _manualBusy ? null : _restoreSavedManual,
-              icon: const Icon(Icons.restore),
-              label: const Text('استرجاع السكنر المحفوظ'),
-            ),
           ],
-          if (_manualBusy) ...[
-            const SizedBox(height: 8),
-            const LinearProgressIndicator(),
-            const Text(
-              'جاري حفظ نتيجة السكنر اليدوي...',
-              style: TextStyle(fontSize: kFsSm),
-            ),
-          ],
-          const SizedBox(height: 8),
-          LayoutBuilder(
-            builder: (context, box) {
-              final width = (box.maxWidth - 6) / 2;
-              final style = ButtonStyle(
-                padding: const WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                ),
-                minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
-                textStyle: WidgetStatePropertyAll(
-                  Theme.of(context).textTheme.labelLarge!
-                      .copyWith(fontSize: kFsSm),
-                ),
-              );
-              return Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  SizedBox(
-                    width: width,
-                    child: FilledButton.tonalIcon(
-                      style: style,
-                      onPressed: _manualBusy ? null : cropBatch,
-                      icon: const Icon(Icons.crop, size: 16),
-                      label: const Text('سكنر يدوي'),
-                    ),
-                  ),
-                  SizedBox(
-                    width: width,
-                    child: OutlinedButton(
-                      style: style,
-                      onPressed: _manualBusy ? null : _useOriginal,
-                      child: const Text('الصورة المستلمة'),
-                    ),
-                  ),
-                  SizedBox(
-                    width: width,
-                    child: OutlinedButton(
-                      style: style,
-                      onPressed: _manualBusy
-                          ? null
-                          : () => setState(() => showOrig = false),
-                      child: const Text('معاينة PDF'),
-                    ),
-                  ),
-                  SizedBox(
-                    width: width,
-                    child: OutlinedButton.icon(
-                      style: style,
-                      icon: const Icon(Icons.fullscreen, size: 16),
-                      label: const Text('تكبير الصورة'),
-                      onPressed: _manualBusy
-                          ? null
-                          : () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => ReceiptZoomPage(
-                                  path:
-                                      (!showOrig &&
-                                          (_cropPages[it.path]?.length ?? 0) ==
-                                              1)
-                                      ? _cropPages[it.path]!.first
-                                      : it.path,
-                                  title: it.orderNum != null
-                                      ? machineLabel(it.orderNum, it.unitName)
-                                      : (it.unitName ?? '؟'),
-                                ),
-                              ),
-                            ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
         ],
       ),
     );
 
     final form = SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -21120,20 +21354,30 @@ class _ReviewPageState extends State<ReviewPage> {
             ),
           ),
           const SizedBox(height: 6),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 14,
+          // v116: قراءة الباتش والسيستم في سطر واحد
+          Row(
             children: [
-              Text(
-                'قراءة الباتش: ${it.amount > 0 ? it.amount.toStringAsFixed(2) : 'غير مقروء'}',
-                style: const TextStyle(fontSize: kFsXs),
+              Expanded(
+                child: Text(
+                  'قراءة الباتش: ${it.amount > 0 ? it.amount.toStringAsFixed(2) : 'غير مقروء'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: kFsSm),
+                ),
               ),
-              Text(
-                'السيستم: ${widget.sysLineOf?.call(it)?.sys?.amount?.toStringAsFixed(2) ?? 'محتاج مراجعة'}',
-                style: const TextStyle(fontSize: kFsXs),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'السيستم: ${widget.sysLineOf?.call(it)?.sys?.amount?.toStringAsFixed(2) ?? 'محتاج مراجعة'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontSize: kFsSm),
+                ),
               ),
             ],
           ),
+          const SizedBox(height: 6),
           _problemsBox(it),
           if (cropNeedsReview(it.path))
             Padding(
@@ -21423,12 +21667,18 @@ class _ReviewPageState extends State<ReviewPage> {
         }
       },
       child: Scaffold(
+        // v116: الشريط فوق الكيبورد كمان (المحتوى بيتسكرل فوقه وما بيستخباش وراه)
         bottomNavigationBar: cropMode
             ? null
             : SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    8,
+                    12,
+                    10 + MediaQuery.viewInsetsOf(context).bottom,
+                  ),
                   child: Row(
                     children: [
                       OutlinedButton.icon(
@@ -21546,10 +21796,12 @@ class _ReviewPageState extends State<ReviewPage> {
                               ],
                             );
                           }
+                          // v116: الصورة ليها ارتفاع أقصى علشان الخانات والنتيجة تبان في نفس الشاشة
+                          final kb = MediaQuery.viewInsetsOf(context).bottom > 0;
                           return Column(
                             children: [
-                              Expanded(
-                                flex: 6,
+                              SizedBox(
+                                height: c.maxHeight * (kb ? 0.22 : 0.42),
                                 child: Padding(
                                   padding: const EdgeInsets.fromLTRB(
                                     12,
@@ -21563,7 +21815,7 @@ class _ReviewPageState extends State<ReviewPage> {
                                   ),
                                 ),
                               ),
-                              Expanded(flex: 5, child: form),
+                              Expanded(child: form),
                             ],
                           );
                         },
