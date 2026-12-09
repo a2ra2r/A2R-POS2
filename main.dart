@@ -2557,6 +2557,27 @@ SysTotal? parseSysConsole(
   );
 }
 
+// v114b: صورة سيستم مش مقروءة (من غير ترمنل/كود وحدة أو مبلغ شكله تاريخ) كانت بتتقرا تاني في كل فحص
+// (صورة شاشة مش واضحة أخدت ~107 ثانية كل مرة وأخّرت إشعار «تمام»). دلوقتي بتتقرا تاني مرة واحدة بس
+// بعد التحديث (علامة v114r)، وبعدين بتتاخد من الكاش. «إعادة قراءة» اليدوي أو تغيير الصورة بيقراها تاني.
+bool consoleCacheRetry(Map ce, bool amtLooksDate) {
+  if (ce['v114r'] == true) return false;
+  return (ce['tid'] == null && ce['uc'] == null) ||
+      ce['cands'] == null ||
+      amtLooksDate;
+}
+
+// v114b: سقف وقت للقراءة المعززة (إزالة التموجات + قراءة تالتة) لصورة سيستم واحدة. بعد السقف بنكمّل باللي اتقرا.
+const Duration kSysExtraReadCap = Duration(seconds: 15);
+Future<T?> capWait<T>(Future<T> f, Duration left) async {
+  if (left <= Duration.zero) return null;
+  try {
+    return await f.timeout(left);
+  } on TimeoutException {
+    return null;
+  }
+}
+
 // قراءة تانية معززة لصورة السيستم، بس لو القراءة الأولى ناقصها الترمنل أو المبلغ.
 // الصورة الكويسة متتكلفش حاجة (مفيش OCR إضافي)، والناقصة بتاخد قراءة محسّنة تكمّل الحقول الفاضية بس.
 Future<SysTotal> _sysSecondRead(
@@ -2566,9 +2587,27 @@ Future<SysTotal> _sysSecondRead(
   TextRecognizer rec,
 ) async {
   if (base.tid != null && base.amount != null) return base;
+  final capSw = Stopwatch()..start();
+  // v114b: اسم مختلف كل مرة: لو السقف عدّى والتحسين لسه شغال في الخلفية ما يكتبش على صورة تانية
+  enhPath = enhPath.replaceAll(
+    '.jpg',
+    '_${DateTime.now().microsecondsSinceEpoch}.jpg',
+  );
   try {
-    await enhanceImageAsync(imgPath, enhPath);
-    final res2 = await rec.processImage(InputImage.fromFilePath(enhPath));
+    final res2 = await capWait(
+      () async {
+        await enhanceImageAsync(imgPath, enhPath);
+        return rec.processImage(InputImage.fromFilePath(enhPath));
+      }(),
+      kSysExtraReadCap - capSw.elapsed,
+    );
+    if (res2 == null) {
+      _dbg('SYS_READ2_CAP ${base.file} ${capSw.elapsedMilliseconds}ms');
+      return base;
+    }
+    try {
+      File(enhPath).deleteSync();
+    } catch (_) {}
     var sp2 = parseSysConsole(
       res2.text,
       base.file,
@@ -2578,9 +2617,25 @@ Future<SysTotal> _sysSecondRead(
     // v109: لسه المبلغ مش مقروء (صورة شاشة بتموجات): قراءة تالتة بعد إزالة التموجات — بس للصورة الناقصة
     if (base.amount == null && sp2?.amount == null) {
       try {
-        final dmPath = enhPath.replaceAll('.jpg', '_dm.jpg');
-        await demoireImageAsync(imgPath, dmPath);
-        final res3 = await rec.processImage(InputImage.fromFilePath(dmPath));
+        // v114b: اسم مختلف كل مرة (لو اتعدّى السقف والتحويل لسه شغال في الخلفية ما يكتبش على صورة تانية)
+        final dmPath = enhPath.replaceAll(
+          '.jpg',
+          '_dm${DateTime.now().microsecondsSinceEpoch}.jpg',
+        );
+        final res3 = await capWait(
+          () async {
+            await demoireImageAsync(imgPath, dmPath);
+            return rec.processImage(InputImage.fromFilePath(dmPath));
+          }(),
+          kSysExtraReadCap - capSw.elapsed,
+        );
+        if (res3 == null) {
+          _dbg('SYS_DEMOIRE_CAP ${base.file} ${capSw.elapsedMilliseconds}ms');
+          throw TimeoutException('cap');
+        }
+        try {
+          File(dmPath).deleteSync();
+        } catch (_) {}
         final sp3 = parseSysConsole(
           res3.text,
           base.file,
@@ -14626,7 +14681,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysFix(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -16481,10 +16536,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   cd != null &&
                   (ca.toStringAsFixed(2) == cd ||
                       (ca < 32 && ce['man'] != true));
-              if ((ce['tid'] == null && ce['uc'] == null) ||
-                  ce['cands'] == null ||
-                  amtLooksDate)
-                hit = false;
+              if (consoleCacheRetry(ce, amtLooksDate)) hit = false;
             }
             if (hit) {
               try {
@@ -16616,7 +16668,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -16723,7 +16775,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
