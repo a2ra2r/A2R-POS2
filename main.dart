@@ -140,7 +140,7 @@ Widget _mini(
 }) {
   const pad = WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12));
   const size = WidgetStatePropertyAll(Size(0, 36));
-  const txt = WidgetStatePropertyAll(TextStyle(fontSize: 13));
+  const txt = WidgetStatePropertyAll(TextStyle(fontSize: kFsMd));
   final st = const ButtonStyle(
     padding: pad,
     minimumSize: size,
@@ -183,7 +183,7 @@ Future<void> _sheet(BuildContext context, String title, List<Widget> children) {
               child: Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 16,
+                  fontSize: kFsLg,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -223,7 +223,7 @@ Widget _choiceTile(
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textDirection: TextDirection.ltr,
-            style: const TextStyle(fontSize: 12),
+            style: const TextStyle(fontSize: kFsSm),
           ),
     onTap: onTap,
   );
@@ -257,7 +257,7 @@ Widget _sourceChips(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13),
+            style: const TextStyle(fontSize: kFsMd),
           ),
         ),
         const SizedBox(width: 2),
@@ -356,7 +356,7 @@ Widget _outputCard(
           child: SelectableText(
             outPath,
             textDirection: TextDirection.ltr,
-            style: const TextStyle(fontSize: 12),
+            style: const TextStyle(fontSize: kFsSm),
           ),
         ),
         Builder(
@@ -410,7 +410,7 @@ Widget _outputCard(
                 children: [
                   Text(
                     _l(context, 'فولدر الإخراج', 'Output folder'),
-                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    style: TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant),
                   ),
                   Row(
                     children: [
@@ -421,7 +421,7 @@ Widget _outputCard(
                           overflow: TextOverflow.ellipsis,
                           textDirection: TextDirection.ltr,
                           style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: kFsMd,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -434,14 +434,14 @@ Widget _outputCard(
                             vertical: 1,
                           ),
                           decoration: BoxDecoration(
-                            color: _tintBg(context, Colors.green),
+                            color: _tintBg(context, kOk),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
                             _l(context, 'افتراضي', 'Default'),
                             style: TextStyle(
-                              fontSize: 10,
-                              color: _tintFg(context, Colors.green),
+                              fontSize: kFsXs,
+                              color: _tintFg(context, kOk),
                             ),
                           ),
                         ),
@@ -510,7 +510,7 @@ Widget _settingsCollapsed(
           summary,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+          style: const TextStyle(fontSize: kFsSm, fontWeight: FontWeight.w500),
         ),
         children: [
           Column(
@@ -528,7 +528,7 @@ Widget _switchRow(String label, bool v, void Function(bool)? onChanged) =>
       dense: true,
       visualDensity: VisualDensity.compact,
       contentPadding: EdgeInsets.zero,
-      title: Text(label, style: const TextStyle(fontSize: 13)),
+      title: Text(label, style: const TextStyle(fontSize: kFsMd)),
       value: v,
       onChanged: onChanged,
     );
@@ -548,10 +548,10 @@ Widget _countMethodsPanel({
           sel ? Icons.radio_button_checked : Icons.radio_button_unchecked,
           size: 20,
         ),
-        title: Text(label, style: const TextStyle(fontSize: 13)),
+        title: Text(label, style: const TextStyle(fontSize: kFsMd)),
         subtitle: sub.isEmpty
             ? null
-            : Text(sub, style: const TextStyle(fontSize: 11)),
+            : Text(sub, style: const TextStyle(fontSize: kFsXs)),
         onTap: busy
             ? null
             : () {
@@ -565,10 +565,10 @@ Widget _countMethodsPanel({
         visualDensity: VisualDensity.compact,
         contentPadding: EdgeInsets.zero,
         controlAffinity: ListTileControlAffinity.leading,
-        title: Text(label, style: const TextStyle(fontSize: 13)),
+        title: Text(label, style: const TextStyle(fontSize: kFsMd)),
         subtitle: sub.isEmpty
             ? null
-            : Text(sub, style: const TextStyle(fontSize: 11)),
+            : Text(sub, style: const TextStyle(fontSize: kFsXs)),
         value: v,
         onChanged: busy
             ? null
@@ -581,7 +581,7 @@ Widget _countMethodsPanel({
     padding: const EdgeInsets.only(top: 8, bottom: 2),
     child: Text(
       t,
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+      style: const TextStyle(fontSize: kFsSm, fontWeight: FontWeight.bold),
     ),
   );
   const engines = <String>['سريع متوازي', 'سريع عادي', 'دقيق'];
@@ -594,7 +594,7 @@ Widget _countMethodsPanel({
         dense: true,
         title: Text(
           'طرق العد • ${engines[countEngine]} • طريقة $countMethod',
-          style: const TextStyle(fontSize: 13),
+          style: const TextStyle(fontSize: kFsMd),
         ),
         children: [
           head('محرك العد (اختار واحد)'),
@@ -670,7 +670,7 @@ Widget _countMethodsPanel({
               icon: const Icon(Icons.restart_alt, size: 18),
               label: const Text(
                 'رجوع للإعدادات الافتراضية',
-                style: TextStyle(fontSize: 12),
+                style: TextStyle(fontSize: kFsSm),
               ),
             ),
           ),
@@ -700,7 +700,7 @@ Widget _statusBox(String text) => Builder(
           ),
         ),
         const SizedBox(width: 8),
-        Expanded(child: Text(text, style: const TextStyle(fontSize: 12.5))),
+        Expanded(child: Text(text, style: const TextStyle(fontSize: kFsSm))),
       ],
     ),
   ),
@@ -916,7 +916,7 @@ Widget _scanBar({
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 50),
                 textStyle: const TextStyle(
-                  fontSize: 15,
+                  fontSize: kFsMd,
                   fontWeight: FontWeight.w700,
                 ),
                 shape: RoundedRectangleBorder(
@@ -951,7 +951,7 @@ Widget _scanBar({
                       'فحص الكل',
                       maxLines: 1,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: kFsXs,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -996,62 +996,108 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
         updManualCheck(context);
       }
     },
+    // v115: كل عنصر بأيقونة من نفس الستايل، ومجموعات بفواصل، والمسح والريسيت تحت خالص بالأحمر
     itemBuilder: (_) => [
       if (MediaQuery.sizeOf(context).width < 400)
-        PopupMenuItem(
-          value: 'appearance',
-          child: w.Text(ar ? 'المظهر واللغة' : 'Theme & language'),
+        _menuItem(
+          context,
+          'appearance',
+          Icons.palette_outlined,
+          ar ? 'المظهر واللغة' : 'Theme & language',
         ),
-      PopupMenuItem(
-        value: 'battery',
-        child: w.Text(
-          ar ? 'السماح بالعمل في الخلفية' : 'Allow background running',
-        ),
+      _menuItem(
+        context,
+        'reconcile',
+        Icons.table_view_outlined,
+        ar ? 'جدول المطابقة (3 في 1)' : '3-in-1 Reconciliation',
       ),
-      PopupMenuItem(
-        value: 'resetApps',
-        child: w.Text(ar ? 'إعادة اختيار تطبيقات الفتح' : 'Reset default apps'),
-      ),
-      PopupMenuItem(
-        value: 'resetSettings',
-        enabled: !busy,
-        child: w.Text(
-          ar
-              ? '↩️ رجّع كل الإعدادات للافتراضي'
-              : '↩️ Reset all settings to default',
-        ),
-      ),
-      PopupMenuItem(
-        value: 'reconcile',
-        child: w.Text(
-          ar ? '📊 جدول المطابقة (3 في 1)' : '📊 3-in-1 Reconciliation',
-        ),
-      ),
-      PopupMenuItem(
-        value: 'machinesMgr',
-        enabled: !busy,
-        child: w.Text(ar ? '⚙️ إدارة الماكينات' : '⚙️ Manage machines'),
-      ),
-      PopupMenuItem(
-        value: 'autolog',
-        child: w.Text(ar ? 'سجل الفحص' : 'Scan log'),
+      _menuItem(
+        context,
+        'autolog',
+        Icons.history,
+        ar ? 'سجل الفحص' : 'Scan log',
       ),
       const PopupMenuDivider(),
-      PopupMenuItem(
-        value: 'wipe',
+      _menuItem(
+        context,
+        'machinesMgr',
+        Icons.point_of_sale_outlined,
+        ar ? 'إدارة الماكينات' : 'Manage machines',
         enabled: !busy,
-        child: w.Text(
-          ar
-              ? '🧹 مسح كل حاجة (كاش + مؤقت)'
-              : '🧹 Wipe everything (cache + temp)',
+      ),
+      const PopupMenuDivider(),
+      _menuItem(
+        context,
+        'battery',
+        Icons.battery_saver_outlined,
+        ar ? 'السماح بالعمل في الخلفية' : 'Allow background running',
+      ),
+      _menuItem(
+        context,
+        'resetApps',
+        Icons.open_in_new,
+        ar ? 'إعادة اختيار تطبيقات الفتح' : 'Reset default apps',
+      ),
+      _menuItem(
+        context,
+        'update',
+        Icons.system_update_outlined,
+        ar ? 'دوّر على تحديث' : 'Check for update',
+      ),
+      PopupMenuItem(
+        enabled: false,
+        height: 36,
+        child: Text(
+          'الإصدار $kAppVersion',
+          style: const TextStyle(fontSize: kFsXs),
         ),
       ),
-      PopupMenuItem(
-        value: 'update',
-        child: w.Text(ar ? '🔄 دوّر على تحديث' : '🔄 Check for update'),
+      const PopupMenuDivider(),
+      _menuItem(
+        context,
+        'resetSettings',
+        Icons.settings_backup_restore,
+        ar ? 'رجّع كل الإعدادات للافتراضي' : 'Reset all settings to default',
+        enabled: !busy,
+        danger: true,
       ),
-      const PopupMenuItem(enabled: false, child: Text('الإصدار $kAppVersion')),
+      _menuItem(
+        context,
+        'wipe',
+        Icons.cleaning_services_outlined,
+        ar ? 'مسح كل حاجة (كاش + مؤقت)' : 'Wipe everything (cache + temp)',
+        enabled: !busy,
+        danger: true,
+      ),
     ],
+  );
+}
+
+// v115: عنصر قايمة ⋮ بأيقونة موحّدة (danger = أحمر للمسح والريسيت)
+PopupMenuItem<String> _menuItem(
+  BuildContext context,
+  String value,
+  IconData icon,
+  String label, {
+  bool enabled = true,
+  bool danger = false,
+}) {
+  final cs = Theme.of(context).colorScheme;
+  final col = !enabled
+      ? Theme.of(context).disabledColor
+      : (danger ? cs.error : cs.onSurface);
+  return PopupMenuItem<String>(
+    value: value,
+    enabled: enabled,
+    child: Row(
+      children: [
+        Icon(icon, size: 20, color: danger && enabled ? cs.error : cs.onSurfaceVariant),
+        const SizedBox(width: 12),
+        Flexible(
+          child: w.Text(label, style: TextStyle(color: col)),
+        ),
+      ],
+    ),
   );
 }
 
@@ -1062,6 +1108,7 @@ Widget _quickBtnG(
   String label,
   VoidCallback? onTap, {
   bool primary = false,
+  bool big = false, // v115: بلاطة أكبر للشبكة 3×2 في صفحة التقفيل
 }) {
   final cs = Theme.of(context).colorScheme;
   final en = onTap != null;
@@ -1080,22 +1127,22 @@ Widget _quickBtnG(
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
-            height: 54,
+            height: big ? 66 : 54,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(icon, size: 21, color: fg),
-                  const SizedBox(height: 3),
+                  Icon(icon, size: big ? 26 : 21, color: fg),
+                  SizedBox(height: big ? 5 : 3),
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
                       label,
                       maxLines: 1,
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
+                        fontSize: big ? kFsMd - 1 : kFsXs,
+                        fontWeight: big ? FontWeight.w600 : FontWeight.w500,
                         color: fg,
                       ),
                     ),
@@ -1136,6 +1183,50 @@ Widget _actionRow(List<Widget> kids) => Builder(
   },
 );
 
+// v115: chip حالة الإيصال (تمام / مراجعة / مستبعد / ناقص)
+Widget _statusPill(BuildContext context, String label, MaterialColor m) =>
+    Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: _tintBg(context, m, soft: true),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _tintBorder(context, m).withAlpha(150)),
+      ),
+      child: w.Text(
+        label,
+        style: TextStyle(
+          fontSize: kFsXs,
+          fontWeight: FontWeight.w700,
+          color: _tintFg(context, m),
+        ),
+      ),
+    );
+
+// v115: نفس لوح الأزرار بس شبكة صفوف (3 في كل صف) بدل صف واحد زحمة
+Widget _actionGrid(List<Widget> kids, {int perRow = 3}) => Builder(
+  builder: (c) {
+    final cs = Theme.of(c).colorScheme;
+    final rows = <Widget>[];
+    for (var i = 0; i < kids.length; i += perRow) {
+      final part = kids.sublist(i, math.min(i + perRow, kids.length));
+      while (part.length < perRow) {
+        part.add(const Expanded(child: SizedBox.shrink()));
+      }
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 4));
+      rows.add(Row(children: part));
+    }
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Column(children: rows),
+    );
+  },
+);
+
 // تلميح السحب + زرار "الباقي صح" (نفس المكان والشكل في التابين)
 Widget _reviewTools(
   BuildContext context, {
@@ -1153,7 +1244,7 @@ Widget _reviewTools(
         child: w.Text(
           hint,
           style: TextStyle(
-            fontSize: 11,
+            fontSize: kFsXs,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
@@ -2277,9 +2368,7 @@ void saveKindOverride(String key, String kind) {
   try {
     final m = loadFixes();
     m['kind:$key'] = kind;
-    final out = File('$fixPath.tmp')..createSync(recursive: true);
-    out.writeAsStringSync(jsonEncode(m));
-    out.renameSync(fixPath);
+    writeJsonSafe(fixPath, m);
   } catch (_) {}
 }
 
@@ -3284,7 +3373,7 @@ ThemeData _buildTheme(Brightness b) {
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (st) => TextStyle(
-          fontSize: 12,
+          fontSize: kFsSm,
           fontWeight: st.contains(WidgetState.selected)
               ? FontWeight.w700
               : FontWeight.w500,
@@ -4002,6 +4091,19 @@ Color _tintFg(BuildContext c, MaterialColor m) =>
 Color _tone(BuildContext c, MaterialColor m) =>
     _isDark(c) ? m.shade300 : m.shade700;
 
+// ───────── v115: مقاسات خط ثابتة (5 درجات) + 4 ألوان للمعنى ─────────
+// كل الشاشات بتستعمل نفس الخمس مقاسات بدل 18 مقاس مختلف، ونفس الأربع ألوان للمعنى
+// (بتعدّي على _tone/_tintBg فبتطلع مقروءة في الفاتح والدارك ومع كل البالتات).
+const double kFsXs = 11; // ملاحظات صغيرة، تلميحات
+const double kFsSm = 12.5; // نص ثانوي، chips
+const double kFsMd = 14; // نص عادي، عناوين الكروت
+const double kFsLg = 18; // أرقام مهمة، عناوين
+const double kFsXl = 28; // الإجمالي الكبير
+const MaterialColor kOk = Colors.green; // تمام
+const MaterialColor kErr = Colors.red; // غلط / عجز
+const MaterialColor kWarn = Colors.amber; // تنبيه
+const MaterialColor kInfo = Colors.blue; // معلومة
+
 // ───────────────────── الهيدر: اسم التطبيق + زراير اللغة والدارك ─────────────────────
 class AppTitle extends StatelessWidget {
   const AppTitle({super.key});
@@ -4020,7 +4122,7 @@ class AppTitle extends StatelessWidget {
               kAppName,
               textDirection: TextDirection.ltr,
               style: TextStyle(
-                fontSize: 18,
+                fontSize: kFsLg,
                 fontWeight: FontWeight.w800,
                 height: 1.1,
                 letterSpacing: 0.3,
@@ -4030,7 +4132,7 @@ class AppTitle extends StatelessWidget {
               kAppAuthor,
               textDirection: TextDirection.ltr,
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: kFsXs,
                 height: 1.2,
                 color: cs.onSurfaceVariant,
               ),
@@ -4079,7 +4181,7 @@ class _AppearanceSheet extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
       child: w.Text(
         t,
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: kFsMd),
       ),
     );
     final order = [for (var i = 0; i < kSeeds.length; i++) i];
@@ -4182,7 +4284,7 @@ class _AppearanceSheet extends StatelessWidget {
                     ? kSeedNamesAr[s.seedIndex]
                     : kSeedNamesEn[s.seedIndex],
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
               ),
             ),
           ],
@@ -4366,9 +4468,7 @@ int get machineCount {
 
 void loadExtraTerminals() {
   try {
-    final f = File(_extraTermPath);
-    if (!f.existsSync()) return;
-    final m = jsonDecode(f.readAsStringSync());
+    final m = readJsonSafe(_extraTermPath);
     if (m is! List) return;
     for (final e in m) {
       final tid = e['tid'].toString();
@@ -4397,8 +4497,7 @@ void _saveExtraTerminals() {
             'o': terminals[tid]!.orderNum,
           },
     ];
-    Directory(baseDir).createSync(recursive: true);
-    File(_extraTermPath).writeAsStringSync(jsonEncode(list));
+    writeJsonSafe(_extraTermPath, list);
   } catch (e) {
     _dbg('extra terminals save error: $e');
   }
@@ -6563,20 +6662,14 @@ DateTime fileDate(File f) {
 
 Map<String, dynamic> _readCfg() {
   try {
-    return Map<String, dynamic>.from(
-      jsonDecode(File(cfgPath).readAsStringSync()) as Map,
-    );
-  } catch (_) {
-    return <String, dynamic>{};
-  }
+    final v = readJsonSafe(cfgPath);
+    if (v is Map) return Map<String, dynamic>.from(v);
+  } catch (_) {}
+  return <String, dynamic>{};
 }
 
 void _writeCfg(Map<String, dynamic> m) {
-  try {
-    File(cfgPath)
-      ..createSync(recursive: true)
-      ..writeAsStringSync(jsonEncode(m));
-  } catch (_) {}
+  writeJsonSafe(cfgPath, m);
 }
 
 String? loadFolder() => _readCfg()['folder'] as String?;
@@ -10201,9 +10294,7 @@ void loadAutoLog() {
   if (_autoLogLoaded) return;
   _autoLogLoaded = true;
   try {
-    final f = File(_autoLogPath);
-    if (!f.existsSync()) return;
-    final l = jsonDecode(f.readAsStringSync());
+    final l = readJsonSafe(_autoLogPath);
     if (l is List) {
       for (final e in l) {
         if (e is Map)
@@ -10215,10 +10306,7 @@ void loadAutoLog() {
 
 void _saveAutoLog() {
   try {
-    Directory(baseDir).createSync(recursive: true);
-    File(
-      _autoLogPath,
-    ).writeAsStringSync(jsonEncode(autoLogG.map((e) => e.toJson()).toList()));
+    writeJsonSafe(_autoLogPath, autoLogG.map((e) => e.toJson()).toList());
   } catch (_) {}
 }
 
@@ -10586,7 +10674,7 @@ class _AutoLogPageState extends State<AutoLogPage> {
                                           : Icons.check_circle,
                                       color: e.bad
                                           ? _tone(context, kReviewTone)
-                                          : _tone(context, Colors.green),
+                                          : _tone(context, kOk),
                                     )),
                         title: w.Text(
                           tr(e.title),
@@ -11230,17 +11318,77 @@ Future<String?> buildReceiptPdf(
   );
 });
 
+// ───────────────────── v115: حفظ آمن لملفات التطبيق ─────────────────────
+// كل ملف إعدادات/تصحيحات/ماكينات بيتكتب في ملف مؤقت الأول (flush) وبعدين rename،
+// وقبلها النسخة السليمة اللي فاتت بتتنسخ لـ «.bak». لو الملف اتبوظ (التطبيق اتقفل وهو بيكتب)
+// بيتقرا من «.bak». ولو الاتنين بايظين، الملف البايظ بيتحفظ «.bad» قبل أي حفظ جديد —
+// يعني عمرنا ما بنكتب فوق بيانات فشلنا نقراها.
+final Set<String> _jsonMainBad = <String>{};
+
+Object? readJsonSafe(String path) {
+  final f = File(path);
+  if (!f.existsSync()) {
+    _jsonMainBad.remove(path);
+    // الأساسي مش موجود (أول مرة) — لو فيه .bak (اتمسح بالغلط) نرجع منه
+    final b = File('$path.bak');
+    if (!b.existsSync()) return null;
+    try {
+      return jsonDecode(b.readAsStringSync());
+    } catch (_) {
+      return null;
+    }
+  }
+  try {
+    final v = jsonDecode(f.readAsStringSync());
+    _jsonMainBad.remove(path);
+    return v;
+  } catch (e) {
+    _jsonMainBad.add(path);
+    _dbg('safe-json: ${baseName(path)} بايظ ($e) — بقرا من .bak');
+    try {
+      final b = File('$path.bak');
+      if (b.existsSync()) return jsonDecode(b.readAsStringSync());
+    } catch (e2) {
+      _dbg('safe-json: ${baseName(path)}.bak بايظ برضه ($e2)');
+    }
+    return null;
+  }
+}
+
+bool writeJsonSafe(String path, Object? obj) {
+  try {
+    final f = File(path);
+    f.parent.createSync(recursive: true);
+    final tmp = File('$path.tmp');
+    tmp.writeAsStringSync(jsonEncode(obj), flush: true);
+    if (f.existsSync()) {
+      if (_jsonMainBad.contains(path)) {
+        // الأساسي بايظ: نحتفظ بيه «.bad» ونسيب الـ .bak السليم زي ما هو
+        try {
+          f.renameSync('$path.bad');
+        } catch (_) {}
+      } else {
+        try {
+          f.copySync('$path.bak');
+        } catch (_) {}
+      }
+    }
+    tmp.renameSync(path);
+    _jsonMainBad.remove(path);
+    return true;
+  } catch (e) {
+    _dbg('safe-json save error ${baseName(path)}: $e');
+    return false;
+  }
+}
+
 // ───────────────────── التصحيحات اليدوية (بتفضل محفوظة) ─────────────────────
 final String fixPath = '$baseDir/.app_fix.json';
 
 Map<String, dynamic> loadFixes() {
-  try {
-    return Map<String, dynamic>.from(
-      jsonDecode(File(fixPath).readAsStringSync()) as Map,
-    );
-  } catch (_) {
-    return <String, dynamic>{};
-  }
+  final v = readJsonSafe(fixPath);
+  if (v is Map) return Map<String, dynamic>.from(v);
+  return <String, dynamic>{};
 }
 
 void saveFix(ReceiptItem item) {
@@ -11271,9 +11419,7 @@ void saveFix(ReceiptItem item) {
     } catch (_) {}
     final identity = sourceIdentity(item.path);
     if (identity.isNotEmpty) m['image:$identity'] = record;
-    final out = File('$fixPath.tmp')..createSync(recursive: true);
-    out.writeAsStringSync(jsonEncode(m));
-    out.renameSync(fixPath);
+    writeJsonSafe(fixPath, m);
   } catch (_) {}
 }
 
@@ -11345,9 +11491,7 @@ void saveSysFix(SysTotal value) {
     m['sys:${value.file}'] = record;
     final path = _sysImagePath(value);
     if (path != null) m['sysimage:${sourceIdentity(path)}'] = record;
-    final out = File('$fixPath.tmp')..createSync(recursive: true);
-    out.writeAsStringSync(jsonEncode(m));
-    out.renameSync(fixPath);
+    writeJsonSafe(fixPath, m);
   } catch (_) {}
 }
 
@@ -12490,7 +12634,7 @@ Widget _handlerTile(Widget icon, String label, VoidCallback onTap) => InkWell(
             maxLines: 2,
             textAlign: TextAlign.center,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11),
+            style: const TextStyle(fontSize: kFsXs),
           ),
         ],
       ),
@@ -12702,7 +12846,7 @@ Widget _statChip(
                 child: w.Text(
                   value,
                   style: TextStyle(
-                    fontSize: 18,
+                    fontSize: kFsLg,
                     fontWeight: FontWeight.w800,
                     color: col,
                   ),
@@ -12721,7 +12865,7 @@ Widget _statChip(
                         label,
                         maxLines: 1,
                         style: TextStyle(
-                          fontSize: 10.5,
+                          fontSize: kFsXs,
                           color: cs.onSurfaceVariant,
                         ),
                       ),
@@ -12775,7 +12919,7 @@ Widget _statHero(
             const SizedBox(width: 10),
             Text(
               label,
-              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+              style: TextStyle(fontSize: kFsMd, color: cs.onSurfaceVariant),
             ),
             Expanded(
               child: Align(
@@ -12786,7 +12930,7 @@ Widget _statHero(
                     value,
                     textDirection: TextDirection.ltr,
                     style: const TextStyle(
-                      fontSize: 30,
+                      fontSize: kFsXl,
                       fontWeight: FontWeight.w800,
                       height: 1.1,
                     ),
@@ -12848,7 +12992,7 @@ Widget _statCard(
                         value,
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
-                          fontSize: 19,
+                          fontSize: kFsLg,
                           height: 1.15,
                           color: dim
                               ? cs.onSurfaceVariant.withAlpha(150)
@@ -12875,7 +13019,7 @@ Widget _statCard(
                               label,
                               maxLines: 1,
                               style: TextStyle(
-                                fontSize: 10.5,
+                                fontSize: kFsXs,
                                 color: cs.onSurfaceVariant,
                               ),
                             ),
@@ -12902,14 +13046,14 @@ Widget _filterRowCompact(
   void Function(bool) onPick,
 ) {
   const tight = VisualDensity(horizontal: -3, vertical: -3);
-  const fs = TextStyle(fontSize: 12);
+  const fs = TextStyle(fontSize: kFsSm);
   return Row(
     children: [
       const Icon(Icons.filter_list_rounded, size: 16),
       const SizedBox(width: 6),
       const Text(
         'عرض',
-        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+        style: TextStyle(fontWeight: FontWeight.bold, fontSize: kFsSm),
       ),
       const SizedBox(width: 8),
       ChoiceChip(
@@ -12934,16 +13078,16 @@ Widget _filterRowCompact(
 // لون ثابت لكل وحدة (حسب رقم الصف) علشان تتميز بالنظر
 Color _unitColor(int? row) {
   const p = [
-    Colors.blue,
+    kInfo,
     Colors.teal,
     Colors.purple,
     Colors.orange,
     Colors.pink,
     Colors.indigo,
-    Colors.green,
+    kOk,
     Colors.brown,
     Colors.cyan,
-    Colors.red,
+    kErr,
     Colors.lime,
     Colors.deepPurple,
   ];
@@ -12952,50 +13096,6 @@ Color _unitColor(int? row) {
 }
 
 // ───────────────────── الشاشة الرئيسية ─────────────────────
-// صفحة صور السيستم: نفس خواص صفحة الباتشات لكن لصور السيستم بس
-class SystemPhotosPage extends StatefulWidget {
-  final _HomePageState home;
-  const SystemPhotosPage({super.key, required this.home});
-  @override
-  State<SystemPhotosPage> createState() => _SystemPhotosPageState();
-}
-
-class _SystemPhotosPageState extends State<SystemPhotosPage> {
-  String q = '';
-  int sort = 1;
-  bool reviewOnly = false;
-  final TextEditingController searchCtl = TextEditingController();
-
-  @override
-  void dispose() {
-    searchCtl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final h = widget.home;
-    return ValueListenableBuilder<int>(
-      valueListenable: h._sysTick,
-      builder: (c, _, __) => Scaffold(
-        appBar: AppBar(title: const w.Text('صور السيستم')),
-        bottomNavigationBar: _scanBar(
-          busy: h.busy,
-          stopReq: h.stopReq,
-          onStop: () => h.setState(() {
-            chainAbort = true;
-            h.stopReq = true;
-          }),
-          thisLabel: 'فحص التقفيل',
-          onScanThis: () => h.runFullPipeline(),
-          progress: h.progress,
-        ),
-        body: h._sysPageBody(this),
-      ),
-    );
-  }
-}
-
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -13023,6 +13123,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String sourceNote = '';
   bool reviewOnly = false;
   bool sysOnly = false;
+  // v115: صور السيستم بقت وش التاني لنفس صفحة التقفيل (قلب كارت) بدل صفحة منفصلة
+  bool sysFlip = false;
+  String _sysQ = '';
+  int _sysSort = 1;
+  bool _sysReviewOnly = false;
+  final TextEditingController _sysSearchCtl = TextEditingController();
   String _q = '';
   int _sort = 0;
   final TextEditingController _searchCtl = TextEditingController();
@@ -13263,7 +13369,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       },
       background: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
-        color: _tintBg(context, Colors.green, strong: true),
+        color: _tintBg(context, kOk, strong: true),
         alignment: AlignmentDirectional.centerStart,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: w.Text(
@@ -13273,7 +13379,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
       secondaryBackground: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
-        color: _tintBg(context, Colors.red, strong: true),
+        color: _tintBg(context, kErr, strong: true),
         alignment: AlignmentDirectional.centerEnd,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: w.Text(
@@ -13307,6 +13413,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _sysSearchCtl.dispose();
     _autoTimer?.cancel();
     _dirBounceH?.cancel();
     homeDirChangedG = null;
@@ -14055,7 +14162,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Icons.warning_amber_rounded,
           'ناقص',
           '${missingTerminals.length}',
-          Colors.amber,
+          kWarn,
           onTap: missingTerminals.isEmpty ? null : openClosingReport,
         ),
         _statChip(
@@ -14069,12 +14176,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _quickBtn(
+  Widget _quickBtnBig(
     IconData icon,
     String label,
     VoidCallback? onTap, {
     bool primary = false,
-  }) => _quickBtnG(context, icon, label, onTap, primary: primary);
+  }) => _quickBtnG(context, icon, label, onTap, primary: primary, big: true);
 
   Future<void> pickFolder() async {
     final perm = await Permission.manageExternalStorage.request();
@@ -14872,7 +14979,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           '${s.tidFixFrom != null ? ' • اتقرا ${s.tidFixFrom} واتصحح ${s.unitCode != null ? 'بكود الوحدة ${s.unitCode}' : 'بالمبلغ'}' : ''}'
           '${s.tidByAmt ? ' • الترمنل مش مقروء واتحدد بالمبلغ' : ''}'
           '${s.review != null ? ' • ⚠️ ${s.review}' : ''}',
-          style: const TextStyle(fontSize: 12),
+          style: const TextStyle(fontSize: kFsSm),
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -14881,7 +14988,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               bad ? Icons.warning_amber : Icons.check_circle,
               color: bad
                   ? _tintBorder(context, kReviewTone)
-                  : _tone(context, Colors.green),
+                  : _tone(context, kOk),
             ),
             // v109: نفس ⋮ كارت صفحة صور السيستم
             PopupMenuButton<String>(
@@ -15240,32 +15347,48 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> editSysTotal(SysTotal sy) async {
-    final tx0 = sy.txn, ta0 = sy.txnAll;
-    var asBatch = false; // v109
+    // v115: بتسحب يمين/شمال بين صور السيستم بنفس ترتيب القايمة اللي ظاهرة (زي مراجعة الباتشات)
+    var list = _sysVisible();
+    var at = list.indexOf(sy);
+    if (at < 0) {
+      list = List<SysTotal>.from(sysReads);
+      at = list.indexOf(sy);
+    }
+    if (at < 0) {
+      list = [sy];
+      at = 0;
+    }
+    final snap = {for (final x in list) x: [x.txn, x.txnAll]};
+    SysTotal? asBatch; // v109
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => SysReviewPage(
-          sys: sy,
+        builder: (_) => SysReviewPager(
+          items: list,
+          initialIndex: at,
           allItems: processedItems,
-          onAsBatch: () => asBatch = true,
+          onAsBatch: (x) => asBatch = x,
         ),
       ),
     );
     // إعادة القراءة بتحدّث الأعداد على طول، فنحفظها حتى لو خرجت من غير "حفظ"
-    if (changed == true || sy.txn != tx0 || sy.txnAll != ta0) {
+    final cntChanged = list.any(
+      (x) => x.txn != snap[x]![0] || x.txnAll != snap[x]![1],
+    );
+    if (changed == true || cntChanged) {
       _saveClosing(force: true);
       await _refresh();
     } else if (mounted) {
       setState(() {});
     }
-    if (asBatch && mounted) {
-      final k = sysSourceKey(sy);
-      final cur = sysReads.contains(sy)
-          ? sy
+    final ab = asBatch;
+    if (ab != null && mounted) {
+      final k = sysSourceKey(ab);
+      final cur = sysReads.contains(ab)
+          ? ab
           : sysReads.firstWhere(
               (x) => k != null && x.srcKey == k,
-              orElse: () => sy,
+              orElse: () => ab,
             );
       await markSystemAsBatch(cur);
     }
@@ -15355,23 +15478,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _sysTick.value++;
   }
 
-  // مفتاح صغير من غير أي كلمة: مقفول في التقفيل، مفتوح في صفحة صور السيستم
+  // مفتاح صغير من غير أي كلمة: مقفول = الباتشات، مفتوح = صور السيستم
+  // v115: بيقلب نفس صفحة التقفيل (قلب كارت) بدل ما يفتح صفحة منفصلة
   Widget _sysSwitch(bool on) => Padding(
     padding: const EdgeInsets.only(top: 2),
     child: Transform.scale(
       scale: 0.7,
       child: Switch(
+        key: ValueKey(on ? 'pos2-sys-switch-on' : 'pos2-sys-switch-off'),
         value: on,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        onChanged: (v) {
-          if (on) {
-            Navigator.of(context).maybePop();
-          } else {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => SystemPhotosPage(home: this)),
-            );
-          }
-        },
+        onChanged: (v) => setState(() => sysFlip = v),
       ),
     ),
   );
@@ -15512,16 +15629,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       } else {
         final d = round2(bt - s.amount!);
         matchLine = d == 0
-            ? _flagChip(context, 'الباتش: ${_fmtMoney(bt)} ✓ مطابق', Colors.green)
+            ? _flagChip(context, 'الباتش: ${_fmtMoney(bt)} ✓ مطابق', kOk)
             : _flagChip(
                 context,
                 'الباتش: ${_fmtMoney(bt)} | الباتش ${d > 0 ? 'أكبر' : 'أقل'} من السيستم بـ ${_fmtMoney(d.abs())} ج.م',
-                Colors.red,
+                kErr,
               );
       }
     }
     final txnNote = (cnt != null && bx != null && bx != cnt)
-        ? _flagChip(context, 'معاملات الباتش $bx والسيستم $cnt', Colors.red)
+        ? _flagChip(context, 'معاملات الباتش $bx والسيستم $cnt', kErr)
         : null;
     final reviewMsg = _sysReviewMsg(s);
     final card = Card(
@@ -15530,7 +15647,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: numIssue
-              ? _tintBorder(context, Colors.red)
+              ? _tintBorder(context, kErr)
               : (bad ? kReviewTone : cs.outlineVariant),
           width: bad ? 1.5 : 1.0,
         ),
@@ -15561,11 +15678,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               s.amount != null
                   ? '${_fmtMoney(s.amount!)} ج.م'
                   : '⚠️ المبلغ غير مقروء',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: kFsMd),
             ),
             w.Text(
               'TID: ${s.tid ?? 'غير مقروء'} | المعاملات: ${cnt ?? 'غير محسوبة'}',
-              style: const TextStyle(fontSize: 12),
+              style: const TextStyle(fontSize: kFsSm),
             ),
             if (matchLine != null)
               Padding(padding: const EdgeInsets.only(top: 3), child: matchLine),
@@ -15574,7 +15691,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (reviewMsg != null)
               w.Text(
                 '⚠️ $reviewMsg${s.reviewedMsg == reviewMsg ? ' (اتراجع ✓)' : ''}',
-                style: const TextStyle(fontSize: 12),
+                style: const TextStyle(fontSize: kFsSm),
               ),
           ],
         ),
@@ -15586,9 +15703,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ? Icons.check_circle
                   : (numIssue ? Icons.error_outline : Icons.warning_amber),
               color: !bad
-                  ? _tone(context, Colors.green)
+                  ? _tone(context, kOk)
                   : (numIssue
-                        ? _tintBorder(context, Colors.red)
+                        ? _tintBorder(context, kErr)
                         : _tintBorder(context, kReviewTone)),
             ),
             PopupMenuButton<String>(
@@ -15636,14 +15753,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       },
       background: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
-        color: _tintBg(context, Colors.green, strong: true),
+        color: _tintBg(context, kOk, strong: true),
         alignment: AlignmentDirectional.centerStart,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: const w.Text('راجعته ✓', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       secondaryBackground: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
-        color: _tintBg(context, Colors.red, strong: true),
+        color: _tintBg(context, kErr, strong: true),
         alignment: AlignmentDirectional.centerEnd,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: const w.Text('تعديل ✗', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -15652,11 +15769,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _sysPageBody(_SystemPhotosPageState st) {
+  // v115: صور السيستم اللي ظاهرة بنفس الفلتر/البحث/الترتيب (علشان السحب في المراجعة يمشي بنفس الترتيب)
+  List<SysTotal> _sysVisible() {
     final all = List<SysTotal>.from(sysReads);
-    final reviewCnt = all.where(_sysAttention).length;
-    var vis = all.where((s) => !st.reviewOnly || _sysAttention(s)).toList();
-    final q = st.q.trim().toLowerCase();
+    var vis = all.where((s) => !_sysReviewOnly || _sysAttention(s)).toList();
+    final q = _sysQ.trim().toLowerCase();
     if (q.isNotEmpty) {
       vis = vis.where((s) {
         final t = s.tid != null ? terminals[s.tid] : null;
@@ -15668,39 +15785,48 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     int numOf(SysTotal s) =>
         (s.tid != null ? terminals[s.tid]?.orderNum : null) ?? 9999;
-    if (st.sort == 1) {
+    if (_sysSort == 1) {
       vis.sort((a, b) => numOf(a).compareTo(numOf(b)));
-    } else if (st.sort == 2) {
+    } else if (_sysSort == 2) {
       vis.sort(
         (a, b) => (_sysAttention(b) ? 1 : 0).compareTo(_sysAttention(a) ? 1 : 0),
       );
-    } else if (st.sort == 3) {
+    } else if (_sysSort == 3) {
       vis.sort((a, b) => (b.amount ?? 0).compareTo(a.amount ?? 0));
     }
+    return vis;
+  }
+
+  Widget _sysPageBody() {
+    final all = List<SysTotal>.from(sysReads);
+    final reviewCnt = all.where(_sysAttention).length;
+    final vis = _sysVisible();
     final miss = _missingSystem();
     return ListView(
+      key: const PageStorageKey('pos2-sys-list'),
+      primary: false,
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       children: [
         _filterRowCompact(
-          st.reviewOnly,
+          _sysReviewOnly,
           all.length,
           reviewCnt,
-          (v) => st.setState(() => st.reviewOnly = v),
+          (v) => setState(() => _sysReviewOnly = v),
         ),
         _listTools(
           context,
           remaining: reviewCnt,
           total: all.length,
-          controller: st.searchCtl,
-          onQuery: (v) => st.setState(() => st.q = v),
-          sort: st.sort,
+          controller: _sysSearchCtl,
+          onQuery: (v) => setState(() => _sysQ = v),
+          sort: _sysSort,
           sortLabels: const [
             'الترتيب الأصلي',
             'رقم الماكينة',
             'المراجعة أولاً',
             'المبلغ الأكبر',
           ],
-          onSort: (v) => st.setState(() => st.sort = v),
+          onSort: (v) => setState(() => _sysSort = v),
         ),
         _sysStripRow(
           miss.isEmpty
@@ -15741,7 +15867,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     Widget chip(String label, MaterialColor c) => ActionChip(
       label: w.Text(
         label,
-        style: TextStyle(fontSize: 12, color: _tintFg(context, c)),
+        style: TextStyle(fontSize: kFsSm, color: _tintFg(context, c)),
       ),
       backgroundColor: _tintBg(context, c, soft: true),
       side: BorderSide(color: _tintBorder(context, c)),
@@ -15766,7 +15892,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   final t = numToTid[n] != null ? terminals[numToTid[n]] : null;
                   return t != null ? '$n ${t.unitName}' : '$n';
                 }).join(' ، ')}',
-                Colors.amber,
+                kWarn,
               ),
             ),
           if (nw > 0)
@@ -15781,7 +15907,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _warnChips(ReceiptItem item) {
     final chips = <Widget>[];
     void add(String t, MaterialColor c) => chips.add(_flagChip(context, t, c));
-    if (item.reprintSummary) add('🚨 REPRINT / SUMMARY', Colors.red);
+    if (item.reprintSummary) add('🚨 REPRINT / SUMMARY', kErr);
     if (item.missingBatchClosed && !item.reprintSummary && !item.ignoredDoc)
       add('⚠️ BATCH CLOSED ناقص', kReviewTone);
     if (item.ignoredDoc) add('📄 مستند متجاهل - راجعه', Colors.grey);
@@ -15794,17 +15920,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       add('🚫 مستبعد (مكرر)', Colors.grey);
     }
     if (item.alt != null)
-      add('⚠️ قراءة تانية: ${item.alt!.toStringAsFixed(2)}', Colors.amber);
+      add('⚠️ قراءة تانية: ${item.alt!.toStringAsFixed(2)}', kWarn);
     if (item.dateOdd)
-      add('📅 تاريخ ${item.date} (الأغلب ${item.dateMain})', Colors.amber);
+      add('📅 تاريخ ${item.date} (الأغلب ${item.dateMain})', kWarn);
     if (!item.ignoredDoc &&
         !item.userExcluded &&
         !item.dupSuspect &&
         item.weakId &&
         item.row != null) {
-      add('❓ ماكينة تلقائية - اتأكد', Colors.blue);
+      add('❓ ماكينة تلقائية - اتأكد', kInfo);
     }
-    if (item.unusual != null) add('📊 ${item.unusual}', Colors.blue);
+    if (item.unusual != null) add('📊 ${item.unusual}', kInfo);
     if (chips.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 6),
@@ -15816,7 +15942,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // الفرق مع السيستم بيتكتب بالمبلغ (زيادة / ناقص) بدل علامة تحذير من غير شرح.
   Widget _receiptSubtitle(ReceiptItem item) {
     final cs = Theme.of(context).colorScheme;
-    final small = TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant);
+    final small = TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant);
     final sfx = item.suffix != null ? ' (باتش ${item.suffix})' : '';
     final parts = <String>['TID: ${item.tid ?? 'غير محدد'}$sfx'];
     if (item.txn != null)
@@ -15828,7 +15954,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (!item.ignoredDoc && item.amount > 0)
           w.Text(
             '${item.amount.toStringAsFixed(2)} ج.م',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: kFsMd),
           ),
         w.Text(
           parts.join(' | '),
@@ -15861,7 +15987,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     child: _flagChip(
                       context,
                       sl.text,
-                      sl.ok ? Colors.green : Colors.red,
+                      sl.ok ? kOk : kErr,
                     ),
                   ),
                   if (sl.imagePath != null) ...[
@@ -17283,6 +17409,419 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  // v115: كارت الإيصال (اتنقل لدالة علشان التجميع بالوحدة)
+  Widget _receiptCard(ReceiptItem item) {
+    final Widget restoreBtn = TextButton.icon(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(44, 44),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 8,
+          ),
+          foregroundColor: _tone(context, kErr),
+          textStyle: const TextStyle(
+            fontSize: kFsSm,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        icon: const Icon(Icons.undo, size: 18),
+        label: const Text('رجّعه'),
+        onPressed: busy
+            ? null
+            : () async {
+                if (item.ign == 'drop') {
+                  keepIgnored(item);
+                  setState(() {});
+                  _saveClosing(force: true);
+                } else {
+                  keepAsExtraBatch(item, processedItems);
+                  await rebuildFiles();
+                }
+              },
+      );
+    final Widget menuBtn = PopupMenuButton<String>(
+      tooltip: tr('المزيد'),
+      padding: EdgeInsets.zero,
+      onSelected: (v) {
+        if (v == 'edit') {
+          editReceipt(item);
+        } else if (v == 'open') {
+          openFile(item.path, 'image/*');
+        } else if (v == 'share') {
+          shareOneReceipt(item);
+        } else if (v == 'retid') {
+          reReadTerminal(item);
+        } else if (v == 'rescan') {
+          rescanSingleReceipt(item);
+        } else if (v == 'asSys') {
+          markReceiptAsSystem(item);
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'edit',
+          child: w.Text(_l(context, 'تعديل', 'Edit')),
+        ),
+        PopupMenuItem(
+          value: 'open',
+          child: w.Text(
+            _l(context, 'فتح الصورة', 'Open image'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'share',
+          child: w.Text(
+            _l(context, 'إرسال الصورة', 'Send image'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'retid',
+          enabled: !busy,
+          child: w.Text(
+            _l(
+              context,
+              'إعادة قراءة الترمنل',
+              'Re-read terminal',
+            ),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'rescan',
+          enabled: !busy,
+          child: w.Text(
+            _l(
+              context,
+              'إعادة فحص الصورة دي فقط',
+              'Rescan this image only',
+            ),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'asSys',
+          enabled: !busy,
+          child: w.Text(
+            _l(
+              context,
+              'دي صورة سيستم',
+              'This is a system photo',
+            ),
+          ),
+        ),
+      ],
+    );
+    // v115: الإيصال المستبعد بيصغر لكارت صغير زي المستبعد في «إيصالات الدفع»
+    if (_isCompactExcluded(item)) {
+      return _compactExcludedCard(item, restoreBtn, menuBtn);
+    }
+    return _swipeWrap(
+      item,
+      Card(
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: item.reprintSummary
+                ? _tone(context, kErr)
+                : (item.missingBatchClosed
+                      ? kReviewTone
+                      : Theme.of(context).colorScheme.outlineVariant),
+            width: item.reprintSummary
+                ? 2.0
+                : (item.missingBatchClosed ? 1.5 : 1.0),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        color: item.reprintSummary
+            ? _tintBg(context, kErr, soft: true)
+            : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 350),
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+              start: BorderSide(
+                color: _itemStatusColor(item),
+                width: 4,
+              ),
+            ),
+          ),
+          child: ListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            contentPadding: const EdgeInsetsDirectional.fromSTEB(
+              10,
+              0,
+              2,
+              0,
+            ),
+            onTap: () => editReceipt(item),
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: _ReceiptThumb(
+                key: ValueKey(item.path),
+                path: item.path,
+                load: !busy,
+              ),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  margin: const EdgeInsetsDirectional.only(end: 8),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _unitColor(item.row),
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    item.ignoredDoc || item.ign == 'drop'
+                        ? 'مستند متجاهل - ${baseName(item.path)}'
+                        : (item.orderNum != null
+                              ? machineLabel(
+                                  item.orderNum,
+                                  item.unitName,
+                                )
+                              : (item.unitName ?? 'وحدة غير معروفة')),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (item.needsReview)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 6),
+                    child: Icon(
+                      Icons.swipe,
+                      size: 14,
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+            subtitle: _receiptSubtitle(item),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.userExcluded) restoreBtn,
+                // v115: الحالة chip واحدة فيها كلام بدل أيقونة بس
+                if (item.needsReview)
+                  _statusPill(context, 'مراجعة', kReviewTone)
+                else if (item.ignoredDoc ||
+                    item.ign == 'drop' ||
+                    item.userExcluded)
+                  _statusPill(context, 'مستبعد', Colors.blueGrey)
+                else if (item.tid != null && item.amount > 0)
+                  _statusPill(context, 'تمام', kOk)
+                else
+                  _statusPill(context, 'ناقص', kErr),
+                menuBtn,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static bool _isCompactExcluded(ReceiptItem i) =>
+      !i.needsReview && (i.userExcluded || i.ignoredDoc || i.ign == 'drop');
+
+  // كارت صغير للمستبعد: نفس شكل المستبعد في «إيصالات الدفع» (رمادي، الاسم متشطّب، سطر واحد)
+  Widget _compactExcludedCard(
+    ReceiptItem item,
+    Widget restoreBtn,
+    Widget menuBtn,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final doc = item.ignoredDoc || item.ign == 'drop';
+    final name = doc
+        ? 'مستند متجاهل - ${baseName(item.path)}'
+        : (item.orderNum != null
+              ? machineLabel(item.orderNum, item.unitName)
+              : (item.unitName ?? 'وحدة غير معروفة'));
+    final why = doc ? 'مستند متجاهل' : 'مستبعد (مكرر)';
+    final line = item.amount > 0
+        ? '$why • ${item.amount.toStringAsFixed(2)} ج.م'
+        : why;
+    return _swipeWrap(
+      item,
+      Card(
+        key: ValueKey('cx_${item.path}'),
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        clipBehavior: Clip.antiAlias,
+        color: _tintBg(context, Colors.grey, strong: true),
+        child: Container(
+          decoration: const BoxDecoration(
+            border: BorderDirectional(
+              start: BorderSide(color: Colors.grey, width: 4),
+            ),
+          ),
+          child: InkWell(
+            onTap: () => editReceipt(item),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 5, 4, 5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: kFsMd,
+                            decoration: TextDecoration.lineThrough,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          line,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: kFsSm,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (item.userExcluded) restoreBtn,
+                  menuBtn,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // v115: الإيصالات مجمّعة بالوحدة — عنوان بلون الوحدة فيه العدد والمجموع وعلامة ✓/⚠،
+  // والمجموعة بتتقفل وتتفتح، والوحدة اللي فيها مراجعة بتفضل مفتوحة. الحسابات والترتيب جوه الوحدة زي ما هم.
+  // بيتجمّع بس في «الترتيب الأصلي» و«رقم الماكينة» ومن غير بحث؛ باقي الترتيبات لستة واحدة زي الأول.
+  final Set<String> _closedUnits = <String>{};
+
+  String _unitKeyOf(ReceiptItem i) {
+    if (i.ignoredDoc || i.ign == 'drop') return '~ign';
+    return i.unitName ?? '~unk';
+  }
+
+  List<Widget> _receiptList(List<ReceiptItem> items) {
+    if (_sort > 1 || _q.trim().isNotEmpty || items.length < 2) {
+      return [for (final it in items) _receiptCard(it)];
+    }
+    final order = <String>[];
+    final groups = <String, List<ReceiptItem>>{};
+    for (final it in items) {
+      final k = _unitKeyOf(it);
+      if (!groups.containsKey(k)) {
+        order.add(k);
+        groups[k] = <ReceiptItem>[];
+      }
+      groups[k]!.add(it);
+    }
+    if (order.length < 2) return [for (final it in items) _receiptCard(it)];
+    final out = <Widget>[];
+    for (final k in order) {
+      final g = groups[k]!;
+      final review = g.any((e) => e.needsReview);
+      final open = review || !_closedUnits.contains(k);
+      out.add(_unitHeader(k, g, review, open));
+      if (open) out.addAll([for (final it in g) _receiptCard(it)]);
+    }
+    return out;
+  }
+
+  Widget _unitHeader(String k, List<ReceiptItem> g, bool review, bool open) {
+    final cs = Theme.of(context).colorScheme;
+    final counted = g.where(
+      (e) => !e.userExcluded && !e.ignoredDoc && e.ign != 'drop' && e.amount > 0,
+    );
+    final sum = counted.fold<double>(0, (a, e) => a + e.amount);
+    final allOk = !review &&
+        g.every(
+          (e) =>
+              e.userExcluded ||
+              e.ignoredDoc ||
+              e.ign == 'drop' ||
+              (e.tid != null && e.amount > 0),
+        );
+    final name = k == '~ign'
+        ? 'مستندات متجاهلة'
+        : (k == '~unk' ? 'وحدة غير معروفة' : k);
+    final col = k.startsWith('~') ? cs.outline : _unitColor(g.first.row);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 2),
+      child: Material(
+        color: col.withAlpha(_isDark(context) ? 46 : 30),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: review
+              ? null
+              : () => setState(() {
+                  if (!_closedUnits.remove(k)) _closedUnits.add(k);
+                }),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 6, 6),
+              child: Row(
+                children: [
+                  Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(color: col, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: w.Text(
+                      '$name  •  ${g.length}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: kFsMd,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  w.Text(
+                    _fmtMoney(sum),
+                    textDirection: TextDirection.ltr,
+                    style: const TextStyle(
+                      fontSize: kFsMd,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    review
+                        ? Icons.warning_amber_rounded
+                        : (allOk ? Icons.check_circle : Icons.error_outline),
+                    size: 20,
+                    color: review
+                        ? _tintBorder(context, kReviewTone)
+                        : (allOk ? _tone(context, kOk) : _tone(context, kErr)),
+                  ),
+                  Icon(
+                    open ? Icons.expand_less : Icons.expand_more,
+                    size: 22,
+                    color: review ? cs.outlineVariant : cs.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildScaffold(BuildContext context) {
     AppSettings.of(context);
     final xlsx = latestOutput('.xlsx');
@@ -17312,6 +17851,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _moreMenu(context, busy: busy),
         ],
       ),
+      // v115: الفحص من الشريط السفلي بس زي v114 (أحمد شال اللوحة اللي فوق)
       bottomNavigationBar: _scanBar(
         busy: busy,
         stopReq: stopReq,
@@ -17323,9 +17863,62 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onScanThis: () => runFullPipeline(),
         progress: progress,
       ),
-      body: ListView(
+      // v115: نفس الصفحة بتتقلب (قلب كارت) بين الباتشات وصور السيستم، وكل وش محتفظ بمكانه في السكرول
+      body: CardFlip(
+        flipped: sysFlip,
+        back: _sysPageBody(),
+        front: ListView(
+        key: const PageStorageKey('pos2-closing-list'),
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
         children: [
+          _statsRow(),
+          const SizedBox(height: 8),
+          _runAllCard(),
+          _statusBox(status),
+          const SizedBox(height: 6),
+          _actionGrid([
+            _quickBtnBig(
+              Icons.add_photo_alternate_outlined,
+              'يدوي',
+              busy ? null : pickManualImages,
+              primary: true,
+            ),
+            _quickBtnBig(
+              Icons.drive_file_move_outlined,
+              _l(context, 'نقل', 'Move'),
+              busy ? null : transferOutputs,
+              primary: true,
+            ),
+            _quickBtnBig(
+              Icons.chat_outlined,
+              'إرسال الكل',
+              busy ? null : sendToWhatsApp,
+              primary: true,
+            ),
+            _quickBtnBig(
+              Icons.insights,
+              _l(context, 'التقرير', 'Report'),
+              processedItems.isEmpty && sysReads.isEmpty
+                  ? null
+                  : openClosingReport,
+            ),
+            _quickBtnBig(
+              Icons.table_chart_outlined,
+              'إكسيل',
+              xlsx == null
+                  ? null
+                  : () => openFile(
+                      xlsx,
+                      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    ),
+            ),
+            _quickBtnBig(
+              Icons.picture_as_pdf_outlined,
+              'PDF',
+              pdf == null ? null : () => openFile(pdf, 'application/pdf'),
+            ),
+          ]),
+          const SizedBox(height: 6),
           _settingsCollapsed(
             context,
             '${customDir != null ? baseName(customDir!) : _l(context, 'واتساب', 'WhatsApp')} • ${_periodLabel()}'
@@ -17367,54 +17960,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ],
           ),
-          _runAllCard(),
-          _statusBox(status),
-          const SizedBox(height: 6),
-          _statsRow(),
-          const SizedBox(height: 6),
-          _actionRow([
-            _quickBtn(
-              Icons.add_photo_alternate_outlined,
-              'يدوي',
-              busy ? null : pickManualImages,
-              primary: true,
-            ),
-            _quickBtn(
-              Icons.drive_file_move_outlined,
-              _l(context, 'نقل', 'Move'),
-              busy ? null : transferOutputs,
-              primary: true,
-            ),
-            _quickBtn(
-              Icons.chat_outlined,
-              'إرسال الكل',
-              busy ? null : sendToWhatsApp,
-              primary: true,
-            ),
-            _actionDivider(),
-            _quickBtn(
-              Icons.insights,
-              _l(context, 'التقرير', 'Report'),
-              processedItems.isEmpty && sysReads.isEmpty
-                  ? null
-                  : openClosingReport,
-            ),
-            _quickBtn(
-              Icons.table_chart_outlined,
-              'إكسيل',
-              xlsx == null
-                  ? null
-                  : () => openFile(
-                      xlsx,
-                      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                    ),
-            ),
-            _quickBtn(
-              Icons.picture_as_pdf_outlined,
-              'PDF',
-              pdf == null ? null : () => openFile(pdf, 'application/pdf'),
-            ),
-          ]),
           if (processedItems.isNotEmpty || sysReads.isNotEmpty) ...[
             const SizedBox(height: 4),
             Wrap(
@@ -17435,7 +17980,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ChoiceChip(
                     label: Text(
                       'سيستم (${sysReads.length})',
-                      style: const TextStyle(fontSize: 12),
+                      style: const TextStyle(fontSize: kFsSm),
                     ),
                     visualDensity: const VisualDensity(
                       horizontal: -3,
@@ -17508,214 +18053,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: w.Text(_l(context, 'مفيش نتايج.', 'No results.')),
               ),
             ),
-          for (final item in visItems)
-            _swipeWrap(
-              item,
-              Card(
-                margin: const EdgeInsets.symmetric(vertical: 2),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(
-                    color: item.reprintSummary
-                        ? _tone(context, Colors.red)
-                        : (item.missingBatchClosed
-                              ? kReviewTone
-                              : Theme.of(context).colorScheme.outlineVariant),
-                    width: item.reprintSummary
-                        ? 2.0
-                        : (item.missingBatchClosed ? 1.5 : 1.0),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                color: item.reprintSummary
-                    ? _tintBg(context, Colors.red, soft: true)
-                    : null,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 350),
-                  decoration: BoxDecoration(
-                    border: BorderDirectional(
-                      start: BorderSide(
-                        color: _itemStatusColor(item),
-                        width: 4,
-                      ),
-                    ),
-                  ),
-                  child: ListTile(
-                    dense: true,
-                    visualDensity: VisualDensity.compact,
-                    contentPadding: const EdgeInsetsDirectional.fromSTEB(
-                      10,
-                      0,
-                      2,
-                      0,
-                    ),
-                    onTap: () => editReceipt(item),
-                    leading: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _ReceiptThumb(
-                        key: ValueKey(item.path),
-                        path: item.path,
-                        load: !busy,
-                      ),
-                    ),
-                    title: Row(
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          margin: const EdgeInsetsDirectional.only(end: 8),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: _unitColor(item.row),
-                          ),
-                        ),
-                        Flexible(
-                          child: Text(
-                            item.ignoredDoc || item.ign == 'drop'
-                                ? 'مستند متجاهل - ${baseName(item.path)}'
-                                : (item.orderNum != null
-                                      ? machineLabel(
-                                          item.orderNum,
-                                          item.unitName,
-                                        )
-                                      : (item.unitName ?? 'وحدة غير معروفة')),
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        if (item.needsReview)
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(start: 6),
-                            child: Icon(
-                              Icons.swipe,
-                              size: 14,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                      ],
-                    ),
-                    subtitle: _receiptSubtitle(item),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (item.userExcluded)
-                          IconButton(
-                            tooltip: tr('رجّعه (احتسبه)'),
-                            icon: Icon(
-                              Icons.undo,
-                              color: _tone(context, Colors.red),
-                            ),
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    if (item.ign == 'drop') {
-                                      keepIgnored(item);
-                                      setState(() {});
-                                      _saveClosing(force: true);
-                                    } else {
-                                      keepAsExtraBatch(item, processedItems);
-                                      await rebuildFiles();
-                                    }
-                                  },
-                          ),
-                        if (item.needsReview)
-                          Icon(
-                            Icons.warning_amber,
-                            color: _tintBorder(context, kReviewTone),
-                          )
-                        else if (item.ignoredDoc ||
-                            item.ign == 'drop' ||
-                            item.userExcluded)
-                          Icon(
-                            Icons.remove_circle_outline,
-                            color: Theme.of(context).colorScheme.outline,
-                          )
-                        else if (item.tid != null && item.amount > 0)
-                          Icon(
-                            Icons.check_circle,
-                            color: _tone(context, Colors.green),
-                          )
-                        else
-                          Icon(Icons.cancel, color: _tone(context, Colors.red)),
-                        PopupMenuButton<String>(
-                          tooltip: tr('المزيد'),
-                          padding: EdgeInsets.zero,
-                          onSelected: (v) {
-                            if (v == 'edit') {
-                              editReceipt(item);
-                            } else if (v == 'open') {
-                              openFile(item.path, 'image/*');
-                            } else if (v == 'share') {
-                              shareOneReceipt(item);
-                            } else if (v == 'retid') {
-                              reReadTerminal(item);
-                            } else if (v == 'rescan') {
-                              rescanSingleReceipt(item);
-                            } else if (v == 'asSys') {
-                              markReceiptAsSystem(item);
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: 'edit',
-                              child: w.Text(_l(context, 'تعديل', 'Edit')),
-                            ),
-                            PopupMenuItem(
-                              value: 'open',
-                              child: w.Text(
-                                _l(context, 'فتح الصورة', 'Open image'),
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'share',
-                              child: w.Text(
-                                _l(context, 'إرسال الصورة', 'Send image'),
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'retid',
-                              enabled: !busy,
-                              child: w.Text(
-                                _l(
-                                  context,
-                                  'إعادة قراءة الترمنل',
-                                  'Re-read terminal',
-                                ),
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'rescan',
-                              enabled: !busy,
-                              child: w.Text(
-                                _l(
-                                  context,
-                                  'إعادة فحص الصورة دي فقط',
-                                  'Rescan this image only',
-                                ),
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'asSys',
-                              enabled: !busy,
-                              child: w.Text(
-                                _l(
-                                  context,
-                                  'دي صورة سيستم',
-                                  'This is a system photo',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          ..._receiptList(visItems),
           const SizedBox(height: 64),
         ],
+      ),
       ),
     );
   }
@@ -17917,7 +18258,7 @@ class _FolderPickerState extends State<FolderPicker> {
               ),
               style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 50),
-                textStyle: const TextStyle(fontSize: 16),
+                textStyle: const TextStyle(fontSize: kFsLg),
               ),
             ),
           ),
@@ -17946,7 +18287,7 @@ class _FolderPickerState extends State<FolderPicker> {
                       child: ActionChip(
                         label: w.Text(
                           crumbs[i][0],
-                          style: const TextStyle(fontSize: 13),
+                          style: const TextStyle(fontSize: kFsMd),
                         ),
                         visualDensity: VisualDensity.compact,
                         backgroundColor: i == crumbs.length - 1
@@ -17976,7 +18317,7 @@ class _FolderPickerState extends State<FolderPicker> {
                         avatar: Icon(sc[0] as IconData, size: 18),
                         label: w.Text(
                           sc[1] as String,
-                          style: const TextStyle(fontSize: 13),
+                          style: const TextStyle(fontSize: kFsMd),
                         ),
                         visualDensity: VisualDensity.compact,
                         onPressed: () => go(sc[2] as String),
@@ -18155,7 +18496,7 @@ class ReceiptZoomPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: Text(title, style: const TextStyle(fontSize: 15)),
+        title: Text(title, style: const TextStyle(fontSize: kFsMd)),
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
       ),
@@ -18164,22 +18505,118 @@ class ReceiptZoomPage extends StatelessWidget {
   }
 }
 
+// v115: مراجعة صور السيستم بالسحب يمين/شمال للصورة اللي بعدها/قبلها (زي مراجعة الباتشات)
+class SysReviewPager extends StatefulWidget {
+  final List<SysTotal> items;
+  final int initialIndex;
+  final List<ReceiptItem> allItems;
+  final ValueChanged<SysTotal>? onAsBatch;
+  const SysReviewPager({
+    super.key,
+    required this.items,
+    required this.allItems,
+    this.initialIndex = 0,
+    this.onAsBatch,
+  });
+
+  @override
+  State<SysReviewPager> createState() => _SysReviewPagerState();
+}
+
+class _SysReviewPagerState extends State<SysReviewPager> {
+  late final PageController _pc = PageController(
+    initialPage: widget.initialIndex,
+  );
+  final ValueNotifier<bool> zoomed = ValueNotifier<bool>(false);
+  final Set<_SysReviewPageState> pages = <_SysReviewPageState>{};
+  late int idx = widget.initialIndex;
+
+  @override
+  void dispose() {
+    _pc.dispose();
+    zoomed.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: zoomed,
+    builder: (c, z, _) => PageView.builder(
+      key: const ValueKey('pos2-sys-pager'),
+      controller: _pc,
+      // الصورة متكبّرة: السحب بيحرّك الصورة مش الصفحة
+      physics: z
+          ? const NeverScrollableScrollPhysics()
+          : const PageScrollPhysics(),
+      itemCount: widget.items.length,
+      onPageChanged: (i) {
+        zoomed.value = false;
+        idx = i;
+      },
+      itemBuilder: (c, i) => SysReviewPage(
+        key: ObjectKey(widget.items[i]),
+        sys: widget.items[i],
+        allItems: widget.allItems,
+        pager: this,
+        pos: i,
+        onAsBatch: widget.onAsBatch == null
+            ? null
+            : () => widget.onAsBatch!(widget.items[i]),
+      ),
+    ),
+  );
+}
+
 class SysReviewPage extends StatefulWidget {
   final SysTotal sys;
   final List<ReceiptItem> allItems;
   final VoidCallback? onAsBatch; // v109: «دي صورة باتش» من ⋮ الشاشة (التنفيذ بعد ما الشاشة تتقفل)
+  final _SysReviewPagerState? pager; // v115: جوه السحب بين صور السيستم
+  final int pos;
   const SysReviewPage({
     super.key,
     required this.sys,
     required this.allItems,
     this.onAsBatch,
+    this.pager,
+    this.pos = 0,
   });
 
   @override
   State<SysReviewPage> createState() => _SysReviewPageState();
 }
 
-class _SysReviewPageState extends State<SysReviewPage> {
+class _SysReviewPageState extends State<SysReviewPage>
+    with AutomaticKeepAliveClientMixin<SysReviewPage> {
+  @override
+  bool get wantKeepAlive => widget.pager != null; // التعديل اللي متحفظش بيفضل لما تسحب وترجع
+
+  bool get _dirty {
+    final amount = double.tryParse(amtCtl.text.replaceAll(',', '').trim());
+    return tid != widget.sys.tid ||
+        amount != widget.sys.amount ||
+        cntCtl.text.trim() != cnt0;
+  }
+
+  // صورة تانية في السحب: اتعدلت فعلاً من ساعة ما اتفتحت
+  bool get _touched =>
+      tid != _tid0 || amtCtl.text != _amt0 || cntCtl.text.trim() != cnt0;
+  late final String? _tid0;
+  late final String _amt0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.pager?.pages.add(this);
+    _tid0 = tid;
+    _amt0 = amtCtl.text;
+  }
+
+  bool _valid() {
+    final v = double.tryParse(amtCtl.text.replaceAll(',', '').trim());
+    return v != null && v > 0;
+  }
+
   late String? tid =
       widget.sys.tid != null && terminals.containsKey(widget.sys.tid)
       ? widget.sys.tid
@@ -18196,6 +18633,7 @@ class _SysReviewPageState extends State<SysReviewPage> {
 
   @override
   void dispose() {
+    widget.pager?.pages.remove(this);
     amtCtl.dispose();
     cntCtl.dispose();
     super.dispose();
@@ -18368,18 +18806,31 @@ class _SysReviewPageState extends State<SysReviewPage> {
       widget.sys.manualTotal = ct.isEmpty ? null : int.tryParse(ct);
     }
     saveSysFix(widget.sys);
-    if (close) Navigator.pop(context, true);
+    if (!close) return;
+    if (widget.pager != null) {
+      _leaveSystem(saved: true); // لو في صور تانية اتعدلت في السحب يسأل عليها
+    } else {
+      Navigator.pop(context, true);
+    }
   }
 
-  Future<void> _leaveSystem() async {
-    final amount = double.tryParse(amtCtl.text.replaceAll(',', '').trim());
-    if (tid != widget.sys.tid ||
-        amount != widget.sys.amount ||
-        cntCtl.text.trim() != cnt0) {
+  Future<void> _leaveSystem({bool saved = false}) async {
+    // v115: في السحب: الصورة اللي قدامك + أي صورة تانية اتعدلت ومتحفظتش
+    final dirty = <_SysReviewPageState>[
+      if (!saved && _dirty) this,
+      ...?widget.pager?.pages.where(
+        (p) => p != this && p.mounted && p._touched,
+      ),
+    ];
+    if (dirty.isNotEmpty) {
       final answer = await showDialog<int>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('تحفظ تعديل السيستم؟'),
+          title: Text(
+            dirty.length > 1
+                ? 'تحفظ تعديل ${dirty.length} صور سيستم؟'
+                : 'تحفظ تعديل السيستم؟',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c, 0),
@@ -18398,15 +18849,24 @@ class _SysReviewPageState extends State<SysReviewPage> {
       );
       if (!mounted || answer == null || answer == 0) return;
       if (answer == 2) {
-        _save();
+        if (dirty.any((p) => !p._valid())) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('اكتب مبلغ صحيح')));
+          return;
+        }
+        for (final p in dirty) {
+          p._save(close: false);
+        }
+        if (mounted) Navigator.pop(context, true);
         return;
       }
     }
-    if (mounted) Navigator.pop(context, false);
+    if (mounted) Navigator.pop(context, saved);
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final imgPath = _sysImagePath(widget.sys);
     final nums = numToTid.keys.toList()..sort();
     final info = tid != null ? terminals[tid] : null;
@@ -18440,12 +18900,18 @@ class _SysReviewPageState extends State<SysReviewPage> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
+        // في السحب: الصفحة اللي قدامك بس هي اللي ترد على الرجوع
+        if (widget.pager != null && widget.pager!.idx != widget.pos) return;
         if (!didPop) _leaveSystem();
       },
       child: Scaffold(
         appBar: AppBar(
           toolbarHeight: 54,
-          title: const Text('مراجعة صورة السيستم'),
+          title: Text(
+            widget.pager != null && widget.pager!.widget.items.length > 1
+                ? 'مراجعة صورة السيستم (${widget.pos + 1} من ${widget.pager!.widget.items.length})'
+                : 'مراجعة صورة السيستم',
+          ),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
             onPressed: _leaveSystem,
@@ -18488,7 +18954,10 @@ class _SysReviewPageState extends State<SysReviewPage> {
                 color: Colors.black,
                 width: double.infinity,
                 child: imgPath != null
-                    ? ZoomableImage(path: imgPath)
+                    ? ZoomableImage(
+                        path: imgPath,
+                        onZoom: (z) => widget.pager?.zoomed.value = z,
+                      )
                     : const Center(
                         child: Text(
                           'الصورة غير موجودة',
@@ -18577,7 +19046,7 @@ class _SysReviewPageState extends State<SysReviewPage> {
                       const SizedBox(height: 8),
                       const Text(
                         'احتمالات مبالغ مقروءة من الصورة:',
-                        style: TextStyle(fontSize: 12),
+                        style: TextStyle(fontSize: kFsSm),
                       ),
                       const SizedBox(height: 4),
                       Wrap(
@@ -18630,6 +19099,76 @@ class _SysReviewPageState extends State<SysReviewPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+// v115: قلب الكارت (الباتشات ⇄ صور السيستم): دوران حوالين المحور الرأسي ~300ms، والاتجاه بيتعكس في العربي.
+// الوشين فاضلين عايشين (IndexedStack) فكل وش بيرجع لنفس مكانه في السكرول.
+class CardFlip extends StatefulWidget {
+  final bool flipped;
+  final Widget front;
+  final Widget back;
+  final Duration duration;
+  const CardFlip({
+    super.key,
+    required this.flipped,
+    required this.front,
+    required this.back,
+    this.duration = const Duration(milliseconds: 300),
+  });
+
+  @override
+  State<CardFlip> createState() => _CardFlipState();
+}
+
+class _CardFlipState extends State<CardFlip>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+    value: widget.flipped ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(CardFlip old) {
+    super.didUpdateWidget(old);
+    if (old.flipped != widget.flipped) {
+      widget.flipped ? _c.forward() : _c.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final faces = [
+      KeyedSubtree(key: const ValueKey('pos2-flip-front'), child: widget.front),
+      KeyedSubtree(key: const ValueKey('pos2-flip-back'), child: widget.back),
+    ];
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (c, child) {
+        final t = Curves.easeInOut.transform(_c.value);
+        final showBack = t >= 0.5;
+        final a = (showBack ? t - 1 : t) * math.pi * (rtl ? -1 : 1);
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0012)
+            ..rotateY(a),
+          child: IndexedStack(
+            index: showBack ? 1 : 0,
+            sizing: StackFit.expand,
+            children: faces,
+          ),
+        );
+      },
     );
   }
 }
@@ -19140,7 +19679,7 @@ class _CropEditorState extends State<CropEditor> {
                         labelStyle: Theme.of(context).textTheme.labelLarge!
                             .copyWith(
                               color: Theme.of(context).colorScheme.onPrimary,
-                              fontSize: 14,
+                              fontSize: kFsMd,
                               fontWeight: FontWeight.bold,
                             ),
                       ),
@@ -19157,7 +19696,7 @@ class _CropEditorState extends State<CropEditor> {
                             ],
                             Theme.of(context).textTheme.labelLarge!.copyWith(
                               color: Theme.of(context).colorScheme.onPrimary,
-                              fontSize: 15,
+                              fontSize: kFsMd,
                               fontWeight: FontWeight.bold,
                             ),
                             Theme.of(context).colorScheme,
@@ -19255,7 +19794,7 @@ class _CropEditorState extends State<CropEditor> {
                       : _tapMode
                       ? 'اضغط على زوايا الباتش بأي ترتيب. ${_tapPoints.length} من 4. بإصبعين تقدر تكبّر وتحرك الصورة.'
                       : 'اكتمل التحديد 4 من 4. اسحب الدواير للتظبيط، أو اختار تحديد جديد.',
-                  style: const TextStyle(fontSize: 12.5),
+                  style: const TextStyle(fontSize: kFsSm),
                 ),
               ),
               if (merged.isNotEmpty)
@@ -19268,7 +19807,7 @@ class _CropEditorState extends State<CropEditor> {
                         Chip(
                           label: Text(
                             '➕ ${_labelOf(p)}',
-                            style: const TextStyle(fontSize: 12),
+                            style: const TextStyle(fontSize: kFsSm),
                           ),
                           visualDensity: VisualDensity.compact,
                           onDeleted: () => setState(() => merged.remove(p)),
@@ -19514,7 +20053,7 @@ class _CropPainter extends CustomPainter {
             text: '${b + 1}',
             style: TextStyle(
               color: col,
-              fontSize: 28,
+              fontSize: kFsXl,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -20219,7 +20758,7 @@ class _ReviewPageState extends State<ReviewPage> {
       for (final b in bad)
         Text(
           b,
-          style: TextStyle(color: _tintFg(context, kReviewTone), fontSize: 13),
+          style: TextStyle(color: _tintFg(context, kReviewTone), fontSize: kFsMd),
         ),
       if (sl != null)
         InkWell(
@@ -20248,9 +20787,9 @@ class _ReviewPageState extends State<ReviewPage> {
                 child: Text(
                   sl.text,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: kFsMd,
                     fontWeight: FontWeight.bold,
-                    color: _tintFg(context, sl.ok ? Colors.green : Colors.red),
+                    color: _tintFg(context, sl.ok ? kOk : kErr),
                   ),
                 ),
               ),
@@ -20259,7 +20798,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 Icon(
                   Icons.image_outlined,
                   size: 18,
-                  color: _tintFg(context, sl.ok ? Colors.green : Colors.red),
+                  color: _tintFg(context, sl.ok ? kOk : kErr),
                 ),
               ],
             ],
@@ -20268,13 +20807,13 @@ class _ReviewPageState extends State<ReviewPage> {
       if (good && sl == null)
         Text(
           _l(context, '✅ مفيش مشاكل', '✅ No problems'),
-          style: TextStyle(color: _tintFg(context, Colors.green), fontSize: 13),
+          style: TextStyle(color: _tintFg(context, kOk), fontSize: kFsMd),
         ),
     ];
     if (lines.isEmpty) return const SizedBox.shrink();
     final tone = good
-        ? Colors.green
-        : (bad.isEmpty && sl != null && !sl.ok ? Colors.red : kReviewTone);
+        ? kOk
+        : (bad.isEmpty && sl != null && !sl.ok ? kErr : kReviewTone);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(8),
@@ -20305,13 +20844,13 @@ class _ReviewPageState extends State<ReviewPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12)),
+        Text(label, style: const TextStyle(fontSize: kFsSm)),
         const SizedBox(height: 8),
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
             value,
-            style: const TextStyle(fontSize: 23, fontWeight: FontWeight.bold),
+            style: const TextStyle(fontSize: kFsXl, fontWeight: FontWeight.bold),
           ),
         ),
         const SizedBox(height: 4),
@@ -20379,12 +20918,12 @@ class _ReviewPageState extends State<ReviewPage> {
                 : chosen.manual
                 ? 'مصدر الـ PDF: نتيجة سكنر يدوي محفوظة'
                 : 'مصدر الـ PDF: الصورة المستلمة كما هي',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: kFsMd),
           ),
           const SizedBox(height: 5),
           const Text(
             'المراجعة والـ PDF مش بيشغّلوا السكنر لوحدهم. استخدم الزر اليدوي.',
-            style: TextStyle(fontSize: 12),
+            style: TextStyle(fontSize: kFsSm),
           ),
           if (choiceNote != null)
             Padding(
@@ -20393,7 +20932,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 choiceNote,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
-                  fontSize: 12,
+                  fontSize: kFsSm,
                 ),
               ),
             ),
@@ -20411,7 +20950,7 @@ class _ReviewPageState extends State<ReviewPage> {
             const LinearProgressIndicator(),
             const Text(
               'جاري حفظ نتيجة السكنر اليدوي...',
-              style: TextStyle(fontSize: 12),
+              style: TextStyle(fontSize: kFsSm),
             ),
           ],
           const SizedBox(height: 8),
@@ -20425,7 +20964,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
                 textStyle: WidgetStatePropertyAll(
                   Theme.of(context).textTheme.labelLarge!
-                      .copyWith(fontSize: 12),
+                      .copyWith(fontSize: kFsSm),
                 ),
               );
               return Wrap(
@@ -20564,7 +21103,7 @@ class _ReviewPageState extends State<ReviewPage> {
                               Text(
                                 'TID: ${numToTid[i]}  •  MID: ${merchantIdOfRow(terminals[numToTid[i]]!.excelRow) ?? '—'}',
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: kFsXs,
                                   color: Theme.of(context)
                                       .colorScheme
                                       .onSurfaceVariant,
@@ -20587,21 +21126,21 @@ class _ReviewPageState extends State<ReviewPage> {
             children: [
               Text(
                 'قراءة الباتش: ${it.amount > 0 ? it.amount.toStringAsFixed(2) : 'غير مقروء'}',
-                style: const TextStyle(fontSize: 11),
+                style: const TextStyle(fontSize: kFsXs),
               ),
               Text(
                 'السيستم: ${widget.sysLineOf?.call(it)?.sys?.amount?.toStringAsFixed(2) ?? 'محتاج مراجعة'}',
-                style: const TextStyle(fontSize: 11),
+                style: const TextStyle(fontSize: kFsXs),
               ),
             ],
           ),
           _problemsBox(it),
           if (cropNeedsReview(it.path))
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
               child: Text(
                 'اختيار قديم محتاج مراجعة. اختار الصورة المستلمة أو احفظ سكنر يدوي قبل تجهيز الـ PDF.',
-                style: TextStyle(color: Colors.orange),
+                style: TextStyle(color: _tintFg(context, kReviewTone)),
               ),
             ),
           if (cropOf(it.path) != null ||
@@ -20619,8 +21158,8 @@ class _ReviewPageState extends State<ReviewPage> {
                   if (mergedInto(it.path) != null) '➕ الباتش ده مضموم لصفحة صورة تانية في الـ PDF (مش بيطلع صفحة لوحده)',
                 ].join('\n'),
                 style: TextStyle(
-                  color: _tintFg(context, Colors.blue),
-                  fontSize: 13,
+                  color: _tintFg(context, kInfo),
+                  fontSize: kFsMd,
                 ),
               ),
             ),
@@ -20643,7 +21182,7 @@ class _ReviewPageState extends State<ReviewPage> {
                               'مش محسوب في الإجمالي لحد ما تقرر. زوّم على الباتش وقارن.',
                     style: TextStyle(
                       color: _tintFg(context, kReviewTone),
-                      fontSize: 13,
+                      fontSize: kFsMd,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -20655,7 +21194,7 @@ class _ReviewPageState extends State<ReviewPage> {
                           child: const Text(
                             'مش مكرر - احتسبه باتش إضافي',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: kFsSm),
                           ),
                         ),
                       ),
@@ -20667,7 +21206,7 @@ class _ReviewPageState extends State<ReviewPage> {
                             child: const Text(
                               'مكرر - استبعده',
                               textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 12),
+                              style: TextStyle(fontSize: kFsSm),
                             ),
                           ),
                         ),
@@ -20694,7 +21233,7 @@ class _ReviewPageState extends State<ReviewPage> {
                     'زوّم وشوف: لو باتش حقيقي ادخله وكمّل المبلغ والماكينة.',
                     style: TextStyle(
                       color: _tintFg(context, kReviewTone),
-                      fontSize: 13,
+                      fontSize: kFsMd,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -20706,7 +21245,7 @@ class _ReviewPageState extends State<ReviewPage> {
                           child: const Text(
                             'ده باتش - ادخله',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: kFsSm),
                           ),
                         ),
                       ),
@@ -20717,7 +21256,7 @@ class _ReviewPageState extends State<ReviewPage> {
                           child: const Text(
                             'مش باتش - تجاهله',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: kFsSm),
                           ),
                         ),
                       ),
@@ -20742,7 +21281,7 @@ class _ReviewPageState extends State<ReviewPage> {
                     '📅 تاريخ الإيصال ${it.date} بينما أغلب الإيصالات ${it.dateMain}.',
                     style: TextStyle(
                       color: _tintFg(context, kReviewTone),
-                      fontSize: 13,
+                      fontSize: kFsMd,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -20754,7 +21293,7 @@ class _ReviewPageState extends State<ReviewPage> {
                           child: Text(
                             'خليه بتاريخ ${it.dateMain}',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 12),
+                            style: const TextStyle(fontSize: kFsSm),
                           ),
                         ),
                       ),
@@ -20765,7 +21304,7 @@ class _ReviewPageState extends State<ReviewPage> {
                           child: const Text(
                             'التاريخ صح - سيبه',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: kFsSm),
                           ),
                         ),
                       ),
@@ -20787,7 +21326,7 @@ class _ReviewPageState extends State<ReviewPage> {
                     : '❓ الوحدة اتحددت بالاسم/الميرشانت فقط - اتأكد من الماكينة واضغط حفظ.',
                 style: TextStyle(
                   color: _tintFg(context, kReviewTone),
-                  fontSize: 13,
+                  fontSize: kFsMd,
                 ),
               ),
             ),
@@ -20798,7 +21337,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 '⚠️ ${it.unusual}  (لو المبلغ صح اضغط حفظ)',
                 style: TextStyle(
                   color: _tintFg(context, kReviewTone),
-                  fontSize: 13,
+                  fontSize: kFsMd,
                 ),
               ),
             ),
@@ -20839,7 +21378,7 @@ class _ReviewPageState extends State<ReviewPage> {
                   Text(
                     'مبالغ لقيتها في الإيصال (اضغط على الصح):',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: kFsSm,
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
@@ -20917,7 +21456,7 @@ class _ReviewPageState extends State<ReviewPage> {
             cropMode
                 ? 'قص الباتش'
                 : 'مراجعة الباتش ${idx + 1} / ${widget.items.length}',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            style: const TextStyle(fontSize: kFsLg, fontWeight: FontWeight.bold),
           ),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
@@ -20991,7 +21530,7 @@ class _ReviewPageState extends State<ReviewPage> {
                           const Spacer(),
                           const Text(
                             '٢ المبلغ والماكينة',
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: kFsSm),
                           ),
                         ],
                       ),
@@ -21794,9 +22333,7 @@ class MResult {
 
 List<MResult> loadMState() {
   try {
-    final f = File(mStatePath);
-    if (!f.existsSync()) return [];
-    final l = jsonDecode(f.readAsStringSync());
+    final l = readJsonSafe(mStatePath);
     if (l is! List) return [];
     return l
         .whereType<Map>()
@@ -21809,9 +22346,7 @@ List<MResult> loadMState() {
 
 void saveMState(List<MResult> rs) {
   try {
-    File(mStatePath)
-      ..createSync(recursive: true)
-      ..writeAsStringSync(jsonEncode(rs.map((r) => r.toJson()).toList()));
+    writeJsonSafe(mStatePath, rs.map((r) => r.toJson()).toList());
   } catch (_) {}
 }
 
@@ -22147,14 +22682,14 @@ _St _statusOf(MResult r) {
   if (r.pending)
     return const _St('لسه ما اتعدّش', 'Not counted yet', Colors.blueGrey);
   if (r.verdict > 0)
-    return const _St('اتراجع: صح', 'Reviewed: OK', Colors.green);
+    return const _St('اتراجع: صح', 'Reviewed: OK', kOk);
   if (r.ok && r.softWarn)
     return const _St(
       'سليم ⚠️ فرق بسيط',
       'OK ⚠️ small difference',
-      Colors.amber,
+      kWarn,
     );
-  if (r.ok) return const _St('سليم', 'OK', Colors.green);
+  if (r.ok) return const _St('سليم', 'OK', kOk);
   return const _St('محتاج مراجعة', 'Needs review', kReviewTone);
 }
 
@@ -22188,8 +22723,8 @@ String _diffText(BuildContext c, int d) => d == 0
           : _l(c, 'زيادة ${-d}', 'Extra ${-d}'));
 
 MaterialColor _diffColor(int d) => d == 0
-    ? Colors.green
-    : (d.abs() < kSoftGap ? Colors.amber : (d > 0 ? Colors.red : kReviewTone));
+    ? kOk
+    : (d.abs() < kSoftGap ? kWarn : (d > 0 ? kErr : kReviewTone));
 
 // فرق الباتش بسيط (أقل من kSoftGap): تحذير أصفر بدل الأحمر
 bool _batchSoft(MResult r) {
@@ -22269,7 +22804,7 @@ Widget _mTitle(BuildContext c, MResult r) {
           child: Icon(
             Icons.warning_amber,
             size: 16,
-            color: _tintBorder(c, Colors.amber),
+            color: _tintBorder(c, kWarn),
           ),
         ),
       Flexible(
@@ -22280,7 +22815,7 @@ Widget _mTitle(BuildContext c, MResult r) {
                 text: tr(main),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  fontSize: 15,
+                  fontSize: kFsMd,
                   decoration: r.excluded ? TextDecoration.lineThrough : null,
                 ),
               ),
@@ -22288,7 +22823,7 @@ Widget _mTitle(BuildContext c, MResult r) {
                 TextSpan(
                   text:
                       '   ${_l(c, 'ماكينة', 'Machine')} ${n.order} • ${n.date}',
-                  style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                  style: TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant),
                 ),
             ],
           ),
@@ -22330,14 +22865,14 @@ Widget _statBox(
           Text(
             value,
             style: TextStyle(
-              fontSize: 14.5,
+              fontSize: kFsMd,
               fontWeight: FontWeight.bold,
               color: tone == null ? null : _tintFg(c, tone),
             ),
           ),
           Text(
             label,
-            style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
+            style: TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant),
           ),
         ],
       ),
@@ -22356,7 +22891,7 @@ Widget _flagChip(BuildContext c, String text, MaterialColor col) => Container(
   child: Text(
     text,
     style: TextStyle(
-      fontSize: 11,
+      fontSize: kFsXs,
       fontWeight: FontWeight.bold,
       color: _tintFg(c, col),
     ),
@@ -22372,7 +22907,7 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
           : (r.pending
                 ? _l(c, 'لسه ما اتعدّش', 'Not counted yet')
                 : _mSummary(c, r)),
-      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+      style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
     );
   }
   final match = _batchMatch(r);
@@ -22383,7 +22918,7 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
   String v(int? x) => x == null ? '—' : '$x';
   MaterialColor? gap(int? x) {
     if (r.verdict > 0 || x == null || x == r.count) return null;
-    return (x - r.count).abs() < kSoftGap ? Colors.amber : Colors.red;
+    return (x - r.count).abs() < kSoftGap ? kWarn : kErr;
   }
 
   // الزيادة والنقص بالرقم: المتوقع - الفعلي (موجب = ناقص، سالب = زيادة)
@@ -22397,7 +22932,7 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
         _flagChip(
           c,
           '$src: ${_diffText(c, d)}',
-          d.abs() < kSoftGap ? Colors.amber : Colors.red,
+          d.abs() < kSoftGap ? kWarn : kErr,
         ),
       );
     }
@@ -22409,10 +22944,10 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
   final hasNotes = r.notes.any((n) => _noteKindOf(n).sev > 0);
 
   final MaterialColor? cTone = r.verdict > 0
-      ? Colors.green
+      ? kOk
       : (match == null
             ? null
-            : (match ? Colors.green : (soft ? Colors.amber : Colors.red)));
+            : (match ? kOk : (soft ? kWarn : kErr)));
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -22442,10 +22977,10 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
                 _flagChip(
                   c,
                   _l(c, '✓ اتراجع: صح', '✓ Reviewed: OK'),
-                  Colors.green,
+                  kOk,
                 ),
               if (gaps.isEmpty && !hasNotes && r.ok && r.verdict <= 0)
-                _flagChip(c, _l(c, '✓ سليم', '✓ OK'), Colors.green),
+                _flagChip(c, _l(c, '✓ سليم', '✓ OK'), kOk),
               if (hasNotes)
                 _flagChip(
                   c,
@@ -22468,17 +23003,17 @@ Color _mStripColor(MResult r) {
   if (r.excluded) return Colors.grey;
   if (r.pending) return Colors.blueGrey;
   final m = _batchMatch(r);
-  if (r.verdict > 0 || m == true) return Colors.green;
-  if (m == false) return _batchSoft(r) ? Colors.amber : Colors.red;
-  return r.ok ? Colors.green : kReviewTone;
+  if (r.verdict > 0 || m == true) return kOk;
+  if (m == false) return _batchSoft(r) ? kWarn : kErr;
+  return r.ok ? kOk : kReviewTone;
 }
 
 Color _itemStatusColor(ReceiptItem i) {
-  if (i.reprintSummary) return Colors.red;
+  if (i.reprintSummary) return kErr;
   if (i.needsReview) return kReviewTone;
   if (i.ignoredDoc || i.ign == 'drop' || i.userExcluded) return Colors.grey;
-  if (i.tid != null && i.amount > 0) return Colors.green;
-  return Colors.red;
+  if (i.tid != null && i.amount > 0) return kOk;
+  return kErr;
 }
 
 // ───────── أدوات القوائم: عدّاد المراجعة + بحث + ترتيب + حالة فاضية + هيكل تحميل ─────────
@@ -22560,17 +23095,17 @@ Widget _listTools(
                               '$remaining left to review of $total',
                             ),
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: kFsSm,
                         fontWeight: FontWeight.bold,
                         color: allOk
-                            ? _tintFg(context, Colors.green)
+                            ? _tintFg(context, kOk)
                             : _tintFg(context, kReviewTone),
                       ),
                     ),
                   ),
                   w.Text(
                     '${(done * 100 / total).round()}%',
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -22581,7 +23116,7 @@ Widget _listTools(
                   value: done / total,
                   minHeight: 6,
                   color: allOk
-                      ? _tone(context, Colors.green)
+                      ? _tone(context, kOk)
                       : _tone(context, kReviewTone),
                 ),
               ),
@@ -22596,7 +23131,7 @@ Widget _listTools(
               child: TextField(
                 controller: controller,
                 onChanged: onQuery,
-                style: const TextStyle(fontSize: 14),
+                style: const TextStyle(fontSize: kFsMd),
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: _l(
@@ -22669,14 +23204,14 @@ Widget _emptyState(
         w.Text(
           title,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          style: const TextStyle(fontSize: kFsLg, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 4),
         w.Text(
           sub,
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 12.5,
+            fontSize: kFsSm,
             height: 1.4,
             color: cs.onSurfaceVariant,
           ),
@@ -22784,7 +23319,7 @@ Widget _bigVerdict(
   label: w.Text(label),
   style: FilledButton.styleFrom(
     minimumSize: const Size(0, 58),
-    textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+    textStyle: const TextStyle(fontSize: kFsLg, fontWeight: FontWeight.bold),
     backgroundColor: selected ? col.shade700 : _tintBg(c, col, strong: true),
     foregroundColor: selected ? Colors.white : _tintFg(c, col),
   ),
@@ -22798,7 +23333,7 @@ Widget _bigAct(IconData icon, String label, VoidCallback? onTap) =>
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 50),
         padding: const EdgeInsets.symmetric(horizontal: 20),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: const TextStyle(fontSize: kFsMd, fontWeight: FontWeight.w600),
       ),
     );
 
@@ -22812,7 +23347,7 @@ Widget _statusChip(BuildContext c, _St st) => Container(
   child: w.Text(
     _l(c, st.ar, st.en),
     style: TextStyle(
-      fontSize: 12,
+      fontSize: kFsSm,
       fontWeight: FontWeight.bold,
       color: _tintFg(c, st.color),
     ),
@@ -22872,7 +23407,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
           children: [
             w.Text(
               t,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: kFsMd),
             ),
             const SizedBox(height: 8),
             ...kids,
@@ -22887,13 +23422,13 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
           Expanded(
             child: w.Text(
               k,
-              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+              style: TextStyle(fontSize: kFsMd, color: cs.onSurfaceVariant),
             ),
           ),
           w.Text(
             v,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: kFsMd,
               fontWeight: FontWeight.bold,
               color: color,
             ),
@@ -22931,7 +23466,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
             const SizedBox(height: 2),
             w.Text(
               label,
-              style: TextStyle(fontSize: 11, color: _tintFg(context, c)),
+              style: TextStyle(fontSize: kFsXs, color: _tintFg(context, c)),
             ),
           ],
         ),
@@ -22978,13 +23513,13 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
       );
     }
     final MaterialColor diffCol = r.verdict > 0
-        ? Colors.green
+        ? kOk
         : (bd == null ? Colors.blueGrey : _diffColor(bd));
 
     Widget noteCard(_NoteKind k) {
       final MaterialColor col = k.sev == 2
-          ? Colors.red
-          : (k.sev == 1 ? kReviewTone : Colors.blue);
+          ? kErr
+          : (k.sev == 1 ? kReviewTone : kInfo);
       return Container(
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
@@ -23015,12 +23550,12 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
             for (final n in groups[k.key]!)
               Padding(
                 padding: const EdgeInsets.only(bottom: 2),
-                child: Text('• $n', style: const TextStyle(fontSize: 13)),
+                child: Text('• $n', style: const TextStyle(fontSize: kFsMd)),
               ),
             const SizedBox(height: 4),
             w.Text(
               '${_l(context, 'تعمل إيه؟', 'What to do')}: ${_l(context, k.fixAr, k.fixEn)}',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+              style: const TextStyle(fontSize: kFsMd, fontWeight: FontWeight.bold),
             ),
             Theme(
               data: Theme.of(context)
@@ -23031,14 +23566,14 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                 dense: true,
                 title: w.Text(
                   _l(context, 'ليه الملاحظة دي؟', 'Why this note?'),
-                  style: const TextStyle(fontSize: 12),
+                  style: const TextStyle(fontSize: kFsSm),
                 ),
                 children: [
                   Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: w.Text(
                       _l(context, k.whyAr, k.whyEn),
-                      style: const TextStyle(fontSize: 12),
+                      style: const TextStyle(fontSize: kFsSm),
                     ),
                   ),
                 ],
@@ -23071,7 +23606,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
         kv(
           _l(context, 'تسلسل الإيصالات', 'Receipt sequence'),
           '${pad6(stats.seqMin)} ... ${pad6(stats.seqMax)}',
-          color: _tone(context, Colors.blue),
+          color: _tone(context, kInfo),
         ),
       if (stats.seqLen != null)
         kv(
@@ -23094,7 +23629,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
               ? _l(context, 'مطابق ✓', 'Match ✓')
               : '${r.count - stats.seqLen!}  (الفعلي - المتوقع)',
           color: r.count == stats.seqLen
-              ? _tone(context, Colors.green)
+              ? _tone(context, kOk)
               : _tone(context, kReviewTone),
         ),
     ];
@@ -23123,7 +23658,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                           r.newName ?? '؟ ${r.pdfName}',
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                            fontSize: kFsLg,
                           ),
                         ),
                       ),
@@ -23134,7 +23669,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                   const SizedBox(height: 4),
                   w.Text(
                     '${_l(context, 'الملف الأصلي', 'Original file')}: ${r.pdfName}',
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -23153,7 +23688,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                       big(
                         _l(context, 'العدد الفعلي', 'Actual'),
                         r.pending ? '—' : '${r.count}',
-                        Colors.blue,
+                        kInfo,
                       ),
                       const SizedBox(width: 8),
                       big(
@@ -23171,7 +23706,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  w.Text(plain, style: const TextStyle(fontSize: 14)),
+                  w.Text(plain, style: const TextStyle(fontSize: kFsMd)),
                 ],
               ),
             ),
@@ -23188,7 +23723,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                         context,
                         Icons.check_circle_outline,
                         _l(context, 'صح ✓', 'OK ✓'),
-                        Colors.green,
+                        kOk,
                         !can
                             ? null
                             : () {
@@ -23205,7 +23740,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                         context,
                         Icons.highlight_off,
                         _l(context, 'غلط ✗', 'Wrong ✗'),
-                        Colors.red,
+                        kErr,
                         !can
                             ? null
                             : () {
@@ -23274,7 +23809,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                 _l(context, 'محتاج انتباه', 'Needs attention'),
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
-                  fontSize: 15,
+                  fontSize: kFsMd,
                 ),
               ),
             ),
@@ -23288,7 +23823,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                 _l(context, 'للمعرفة بس', 'For information'),
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
-                  fontSize: 15,
+                  fontSize: kFsMd,
                 ),
               ),
             ),
@@ -23299,15 +23834,15 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: _tintBg(context, Colors.green, soft: true),
-                border: Border.all(color: _tintBorder(context, Colors.green)),
+                color: _tintBg(context, kOk, soft: true),
+                border: Border.all(color: _tintBorder(context, kOk)),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: w.Text(
                 _l(context, 'مفيش ملاحظات ✓', 'No notes ✓'),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  color: _tintFg(context, Colors.green),
+                  color: _tintFg(context, kOk),
                 ),
               ),
             ),
@@ -23339,7 +23874,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                     'الباتش ده اتقرا تلقائي من التقفيل/السيستم.',
                     'This batch was read automatically from closing/system.',
                   ),
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
                 ),
               ),
             if (r.softWarn)
@@ -23352,7 +23887,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                     '⚠️ Small difference (under $kSoftGap receipts) - OK, no review needed',
                   ),
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: kFsSm,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -23389,9 +23924,9 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                           ? _l(context, 'مطابق ✓', 'Match ✓')
                           : diff.toStringAsFixed(2),
                       color: okAmt
-                          ? _tone(context, Colors.green)
+                          ? _tone(context, kOk)
                           : (all
-                                ? _tone(context, Colors.red)
+                                ? _tone(context, kErr)
                                 : _tone(context, kReviewTone)),
                     ),
                   w.Text(
@@ -23418,7 +23953,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                                   'مبالغ كتير ما اتقراتش، فالفرق هنا مش دليل. المبلغ اللي ما اتقراش = ${diff!.toStringAsFixed(2)} لو كل الإيصالات موجودة.',
                                   'Some amounts were not read, so the difference is not proof. Unread amounts would total ${diff!.toStringAsFixed(2)} if all receipts are present.',
                                 )),
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
                   ),
                 ]);
               },
@@ -23440,7 +23975,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                             ) +
                             (r.pageWarn.contains(e.key) ? '  ⚠️' : ''),
                         style: TextStyle(
-                          fontSize: 14,
+                          fontSize: kFsMd,
                           fontWeight: r.pageWarn.contains(e.key)
                               ? FontWeight.bold
                               : FontWeight.normal,
@@ -23453,7 +23988,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                         w.Text(
                           r.pageNote[e.key]!,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: kFsXs,
                             color: cs.onSurfaceVariant,
                           ),
                         ),
@@ -23468,7 +24003,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                     'المجموع: ${r.count}${r.pageWarn.isEmpty ? '' : '  •  ⚠️ = طرق العد اختلفت في الصفحة دي'}',
                     'Total: ${r.count}${r.pageWarn.isEmpty ? '' : '  •  ⚠️ = counting methods disagreed on this page'}',
                   ),
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
                 ),
               ),
             ]),
@@ -23483,7 +24018,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                   _l(context, 'تفاصيل فنية', 'Technical details'),
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
-                    fontSize: 14,
+                    fontSize: kFsMd,
                   ),
                 ),
                 childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -23495,7 +24030,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                       child: Text(
                         r.detail,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: kFsXs,
                           color: cs.onSurfaceVariant,
                         ),
                       ),
@@ -23567,7 +24102,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
           w.Text(
             value,
             style: TextStyle(
-              fontSize: 20,
+              fontSize: kFsLg,
               fontWeight: FontWeight.bold,
               color: _tintFg(context, c),
             ),
@@ -23576,7 +24111,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
           w.Text(
             label,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: _tintFg(context, c)),
+            style: TextStyle(fontSize: kFsXs, color: _tintFg(context, c)),
           ),
         ],
       ),
@@ -23588,13 +24123,13 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
           Expanded(
             child: w.Text(
               k,
-              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+              style: TextStyle(fontSize: kFsMd, color: cs.onSurfaceVariant),
             ),
           ),
           w.Text(
             v,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: kFsMd,
               fontWeight: FontWeight.bold,
               color: color,
             ),
@@ -23621,7 +24156,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
               stat(
                 _l(context, 'إجمالي المعاملات', 'Total transactions'),
                 '$totalTx',
-                Colors.blue,
+                kInfo,
               ),
               stat(
                 _l(context, 'ملفات', 'Files'),
@@ -23631,18 +24166,18 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
               stat(
                 _l(context, 'اتعدّت', 'Counted'),
                 '${counted.length}',
-                Colors.green,
+                kOk,
               ),
               stat(
                 _l(context, 'محتاج مراجعة', 'Need review'),
                 '$reviewN',
-                reviewN > 0 ? kReviewTone : Colors.green,
+                reviewN > 0 ? kReviewTone : kOk,
               ),
               stat(_l(context, 'مستبعد', 'Excluded'), '$excl', Colors.grey),
               stat(
                 _l(context, 'لسه ما اتعدّتش', 'Not counted'),
                 '$pend',
-                pend > 0 ? Colors.amber : Colors.green,
+                pend > 0 ? kWarn : kOk,
               ),
             ],
           ),
@@ -23658,7 +24193,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
                     _l(context, 'ربط الباتش', 'Batch link'),
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: 15,
+                      fontSize: kFsMd,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -23670,7 +24205,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
                         'The batch count is read automatically from the closing tab receipts. If it is missing, type it in the "Correct" field or in the receipt report.',
                       ),
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: kFsSm,
                         color: cs.onSurfaceVariant,
                       ),
                     )
@@ -23682,12 +24217,12 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
                     kv(
                       _l(context, 'مطابقة', 'Matching'),
                       '$matched',
-                      color: Colors.green,
+                      color: _tone(context, kOk),
                     ),
                     kv(
                       _l(context, 'فيها فرق', 'With a difference'),
                       '$diffs',
-                      color: diffs > 0 ? Colors.red : Colors.green,
+                      color: _tone(context, diffs > 0 ? kErr : kOk),
                     ),
                     if (softN > 0)
                       kv(
@@ -23697,7 +24232,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
                           'Small difference (under $kSoftGap) ⚠️',
                         ),
                         '$softN',
-                        color: Colors.amber,
+                        color: _tone(context, kWarn),
                       ),
                     kv(
                       _l(context, 'إجمالي الباتشات', 'Batch total'),
@@ -23722,13 +24257,13 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: _tintBg(context, Colors.amber),
-                border: Border.all(color: _tintBorder(context, Colors.amber)),
+                color: _tintBg(context, kWarn),
+                border: Border.all(color: _tintBorder(context, kWarn)),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: w.Text(
                 '⚠️ ${_l(context, 'ماكينات ما وصلش ملفها', 'Machines with no file')} (${widget.missing.length}): ${widget.missing.join(' ، ')}',
-                style: const TextStyle(fontSize: 13),
+                style: const TextStyle(fontSize: kFsMd),
               ),
             ),
           ],
@@ -23751,7 +24286,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
                 ChoiceChip(
                   label: w.Text(
                     o[1] as String,
-                    style: const TextStyle(fontSize: 13),
+                    style: const TextStyle(fontSize: kFsMd),
                   ),
                   visualDensity: VisualDensity.compact,
                   selected: filter == o[0],
@@ -23901,17 +24436,17 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                     '${s.amount != null ? '${_fmtMoney(s.amount!)} ج.م' : 'المبلغ غير مقروء'}'
                     '${n > 1 ? ' • مجموع $n باتشات' : ''}'
                     '${s.txn != null ? '\nإيصالات إلكترونية: ${s.txn}${s.txnAll != null && s.txnAll != s.txn ? ' (إجمالي العمليات ${s.txnAll})' : ''}' : ''}',
-                    style: const TextStyle(fontSize: 13),
+                    style: const TextStyle(fontSize: kFsMd),
                   ),
                 ),
                 w.Text(
                   statusTxt,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: kFsSm,
                     fontWeight: FontWeight.bold,
                     color: _tintFg(
                       context,
-                      okMatch ? Colors.green : kReviewTone,
+                      okMatch ? kOk : kReviewTone,
                     ),
                   ),
                 ),
@@ -23943,7 +24478,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
           w.Text(
             value,
             style: TextStyle(
-              fontSize: 18,
+              fontSize: kFsLg,
               fontWeight: FontWeight.bold,
               color: _tintFg(context, c),
             ),
@@ -23952,7 +24487,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
           w.Text(
             label,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: _tintFg(context, c)),
+            style: TextStyle(fontSize: kFsXs, color: _tintFg(context, c)),
           ),
         ],
       ),
@@ -24019,22 +24554,22 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                     stat(
                       _l(context, 'إيصالات', 'Receipts'),
                       '${counted.length}',
-                      Colors.blue,
+                      kInfo,
                     ),
                     stat(
                       _l(context, 'الإجمالي', 'Total'),
                       total.toStringAsFixed(2),
-                      Colors.green,
+                      kOk,
                     ),
                     stat(
                       _l(context, 'ناقص', 'Missing'),
                       '${widget.missing.length}',
-                      widget.missing.isNotEmpty ? Colors.amber : Colors.green,
+                      widget.missing.isNotEmpty ? kWarn : kOk,
                     ),
                     stat(
                       _l(context, 'مراجعة', 'Review'),
                       '${review.length}',
-                      review.isNotEmpty ? kReviewTone : Colors.green,
+                      review.isNotEmpty ? kReviewTone : kOk,
                     ),
                     stat(
                       _l(context, 'مبالغ السيستم', 'System amounts'),
@@ -24044,12 +24579,12 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                     stat(
                       _l(context, 'فروق السيستم', 'System differences'),
                       '$sysDiffs',
-                      sysDiffs > 0 ? Colors.red : Colors.green,
+                      sysDiffs > 0 ? kErr : kOk,
                     ),
                   ],
                 ),
                 if (sysList.isNotEmpty)
-                  box(Colors.blue, [
+                  box(kInfo, [
                     w.Text(
                       '🖥️ ${_l(context, 'مبالغ السيستم', 'System amounts')} (${sysList.length})',
                       style: const TextStyle(fontWeight: FontWeight.bold),
@@ -24058,12 +24593,12 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                     ...sysRows,
                   ], soft: true),
                 if (widget.missing.isNotEmpty)
-                  box(Colors.amber, [
+                  box(kWarn, [
                     w.Text(
                       '⚠️ ${_l(context, 'ماكينات ناقصة', 'Missing machines')} (${widget.missing.length} ${_l(context, 'من', 'of')} $kMainMachines):',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: _tintFg(context, Colors.amber),
+                        color: _tintFg(context, kWarn),
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -24074,7 +24609,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                             return '$n (${tid == null ? '' : terminals[tid]?.unitName ?? ''})';
                           })
                           .join(' ، '),
-                      style: const TextStyle(fontSize: 13),
+                      style: const TextStyle(fontSize: kFsMd),
                     ),
                   ]),
                 const SizedBox(height: 16),
@@ -24095,7 +24630,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: w.Text(
                           '• $x',
-                          style: const TextStyle(fontSize: 12),
+                          style: const TextStyle(fontSize: kFsSm),
                         ),
                       ),
                   ], soft: true),
@@ -24104,7 +24639,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                   '${_l(context, 'إيصالات محتاجة مراجعة', 'Receipts needing review')} (${review.length})',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
-                    fontSize: 15,
+                    fontSize: kFsMd,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -24144,7 +24679,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                       ),
                       subtitle: w.Text(
                         widget.subtitleOf(it),
-                        style: const TextStyle(fontSize: 12),
+                        style: const TextStyle(fontSize: kFsSm),
                       ),
                     ),
                   ),
@@ -26585,7 +27120,7 @@ class _MachinesPageState extends State<MachinesPage>
                 Icons.hourglass_bottom,
                 'لسه',
                 '$pendCount',
-                Colors.amber,
+                kWarn,
               ),
               _statChip(
                 Icons.fact_check_outlined,
@@ -26668,13 +27203,13 @@ class _MachinesPageState extends State<MachinesPage>
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: _tintBg(context, Colors.amber),
-                border: Border.all(color: _tintBorder(context, Colors.amber)),
+                color: _tintBg(context, kWarn),
+                border: Border.all(color: _tintBorder(context, kWarn)),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
                 '⚠️ ماكينات ما وصلش ملفها (${missing.length}): ${missing.join(' ، ')}',
-                style: const TextStyle(fontSize: 13),
+                style: const TextStyle(fontSize: kFsMd),
               ),
             ),
           ],
@@ -26709,10 +27244,10 @@ class _MachinesPageState extends State<MachinesPage>
                     : (match == null
                           ? null
                           : (match
-                                ? _tintBg(context, Colors.green)
+                                ? _tintBg(context, kOk)
                                 : (soft
-                                      ? _tintBg(context, Colors.amber)
-                                      : _tintBg(context, Colors.red))));
+                                      ? _tintBg(context, kWarn)
+                                      : _tintBg(context, kErr))));
                 return Dismissible(
                   key: ObjectKey(r),
                   confirmDismiss: (dir) async {
@@ -26725,7 +27260,7 @@ class _MachinesPageState extends State<MachinesPage>
                     return false;
                   },
                   background: Container(
-                    color: _tintBg(context, Colors.green, strong: true),
+                    color: _tintBg(context, kOk, strong: true),
                     alignment: AlignmentDirectional.centerStart,
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: const Text(
@@ -26734,7 +27269,7 @@ class _MachinesPageState extends State<MachinesPage>
                     ),
                   ),
                   secondaryBackground: Container(
-                    color: _tintBg(context, Colors.red, strong: true),
+                    color: _tintBg(context, kErr, strong: true),
                     alignment: AlignmentDirectional.centerEnd,
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: const Text(
@@ -26970,12 +27505,12 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    _flagChip(context, '✅ مطابق: $okCount', Colors.green),
+                    _flagChip(context, '✅ مطابق: $okCount', kOk),
                     if (amtDiffCount > 0)
                       _flagChip(
                         context,
                         '💰 فروق مبالغ: $amtDiffCount',
-                        Colors.red,
+                        kErr,
                       ),
                     if (cntDiffCount > 0)
                       _flagChip(
@@ -26989,7 +27524,7 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
               FilterChip(
                 label: Text(
                   _l(context, 'الفروق فقط', 'Diffs only'),
-                  style: const TextStyle(fontSize: 12),
+                  style: const TextStyle(fontSize: kFsSm),
                 ),
                 selected: onlyDiffs,
                 onSelected: (v) => setState(() => onlyDiffs = v),
@@ -27045,7 +27580,7 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                         borderRadius: BorderRadius.circular(12),
                         side: BorderSide(
                           color: anyBad
-                              ? _tone(context, Colors.red)
+                              ? _tone(context, kErr)
                               : cs.outlineVariant,
                           width: anyBad ? 1.5 : 1.0,
                         ),
@@ -27062,7 +27597,7 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                                     '${machineLabel(n, unit)}${tid != null ? '  ($tid)' : ''}',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.bold,
-                                      fontSize: 14,
+                                      fontSize: kFsMd,
                                     ),
                                   ),
                                 ),
@@ -27072,8 +27607,8 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                                       : Icons.check_circle,
                                   size: 20,
                                   color: anyBad
-                                      ? _tone(context, Colors.red)
-                                      : _tone(context, Colors.green),
+                                      ? _tone(context, kErr)
+                                      : _tone(context, kOk),
                                 ),
                               ],
                             ),
@@ -27084,14 +27619,14 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                                   child: w.Text(
                                     'الباتش: ${bAmt != null ? _fmtMoney(bAmt) : '—'}\n'
                                     'السيستم: ${sAmt != null ? _fmtMoney(sAmt) : '—'}',
-                                    style: const TextStyle(fontSize: 12.5),
+                                    style: const TextStyle(fontSize: kFsSm),
                                   ),
                                 ),
                                 Expanded(
                                   child: w.Text(
                                     '${refIsSys ? 'إلكترونية السيستم' : 'معاملات الباتش'}: ${refCnt ?? '—'}\n'
                                     'إيصالات الدفع: ${mCnt ?? '—'}',
-                                    style: const TextStyle(fontSize: 12.5),
+                                    style: const TextStyle(fontSize: kFsSm),
                                   ),
                                 ),
                               ],
@@ -27106,7 +27641,7 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                                     _flagChip(
                                       context,
                                       '💰 فرق مبلغ: ${amtDiff! > 0 ? '+' : ''}${amtDiff.toStringAsFixed(2)} ج.م',
-                                      Colors.red,
+                                      kErr,
                                     ),
                                   if (cntBad)
                                     _flagChip(
@@ -27325,12 +27860,12 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
               ),
               const Text(
                 'السطر الفاضي بيتخطّى (الماكينة بتفضل زي ما هي). لو العمود أطول من القايمة بيتضاف سطور جديدة.',
-                style: TextStyle(fontSize: 12),
+                style: TextStyle(fontSize: kFsSm),
               ),
               if (kind == 'tid')
                 const Text(
                   'لماكينة جديدة: الصق عمودين من إكسيل (Terminal ID واسم الوحدة جنب بعض)، لأن POS2 مبيعملش وحدات جديدة.',
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: kFsSm),
                 ),
             ],
           ),
@@ -27535,10 +28070,10 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
                   onTap: () => Navigator.pop(c, 'confirm'),
                 ),
               ListTile(
-                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                leading: Icon(Icons.delete_outline, color: _tone(c, kErr)),
                 title: w.Text(
                   _l(context, '🗑 امسح الماكينة', '🗑 Delete machine'),
-                  style: const TextStyle(color: Colors.red),
+                  style: TextStyle(color: _tone(c, kErr)),
                 ),
                 onTap: () => Navigator.pop(c, 'delete'),
               ),
@@ -27642,7 +28177,7 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
                     child: w.Text(
                       '${nums.length} ماكينة • ${rowNames.length} وحدة • $offN احتياطي/واقفة'
                       '${learnedN > 0 ? ' • $learnedN للمراجعة' : ''}',
-                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
                     ),
                   ),
                 ],
@@ -27653,19 +28188,19 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
                 margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0x26FF9800),
+                  color: _tintBg(context, kReviewTone, soft: true),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.orange),
+                  border: Border.all(color: _tintBorder(context, kReviewTone)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     for (final t in _warnings.take(6))
-                      w.Text('• $t', style: const TextStyle(fontSize: 12)),
+                      w.Text('• $t', style: const TextStyle(fontSize: kFsSm)),
                     if (_warnings.length > 6)
                       w.Text(
                         '... و${_warnings.length - 6} تنبيه تاني',
-                        style: const TextStyle(fontSize: 12),
+                        style: const TextStyle(fontSize: kFsSm),
                       ),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
@@ -27743,7 +28278,7 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
           '${mid == null ? '' : '\nMerchant: $mid'}'
           '${stLine.isEmpty ? '' : '\n$stLine'}'
           '${flag.isEmpty ? '' : '\n$flag'}',
-          style: const TextStyle(fontSize: 12),
+          style: const TextStyle(fontSize: kFsSm),
         ),
         isThreeLine: true,
         trailing: Row(
@@ -27752,9 +28287,9 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
             if (learned)
               IconButton(
                 tooltip: tr('تمام، سيب التنبيه'),
-                icon: const Icon(
+                icon: Icon(
                   Icons.check_circle_outline,
-                  color: Colors.orange,
+                  color: _tone(context, kReviewTone),
                 ),
                 onPressed: () => setState(() => confirmLearnedTerminal(tid)),
               ),
@@ -27812,7 +28347,10 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(c).colorScheme.error,
+                foregroundColor: Theme.of(c).colorScheme.onError,
+              ),
               onPressed: () => Navigator.pop(c, true),
               child: const Text('امسح'),
             ),
@@ -27964,7 +28502,7 @@ class _MachinesManagerPageState extends State<MachinesManagerPage> {
 // ───────────────────── التحديث من جوه التطبيق (GitHub Releases) ─────────────────────
 // بيسأل GitHub عن آخر Release (tag = build-N) ويقارن N برقم البناء اللي جوه kAppVersion (1.4.0+N).
 // مفيش تثبيت تلقائي: المستخدم بيدوس «حدّث» وبعدين «تثبيت» في شاشة النظام.
-const String _updRepo = 'mra2r/A2R-POS2';
+const String _updRepo = 'a2ra2r/A2R-POS2';
 const String _updApkName = 'A2R-POS.apk';
 
 class UpdInfo {
