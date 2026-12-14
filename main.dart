@@ -118,6 +118,37 @@ bool _truncatedDay(String a, String main) {
       pm[0].startsWith(pa[0]);
 }
 
+// ───── قاعدة «النهارده بس» (أحمد 2026-12-14) ─────
+// البوابة الأولى: تاريخ التحميل/الملف لازم يكون النهارده، وإلا الملف ما يتفحصش أصلاً.
+// البوابة التانية: تاريخ المحتوى المقروء من الإيصال/الباتش/السيستم لو مش النهارده
+// يبقى الملف مستبعد تلقائياً حتى لو اتحمّل النهارده. التاريخ غير المقروء ما بيستبعدش.
+bool isTodayDate(DateTime d, DateTime now) =>
+    d.year == now.year && d.month == now.month && d.day == now.day;
+
+bool downloadedToday(File f, [DateTime? now]) {
+  try {
+    return isTodayDate(fileDate(f), now ?? DateTime.now());
+  } catch (_) {
+    return false;
+  }
+}
+
+// date بصيغة يوم.شهر زي ما القراءة بتطلعها. null/مش مفهومة = مش مستبعد (مراجعة زي ما هي).
+// قراءة ناقصة رقم من يوم النهارده (1 بدل 14) مش استبعاد: دي غلطة OCR معروفة.
+bool contentNotToday(String? date, [DateTime? now]) {
+  if (date == null) return false;
+  final parts = date.trim().split('.');
+  if (parts.length != 2) return false;
+  final d = int.tryParse(parts[0]), m = int.tryParse(parts[1]);
+  if (d == null || m == null || d < 1 || d > 31 || m < 1 || m > 12) {
+    return false;
+  }
+  final n = now ?? DateTime.now();
+  if (d == n.day && m == n.month) return false;
+  if (_truncatedDay('$d.$m', '${n.day}.${n.month}')) return false;
+  return true;
+}
+
 // مسار صورة السيستم (لو اتنقلت أو المسار القديم مش محفوظ بندوّر في فولدر الصور)
 String? _sysImagePath(SysTotal s) {
   final cands = <String>[
@@ -1810,6 +1841,8 @@ class SysTotal {
   final String path; // المسار الكامل لصورة السيستم (علشان تتفتح من الكارت)
   List<double> cands; // احتمالات المبالغ المقروءة من الصورة
   bool manual; // اتعدّلت يدوياً؟
+  bool notToday = false; // مستبعدة تلقائياً: تاريخ المحتوى مش النهارده
+  bool notTodayKeep = false; // انت علّمتها صح بإيدك: ما ترجعش مستبعدة
   // مش بيتحفظوا: بيتحسبوا من جديد كل مرة من مقارنة المبلغ بالباتشات
   String? review; // سبب "راجع الماكينة" (ترمنل قريب من ماكينة تانية والمبلغ مش مطابق)
   String? tidFixFrom; // الترمنل اللي اتقرا قبل ما يتصحح بالمبلغ (زي 0 اتقرت 1 في آخر رقم)
@@ -1849,6 +1882,8 @@ class SysTotal {
     'p': path,
     'cands': cands,
     'man': manual,
+    'nt': notToday,
+    'ntk': notTodayKeep,
     if (unitCode != null) 'uc': unitCode,
     if (stripTid != null) 'st': stripTid,
     if (paperTid != null) 'pt': paperTid,
@@ -1871,7 +1906,9 @@ class SysTotal {
     unitCode: m['uc'] as String?,
     stripTid: m['st'] as String?,
     paperTid: m['pt'] as String?,
-  )..srcKey = m['sk'] as String?;
+  )..srcKey = m['sk'] as String?
+    ..notToday = m['nt'] == true
+    ..notTodayKeep = m['ntk'] == true;
 }
 
 // حساب مسافة التعديل (تبديل/حذف/إضافة) لمعالجة مؤشر الماوس فوق الرقم
@@ -2983,7 +3020,7 @@ void _publishClosing(
   // عدد إيصالات صورة السيستم (إيصالات إلكترونية) أدق من مجموع الباتشات: بيغلب لو موجود (أحدث صورة لكل ترمنل)
   final latest = <String, SysTotal>{};
   for (final sy in sys) {
-    if (sy.tid == null || sysCountOf(sy) == null) continue;
+    if (sy.notToday || sy.tid == null || sysCountOf(sy) == null) continue;
     final p = latest[sy.tid!];
     if (p == null || sy.printed.compareTo(p.printed) > 0) latest[sy.tid!] = sy;
   }
@@ -3011,7 +3048,7 @@ void _publishClosing(
   sysTxnByNum = sysMap;
   final latestAmt = <String, SysTotal>{};
   for (final sy in sys) {
-    if (sy.tid == null || sy.amount == null) continue;
+    if (sy.notToday || sy.tid == null || sy.amount == null) continue;
     final p = latestAmt[sy.tid!];
     if (p == null || sy.printed.compareTo(p.printed) > 0)
       latestAmt[sy.tid!] = sy;
@@ -10805,6 +10842,7 @@ class ReceiptItem {
   double? alt; // قراءة تانية مختلفة للمبلغ (للمراجعة)
   bool dupSuspect; // مشكوك إنه مكرر: بيدخل المراجعة ومش بيتحسب لحد ما تقرر
   bool userExcluded; // انت استبعدته في المراجعة
+  bool notToday = false; // مستبعد تلقائياً: تاريخ المحتوى مش النهارده
   String? dupDecision; // 'keep' | 'drop' (قرارك بيتحفظ للمرة الجاية)
   int? dupOf; // رقم الماكينة اللي شبهه
   String? unusual; // إجمالي بعيد عن المعتاد (للمراجعة)
@@ -10869,6 +10907,7 @@ class ReceiptItem {
     'alt': alt,
     'dup': dupSuspect,
     'ux': userExcluded,
+    'nt': notToday,
     'dd': dupDecision,
     'dof': dupOf,
     'unu': unusual,
@@ -10918,6 +10957,7 @@ class ReceiptItem {
     it.unusual = null; // v101: تنبيه المتوسط اتشال - النتايج القديمة المحفوظة مبتظهروش
     it.dateMain = m['dmain'] as String?;
     it.dateFix = m['dfix'] as String?;
+    it.notToday = m['nt'] == true;
     it.txn = (m['txn'] as num?)?.toInt();
     it.cands = ((m['cands'] as List?) ?? const [])
         .map((e) => (e as num).toDouble())
@@ -10928,7 +10968,8 @@ class ReceiptItem {
   }
 
   // داخل في الإجماليات والـ PDF؟
-  bool get counts => !skip && !dupSuspect && !userExcluded && !ignoredDoc;
+  bool get counts =>
+      !skip && !dupSuspect && !userExcluded && !ignoredDoc && !notToday;
 
   // الماكينة/الوحدة متحددة بطريقة مش مؤكدة (تلقائي / بالاسم فقط)
   bool get weakId =>
@@ -10939,7 +10980,8 @@ class ReceiptItem {
           how == 'extra-batch');
 
   bool get needsReview =>
-      ignoredDoc ||
+      !notToday &&
+      (ignoredDoc ||
       dupSuspect ||
       dateOdd ||
       reprintSummary ||
@@ -10950,7 +10992,7 @@ class ReceiptItem {
               !ok ||
               alt != null ||
               unusual != null ||
-              weakId));
+              weakId)));
 }
 
 // ───────────────────── نتايج قايمة التقفيل (بتفضل محفوظة حتى لو قفلت التطبيق) ─────────────────────
@@ -11501,6 +11543,7 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
     if (fd is String) {
       item.date = fd;
       item.dateFix = fd;
+      item.notToday = false; // انت أكدت التاريخ بإيدك: مش مستبعد
     }
     if (fx['rep'] == true || fx['rep'] == false)
       item.reprintSummary = fx['rep'];
@@ -11528,6 +11571,7 @@ void saveSysFix(SysTotal value) {
       'ta': value.txnAll,
       'cnt': true,
       if (value.reviewedMsg != null) 'rv': value.reviewedMsg,
+      if (value.notTodayKeep) 'ntk': true,
       if (value.manualTotal != null) 'mt': value.manualTotal,
     };
     m['sys:${value.file}'] = record;
@@ -11555,6 +11599,7 @@ void applySysFix(SysTotal s) {
     s.manual = true;
   }
   if (fx['rv'] is String) s.reviewedMsg = fx['rv'] as String;
+  if (fx['ntk'] == true) s.notTodayKeep = true;
   if (fx['mt'] is num) s.manualTotal = (fx['mt'] as num).toInt();
   if (fx['cnt'] == true) {
     final stx = (fx['tx'] as num?)?.toInt();
@@ -11565,6 +11610,15 @@ void applySysFix(SysTotal s) {
       s.txnAll = sta;
     }
   }
+}
+
+// علّمته صح: يرجع محسوب ومش هيستبعد تاني (تاريخه اتأكد بإيدك)
+void keepNotToday(ReceiptItem it) {
+  it.notToday = false;
+  it.dateFix = it.date;
+  it.dateOdd = false;
+  it.dateMain = null;
+  saveFix(it);
 }
 
 // صورة كان التطبيق متجاهلها: ادخلها كباتش (هتكمّل المبلغ والماكينة بإيدك)
@@ -11612,6 +11666,28 @@ void keepAsExtraBatch(ReceiptItem it, List<ReceiptItem> all) {
     }
   } catch (_) {}
   saveFix(it);
+}
+
+// بوابة المحتوى للباتش: تاريخه المقروء مش النهارده = مستبعد تلقائياً،
+// إلا لو انت أكدت تاريخه/علّمته صح قبل كده (dateFix).
+bool applyReceiptNotToday(ReceiptItem it) {
+  final nt = it.dateFix == null && contentNotToday(it.date);
+  if (nt == it.notToday) return false;
+  it.notToday = nt;
+  if (nt) {
+    it.dateOdd = false;
+    it.dateMain = null;
+  }
+  return true;
+}
+
+// بوابة المحتوى لصورة السيستم (إلا لو علّمتها صح قبل كده)
+bool applySysNotToday(SysTotal s) {
+  final nt = !s.notTodayKeep && contentNotToday(s.date);
+  if (nt == s.notToday) return false;
+  s.notToday = nt;
+  if (nt) s.review = null;
+  return true;
 }
 
 // إجمالي ماكينة بعيد جداً عن متوسط الأيام اللي فاتت = غالباً قراءة غلط -> مراجعة
@@ -13208,6 +13284,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final it = ReceiptItem.fromJson(e);
         if (it.path.isEmpty || !File(it.path).existsSync()) continue;
         applyReceiptFix(it, loadFixes(), it.key);
+        applyReceiptNotToday(it);
         its.add(it);
       }
       final sys = <SysTotal>[
@@ -13216,6 +13293,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ];
       for (final s in sys) {
         applySysFix(s);
+        applySysNotToday(s);
       }
       if (its.isEmpty && sys.isEmpty) return;
       processedItems.addAll(its);
@@ -13328,7 +13406,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _onSwipe(ReceiptItem it, bool approve) async {
     if (approve) {
-      if (it.dupSuspect) {
+      if (it.notToday) {
+        keepNotToday(it);
+        await _refresh();
+      } else if (it.dupSuspect) {
         keepAsExtraBatch(it, processedItems);
         await _refresh();
       } else if (it.dateOdd) {
@@ -13363,7 +13444,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await _refresh();
       }
     } else {
-      if (it.dupSuspect) {
+      if (it.notToday) {
+        setState(() {}); // مستبعد أصلاً: ✗ بتثبّته مستبعد
+      } else if (it.dupSuspect) {
         it.dupSuspect = false;
         it.userExcluded = true;
         it.dupDecision = 'drop';
@@ -13391,18 +13474,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // سحب إيصال المراجعة: صح ✓ / غلط ✗ (غلط = استبعاد لو مكرر، وإلا بيفتح التصحيح)
   Widget _swipeWrap(ReceiptItem item, Widget card) {
-    final okLabel = item.dupSuspect
+    final okLabel = item.notToday
+        ? _l(context, 'صح ✓', 'OK ✓')
+        : item.dupSuspect
         ? _l(context, 'احتسبه باتش ✓', 'Count it ✓')
         : (item.dateOdd
               ? _l(context, 'سيب تاريخه ✓', 'Keep date ✓')
               : _l(context, 'صح ✓', 'OK ✓'));
-    final badLabel = item.dupSuspect
+    final badLabel = item.notToday
+        ? _l(context, 'مستبعد ✗', 'Excluded ✗')
+        : item.dupSuspect
         ? _l(context, 'مكرر - استبعده ✗', 'Duplicate ✗')
         : (item.dateOdd
               ? _l(context, 'تاريخ الأغلب ✗', 'Use main date ✗')
               : _l(context, 'غلط (استبعاد) ✗', 'Wrong (Exclude) ✗'));
     return Dismissible(
-      key: ValueKey('sw_${item.path}_${item.userExcluded}_${item.ok}'),
+      key: ValueKey(
+        'sw_${item.path}_${item.userExcluded}_${item.notToday}_${item.ok}',
+      ),
       direction: DismissDirection.horizontal,
       confirmDismiss: (dir) async {
         HapticFeedback.lightImpact();
@@ -13523,10 +13612,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final dirs = customDir != null
         ? [Directory(customDir!)]
         : findWhatsAppImageDirs();
-    final now = DateTime.now();
-    final cutoff = days < 0
-        ? DateTime(2000)
-        : DateTime(now.year, now.month, now.day).subtract(Duration(days: days));
     final have = loadQuickSeen();
     final found = <File>[];
     final keyOf = <String, String>{};
@@ -13542,7 +13627,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           final b = baseName(e.path);
           if (b.startsWith('.') || b.startsWith('dup_')) continue;
-          if (fileDate(e).isBefore(cutoff)) continue;
+          if (!downloadedToday(e)) continue; // بوابة التحميل: قبل النهارده ما يتفحصش
           final k = quickKeyOf(e);
           if (k.endsWith(':0') || have.contains(k)) continue;
           keyOf[e.path] = k;
@@ -13745,6 +13830,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       for (final sy in sysReads) {
         if (!newNames.contains(sy.file)) continue;
         final line = _sysLiteLine(sy);
+        if (line == null) continue;
         lines.add(line);
         final isBad = line.startsWith('⚠️');
         if (isBad) badKeys.add('sys:${sy.file}');
@@ -13757,9 +13843,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       try {
         final affected = <int>{
           for (final it in processedItems)
-            if (keys.contains(it.key) && it.orderNum != null) it.orderNum!,
+            if (keys.contains(it.key) && !it.notToday && it.orderNum != null)
+              it.orderNum!,
           for (final sy in sysReads)
-            if (newNames.contains(sy.file) &&
+            if (!sy.notToday &&
+                newNames.contains(sy.file) &&
                 sy.tid != null &&
                 terminals[sy.tid] != null)
               terminals[sy.tid]!.orderNum,
@@ -13801,7 +13889,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _closingDay() {
     final dc = <String, int>{};
     for (final r in processedItems) {
-      if (r.date != null) dc[r.date!] = (dc[r.date!] ?? 0) + 1;
+      if (r.date != null && !r.notToday) dc[r.date!] = (dc[r.date!] ?? 0) + 1;
     }
     if (dc.isEmpty) return null;
     return dc.entries.reduce((a, b) => a.value > b.value ? a : b).key;
@@ -13818,6 +13906,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     final sys = <int, SysTotal>{};
     for (final s in sysReads) {
+      if (s.notToday) continue;
       final info = s.tid != null ? terminals[s.tid] : null;
       if (info == null || !sameDay(s.date)) continue;
       final cur = sys[info.orderNum];
@@ -14036,7 +14125,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  String _sysLiteLine(SysTotal sy) {
+  String? _sysLiteLine(SysTotal sy) {
+    if (sy.notToday) return null; // مستبعدة: مفيش إشعار عنها
     final t = sy.tid != null ? terminals[sy.tid] : null;
     final label = t != null
         ? machineLabel(t.orderNum, t.unitName)
@@ -14069,7 +14159,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // سطر النتيجة لكل إيصال جديد (من نتيجة فحص التقفيل نفسها)
   String? _liteLine(ReceiptItem it) {
-    if (it.userExcluded) return null;
+    if (it.userExcluded || it.notToday) return null;
     final name = baseName(it.path);
     if (it.ignoredDoc) return '⚠️ $name: شكله إيصال دفع/مستند مش باتش - راجعه';
     final label = it.orderNum != null
@@ -14179,6 +14269,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .where(
           (e) =>
               !e.userExcluded &&
+              !e.notToday &&
               !e.ignoredDoc &&
               e.ign != 'drop' &&
               e.amount > 0,
@@ -14745,6 +14836,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       item.nearNote = a.nearNote;
       item.reprintSummary = hasReprint;
       item.missingBatchClosed = !hasBatchClosed;
+      applyReceiptNotToday(item);
       if (item.key.isNotEmpty) {
         _cachePut(item.key, {
           ..._receiptToCache(item, null),
@@ -14828,6 +14920,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       sp = await _sysSecondRead(sp, dst, '$tmpDir/asys_enh.jpg', rec);
       sp.srcKey = key;
       applySysFix(sp);
+      applySysNotToday(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
       _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...sp.toJson()});
@@ -14946,6 +15039,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _cachePut(key, {..._receiptToCache(item, null), 'g96': true});
       await saveScanCache();
       applyReceiptFix(item, loadFixes(), key);
+      applyReceiptNotToday(item);
       if (!mounted) return;
       setState(() {
         sysReads.remove(s);
@@ -14975,6 +15069,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _sysCard(SysTotal s) {
+    if (s.notToday) {
+      return Card(
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        color: _tintBg(context, Colors.grey, strong: true),
+        child: ListTile(
+          dense: true,
+          leading: const Icon(Icons.event_busy, color: Colors.grey),
+          title: w.Text(
+            '🚫 مستبعد — مش بتاع النهارده${s.date != null ? ' (تاريخه ${s.date})' : ''}',
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              decoration: TextDecoration.lineThrough,
+            ),
+          ),
+          subtitle: w.Text(s.file),
+          trailing: TextButton(
+            onPressed: busy ? null : () => _sysConfirm(s),
+            child: const Text('صح ✓'),
+          ),
+          onTap: () => editSysTotal(s),
+        ),
+      );
+    }
     final t = s.tid != null ? terminals[s.tid] : null;
     final nm = t != null
         ? machineLabel(t.orderNum, t.unitName)
@@ -15091,6 +15208,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .where(
           (e) =>
               !e.userExcluded &&
+              !e.notToday &&
               !e.ignoredDoc &&
               e.ign != 'drop' &&
               e.amount > 0,
@@ -15098,7 +15216,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .toList();
     final total = counted.fold<double>(0, (a, e) => a + e.amount);
     final named = processedItems
-        .where((e) => e.tid != null && e.orderNum != null && !e.userExcluded)
+        .where((e) =>
+            e.tid != null && e.orderNum != null && !e.userExcluded && !e.notToday)
         .length;
     final rv =
         processedItems.where((e) => e.needsReview).length +
@@ -15190,7 +15309,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     final dateCounts = <String, int>{};
     for (final r in processedItems) {
-      if (r.date != null) {
+      if (r.date != null && !r.notToday) {
         dateCounts[r.date!] = (dateCounts[r.date!] ?? 0) + 1;
       }
     }
@@ -15381,7 +15500,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final d = r.date ?? r.dateMain;
     SysTotal? best;
     for (final s in sysReads) {
-      if (s.tid != tid) continue;
+      if (s.notToday || s.tid != tid) continue;
       if (d != null && s.date != null && s.date != d) continue;
       if (best == null || s.printed.compareTo(best.printed) > 0) best = s;
     }
@@ -15458,7 +15577,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // فرق مبلغ السيستم عن مجموع باتشات نفس الماكينة (null = مفيش صورة سيستم). مقياس بس
   double? _sysDiffOf(ReceiptItem item) {
-    if (item.ignoredDoc || item.userExcluded) return null;
+    if (item.ignoredDoc || item.userExcluded || item.notToday) return null;
     final sys = _sysOf(item);
     // v108: صورة سيستم مبلغها مش مقروء كانت بتوقّع صفحة التقفيل (شاشة رمادي)
     if (sys == null || sys.amount == null) return null;
@@ -15579,6 +15698,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // ✓ على كارت سيستم: تأكيد مراجعة بس (مبيمسحش فرق المبلغ/العدد). ناقص ترمنل/مبلغ: يفتح التعديل
   Future<void> _sysConfirm(SysTotal s) async {
+    if (s.notToday) {
+      // علّمتها صح: ترجع محسوبة ومش هتستبعد تاني
+      s.notToday = false;
+      s.notTodayKeep = true;
+      saveSysFix(s);
+      _publishClosing(processedItems, sysReads);
+      _saveClosing(force: true);
+      setState(() {});
+      return;
+    }
     if (s.tid == null || s.amount == null) {
       await editSysTotal(s);
       return;
@@ -15620,6 +15749,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // مشكلة رقمية لسه موجودة: فرق مبلغ عن الباتش، أو عدد معاملات مختلف، أو أعداد متناقضة
   bool _sysNumIssue(SysTotal s) {
+    if (s.notToday) return false;
     if (s.manualTotal == null && s.txnAll != null && s.txn == null) return true;
     final n = s.tid != null ? terminals[s.tid]?.orderNum : null;
     final bt = _batchTotalFor(n);
@@ -15637,6 +15767,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   List<int> _missingSystem() {
     final have = <int>{};
     for (final s in sysReads) {
+      if (s.notToday) continue;
       final n = s.tid != null ? terminals[s.tid]?.orderNum : null;
       if (n != null) have.add(n);
     }
@@ -15963,6 +16094,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     if (item.alt != null)
       add('⚠️ قراءة تانية: ${item.alt!.toStringAsFixed(2)}', kWarn);
+    if (item.notToday) {
+      add('🚫 مستبعد — مش بتاع النهارده (تاريخه ${item.date})', Colors.grey);
+    }
     if (item.dateOdd)
       add('📅 تاريخ ${item.date} (الأغلب ${item.dateMain})', kWarn);
     if (!item.ignoredDoc &&
@@ -16051,7 +16185,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // سطر السيستم للماكينة: المبلغ + مطابق أو الفرق (null = مفيش صورة سيستم)
   SysLine? _sysLineOf(ReceiptItem item) {
-    if (item.ignoredDoc || item.userExcluded) return null;
+    if (item.ignoredDoc || item.userExcluded || item.notToday) return null;
     final sys = _sysOf(item);
     final diff = _sysDiffOf(item);
     if (sys == null) return null;
@@ -16104,6 +16238,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (item.ignoredDoc) {
       extra.write('\n📄 اتجاهلته: شكله إيصال دفع/مستند مش باتش - راجعه');
     }
+    if (item.notToday) {
+      extra.write('\n🚫 مستبعد — مش بتاع النهارده (تاريخه ${item.date})');
+    }
     if (item.dateOdd) {
       extra.write('\n📅 تاريخه ${item.date} والأغلب ${item.dateMain}');
     }
@@ -16115,7 +16252,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       extra.write('\n❓ الماكينة/الوحدة اتحددت تلقائياً - اتأكد');
     }
     var sysStr = '';
-    final sys = (item.ignoredDoc || item.userExcluded) ? null : _sysOf(item);
+    final sys = (item.ignoredDoc || item.userExcluded || item.notToday)
+        ? null
+        : _sysOf(item);
     if (sys != null && sys.amount == null) {
       sysStr = '\n🖥️ السيستم: المبلغ محتاج مراجعة';
     } else if (sys != null) {
@@ -16156,6 +16295,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final flags = <String>[];
         if (r.dupSuspect) flags.add('مشكوك إنه مكرر - مش محسوب لحد ما تراجعه');
         if (r.userExcluded) flags.add('مستبعد');
+        if (r.notToday) {
+          flags.add('مستبعد — مش بتاع النهارده (تاريخه ${r.date})');
+        }
         if (r.ignoredDoc) flags.add('صورة متجاهلة - محتاجة قرار');
         if (r.dateOdd) flags.add('تاريخ مختلف ${r.date}');
         if (r.unusual != null) flags.add('إجمالي بعيد عن المعتاد');
@@ -16175,7 +16317,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (r.reprintSummary) flags.add('تحذير: REPRINT أو SUMMARY');
         if (r.missingBatchClosed) flags.add('غير مكتوب BATCH CLOSED');
         // مقارنة بالسيستم: أي فرق في المبلغ (ولو قرش) أو في عدد المعاملات لازم يظهر، مش ✓
-        final sy0 = (r.ignoredDoc || r.userExcluded) ? null : _sysOf(r);
+        final sy0 = (r.ignoredDoc || r.userExcluded || r.notToday) ? null : _sysOf(r);
         if (sy0 != null) {
           if (sy0.tidFixFrom != null) {
             flags.add(
@@ -16213,7 +16355,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final mark = flags.isEmpty ? '✓' : '⚠️';
         final extra = flags.isEmpty ? '' : '   [${flags.join(' | ')}]';
         final txnStr = r.txn != null ? ' | معاملات: ${r.txn}' : '';
-        final sy = (r.ignoredDoc || r.userExcluded) ? null : _sysOf(r);
+        final sy = (r.ignoredDoc || r.userExcluded || r.notToday) ? null : _sysOf(r);
         final sysTxt = sy != null
             ? ' | السيستم: ${sy.amount == null ? '؟' : _fmtMoney(sy.amount!)}'
             : '';
@@ -16333,6 +16475,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             }
             for (final sy in sysReads) {
               final ln = _sysLiteLine(sy);
+              if (ln == null) continue;
               logScan(
                 tab: 'home',
                 title: ln,
@@ -16428,10 +16571,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : findWhatsAppImageDirs();
     if (manualPaths != null) dirs.clear();
 
-    final now = DateTime.now();
-    final cutoff = days < 0
-        ? DateTime(2000)
-        : DateTime(now.year, now.month, now.day).subtract(Duration(days: days));
     final todo = <File>[];
     for (final d in dirs) {
       try {
@@ -16446,7 +16585,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (baseName(e.path).startsWith('.') ||
               baseName(e.path).startsWith('dup_'))
             continue;
-          if (fileDate(e).isBefore(cutoff)) continue;
+          if (!downloadedToday(e)) continue; // بوابة التحميل
           todo.add(e);
         }
       } catch (_) {}
@@ -16464,7 +16603,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       try {
         for (final e in Directory(customDir!).listSync().whereType<File>()) {
           final n = baseName(e.path);
-          if (!n.startsWith('.') && n.toLowerCase().endsWith('.pdf'))
+          if (!n.startsWith('.') &&
+              n.toLowerCase().endsWith('.pdf') &&
+              downloadedToday(e))
             cpdfs.add(e);
         }
       } catch (_) {}
@@ -16504,7 +16645,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
       }
       searchDirs.addAll([baseDir, '$root/Download', '$root/Documents']);
-      final pdfs = findTodayAlexPdfs(searchDirs);
+      final pdfs = findTodayAlexPdfs(
+        searchDirs,
+      ).where(downloadedToday).toList(); // بوابة التحميل
       if (pdfs.isNotEmpty) {
         final pages = await extractPdfPages(pdfs.first);
         if (pages.isNotEmpty) {
@@ -17151,7 +17294,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!sysReads.any((x) => x.file == old.file)) sysReads.add(old);
     }
     await saveScanCache();
+    // بوابة المحتوى: اللي تاريخه المقروء مش النهارده يبقى مستبعد تلقائياً
+    // (بره العد والإجمالي والمراجعة والإشعارات، ويرجع بـ «صح ✓»)
+    for (final it in rawReceipts) {
+      applyReceiptNotToday(it);
+    }
     for (final s in sysReads) {
+      applySysNotToday(s);
+    }
+    for (final s in sysReads) {
+      if (s.notToday) continue;
       if (s.tid == null) {
         warnings.add(
           '${s.file}: صورة سيستم (A2R Operations Console) بس مش قادر أقرا رقم الترمنل - هتتربط بالمبلغ لو مطابق لباتش ماكينة واحدة بس، وإلا "راجع الماكينة"',
@@ -17201,7 +17353,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       'file-number': 2,
     };
     final withTid = rawReceipts
-        .where((r) => r.tid != null && !r.userExcluded)
+        .where((r) => r.tid != null && !r.userExcluded && !r.notToday)
         .toList();
     withTid.sort((a, b) {
       final c = (prio[a.how] ?? 3).compareTo(prio[b.how] ?? 3);
@@ -17259,7 +17411,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
 
     for (final r in rawReceipts) {
-      if (r.skip || r.userExcluded || r.tid != null || r.row == null) continue;
+      if (r.skip || r.userExcluded || r.notToday || r.tid != null || r.row == null) continue;
       if (r.conflict &&
           (r.how == 'manual' ||
               r.how == 'terminal' ||
@@ -17295,7 +17447,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // التاريخ الأكثر تكراراً + تحذيرات
     final dateVotes = <String, int>{};
     for (final r in kept) {
-      if (r.date != null) dateVotes[r.date!] = (dateVotes[r.date!] ?? 0) + 1;
+      if (r.date != null && !r.notToday) {
+        dateVotes[r.date!] = (dateVotes[r.date!] ?? 0) + 1;
+      }
     }
     final mainDate = mostCommon(
       dateVotes.keys.expand((k) => List.filled(dateVotes[k]!, k)).toList(),
@@ -17304,6 +17458,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final nowD = DateTime.now();
     final todayStr = '${nowD.day}.${nowD.month}';
     for (final r in kept) {
+      if (r.notToday) continue; // مستبعد: مفيش تحذيرات عنه
       final nm = baseName(r.path);
       if (mainDate != null &&
           r.date != null &&
@@ -17380,7 +17535,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final ext = r.path.split('.').last;
       final sfx = r.suffix != null
           ? '_${r.suffix}'
-          : ((r.dupSuspect || r.userExcluded) ? '_dup${++dupN}' : '');
+          : ((r.dupSuspect || r.userExcluded || r.notToday) ? '_dup${++dupN}' : '');
       final target = '$rawImagesDir/${r.orderNum}$sfx.$ext';
       if (r.path != target) {
         moves.add(r);
@@ -17470,7 +17625,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onPressed: busy
             ? null
             : () async {
-                if (item.ign == 'drop') {
+                if (item.notToday) {
+                  keepNotToday(item);
+                  await rebuildFiles();
+                } else if (item.ign == 'drop') {
                   keepIgnored(item);
                   setState(() {});
                   _saveClosing(force: true);
@@ -17666,7 +17824,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   static bool _isCompactExcluded(ReceiptItem i) =>
-      !i.needsReview && (i.userExcluded || i.ignoredDoc || i.ign == 'drop');
+      !i.needsReview &&
+      (i.userExcluded || i.notToday || i.ignoredDoc || i.ign == 'drop');
 
   // كارت صغير للمستبعد: نفس شكل المستبعد في «إيصالات الدفع» (رمادي، الاسم متشطّب، سطر واحد)
   Widget _compactExcludedCard(
@@ -17681,7 +17840,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : (item.orderNum != null
               ? machineLabel(item.orderNum, item.unitName)
               : (item.unitName ?? 'وحدة غير معروفة'));
-    final why = doc ? 'مستند متجاهل' : 'مستبعد (مكرر)';
+    final why = item.notToday
+        ? '🚫 مستبعد — مش بتاع النهارده${item.date != null ? ' (تاريخه ${item.date})' : ''}'
+        : doc
+        ? 'مستند متجاهل'
+        : 'مستبعد (مكرر)';
     final line = item.amount > 0
         ? '$why • ${item.amount.toStringAsFixed(2)} ج.م'
         : why;
@@ -17732,7 +17895,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
-                  if (item.userExcluded) restoreBtn,
+                  if (item.userExcluded || item.notToday) restoreBtn,
                   menuBtn,
                 ],
               ),
@@ -17782,13 +17945,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _unitHeader(String k, List<ReceiptItem> g, bool review, bool open) {
     final cs = Theme.of(context).colorScheme;
     final counted = g.where(
-      (e) => !e.userExcluded && !e.ignoredDoc && e.ign != 'drop' && e.amount > 0,
+      (e) =>
+          !e.userExcluded &&
+          !e.notToday &&
+          !e.ignoredDoc &&
+          e.ign != 'drop' &&
+          e.amount > 0,
     );
     final sum = counted.fold<double>(0, (a, e) => a + e.amount);
     final allOk = !review &&
         g.every(
           (e) =>
               e.userExcluded ||
+              e.notToday ||
               e.ignoredDoc ||
               e.ign == 'drop' ||
               (e.tid != null && e.amount > 0),
@@ -22234,6 +22403,7 @@ String? _sysReviewMsg(SysTotal s) =>
         : null);
 
 bool _sysNeedsReview(SysTotal s) {
+  if (s.notToday) return false;
   if (s.tid == null || s.amount == null) return true;
   // أعداد متناقضة = مشكلة رقمية: علامة "راجعته" مبتشيلهاش
   if (s.manualTotal == null && s.txnAll != null && s.txn == null) return true;
@@ -22292,6 +22462,7 @@ List<String> reconcileSysTids(
   };
   for (final s in sys) {
     s.review = null;
+    if (s.notToday) continue; // مستبعدة: بره المقارنة خالص
     if (s.manual) continue;
     // v96: الترمنل اللي اتحدد بالمبلغ في مرة قبل كده بيتحسب من جديد (لو الباتشات اتغيرت)
     if (s.tidByAmt) {
@@ -22491,6 +22662,8 @@ class MResult {
   bool cntOk = true;
   int verdict =
       0; // 0 = لسه ما اتراجعش، 1 = صح (يفضل مع ملفات اليوم)، -1 = غلط (مستبعد)
+  bool notToday = false; // مستبعد تلقائياً: تاريخ المحتوى مش النهارده
+  bool notTodayKeep = false; // انت علّمته صح بإيدك: ما يرجعش مستبعد
   final TextEditingController ctl = TextEditingController();
   MResult(this.pdfName);
 
@@ -22530,6 +22703,10 @@ class MResult {
     'cntOk': cntOk,
     'seqBad': seqBad,
     'verdict': verdict,
+    'nt': notToday,
+    'ntk': notTodayKeep,
+    'dayUsed': dayUsed,
+    'monthUsed': monthUsed,
     'exp': ctl.text,
     'pageCounts': pageCounts.map((k, v) => MapEntry('$k', v)),
     'pageWarn': pageWarn.toList(),
@@ -22559,6 +22736,10 @@ class MResult {
     r.cntOk = j['cntOk'] != false;
     r.seqBad = j['seqBad'] == true;
     r.verdict = (j['verdict'] as num?)?.toInt() ?? 0;
+    r.notToday = j['nt'] == true;
+    r.notTodayKeep = j['ntk'] == true;
+    r.dayUsed = j['dayUsed'] as String?;
+    r.monthUsed = j['monthUsed'] as String?;
     r.ctl.text = (j['exp'] ?? '').toString();
     final pc = j['pageCounts'];
     if (pc is Map) {
@@ -22930,6 +23111,13 @@ class _St {
 }
 
 _St _statusOf(MResult r) {
+  if (r.notToday && r.excluded) {
+    return const _St(
+      'مستبعد — مش بتاع النهارده',
+      'Excluded — not today',
+      Colors.grey,
+    );
+  }
   if (r.excluded) return const _St('مستبعد', 'Excluded', Colors.grey);
   if (r.pending)
     return const _St('لسه ما اتعدّش', 'Not counted yet', Colors.blueGrey);
@@ -22986,6 +23174,16 @@ bool _batchSoft(MResult r) {
 }
 
 String _mSummary(BuildContext c, MResult r) {
+  if (r.notToday && r.excluded) {
+    final d = (r.dayUsed != null && r.monthUsed != null)
+        ? ' (تاريخه ${r.dayUsed}.${r.monthUsed})'
+        : '';
+    return _l(
+      c,
+      '🚫 مستبعد — مش بتاع النهارده$d',
+      '🚫 Excluded — not today$d',
+    );
+  }
   if (r.excluded) return _l(c, 'مستبعد (علامة غلط)', 'Excluded (marked wrong)');
   if (r.pending)
     return _l(
@@ -24619,6 +24817,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
         .where(
           (e) =>
               !e.userExcluded &&
+              !e.notToday &&
               !e.ignoredDoc &&
               e.ign != 'drop' &&
               e.amount > 0,
@@ -24985,14 +25184,6 @@ class _MachinesPageState extends State<MachinesPage>
       final dirs = pdfDir != null
           ? [Directory(pdfDir!)]
           : findWhatsAppDocDirs();
-      final now = DateTime.now();
-      final cutoff = days < 0
-          ? DateTime(2000)
-          : DateTime(
-              now.year,
-              now.month,
-              now.day,
-            ).subtract(Duration(days: days));
       final have = results.map((r) => r.key).toSet();
       var n = 0, size = 0, latest = 0;
       for (final d in dirs) {
@@ -25001,7 +25192,7 @@ class _MachinesPageState extends State<MachinesPage>
           final b = baseName(e.path);
           if (b.startsWith('.')) continue;
           final fd = fileDate(e);
-          if (fd.isBefore(cutoff)) continue;
+          if (!isTodayDate(fd, DateTime.now())) continue; // بوابة التحميل
           var isPdf = b.toLowerCase().trim().endsWith('.pdf');
           if (!isPdf &&
               !b
@@ -25187,7 +25378,7 @@ class _MachinesPageState extends State<MachinesPage>
   }
 
   String? _liteLine(MResult r) {
-    if (r.excluded) return null;
+    if (r.excluded || r.notToday) return null;
     final nm = r.newName ?? r.pdfName;
     final why = <String>[];
     if (r.pending) why.add('لسه ما اتعدّش');
@@ -25611,6 +25802,11 @@ class _MachinesPageState extends State<MachinesPage>
   // صح = يفضل مع ملفات اليوم، غلط = يتشال من الإرسال والعد والفولدر. الضغط تاني بيلغي الاختيار
   void setVerdict(MResult r, int v, {bool toggle = true}) {
     final nv = (toggle && r.verdict == v) ? 0 : v;
+    if (nv > 0 && r.notToday) {
+      // علّمته صح: يرجع محسوب ومش هيستبعد تاني
+      r.notToday = false;
+      r.notTodayKeep = true;
+    }
     final wasExcluded = r.excluded;
     r.verdict = nv;
     final op = r.openPath;
@@ -25707,6 +25903,10 @@ class _MachinesPageState extends State<MachinesPage>
       r.idNotes.add('فشل التسمية: ${e.toString().split('\n').first}');
     }
     r.verdict = 1;
+    if (r.notToday) {
+      r.notToday = false;
+      r.notTodayKeep = true;
+    }
     r.cntNotes.clear();
     r.count = -1; // يتعدّ من جديد
     r.tries = 0;
@@ -26013,8 +26213,6 @@ class _MachinesPageState extends State<MachinesPage>
     });
   }
 
-  DateTime? _oldCutoff; // v105: أول يوم في الفترة (null = كل الأيام)
-  Set<String> _manualPicked = {}; // v105: ملفات اخترتها بإيدك: مبتتشالش لو قديمة
 
   // بيرجّع رسالة لو مفيش حاجة جديدة يفحصها
   Future<String?> _identifyAll(
@@ -26024,12 +26222,8 @@ class _MachinesPageState extends State<MachinesPage>
     final dirs = pdfDir != null ? [Directory(pdfDir!)] : findWhatsAppDocDirs();
     if (manualPaths != null) dirs.clear();
     final now = DateTime.now();
-    final cutoff = days < 0
-        ? DateTime(2000)
-        : DateTime(now.year, now.month, now.day).subtract(Duration(days: days));
+    final cutoff = DateTime(now.year, now.month, now.day);
     final have = results.map((r) => r.key).toSet();
-    _oldCutoff = days < 0 ? null : cutoff;
-    _manualPicked = {...?manualPaths};
     _dbg('DIRS: ${dirs.map((d) => d.path).join(' | ')}');
     final pdfs = <File>[];
     var skipped = 0;
@@ -26042,14 +26236,14 @@ class _MachinesPageState extends State<MachinesPage>
           final fd = fileDate(e);
           var isPdf = n.toLowerCase().trim().endsWith('.pdf');
           if (!isPdf &&
-              !fd.isBefore(cutoff) &&
+              isTodayDate(fd, now) &&
               !n
                   .substring(n.lastIndexOf('.') + 1)
                   .contains(RegExp(r'[A-Za-z0-9]'))) {
             isPdf = _hasPdfHeader(e); // ملفات واتساب DOC-... من غير امتداد
           }
           if (!isPdf) {
-            if (!fd.isBefore(cutoff))
+            if (isTodayDate(fd, now))
               _dbg('SKIP(مش PDF) $n  size=${e.lengthSync()}');
             continue;
           }
@@ -26058,9 +26252,10 @@ class _MachinesPageState extends State<MachinesPage>
             _dbg('SKIP(تقرير التطبيق) $n');
             continue;
           }
-          if (fd.isBefore(cutoff)) {
+          if (!isTodayDate(fd, now)) {
+            // بوابة التحميل: اللي اتحمّل قبل النهارده ما يتفحصش أصلاً
             if (fd.isAfter(cutoff.subtract(const Duration(days: 14)))) {
-              _dbg('SKIP(أقدم من الفترة: $fd) $n');
+              _dbg('SKIP(مش متحمل النهارده: $fd) $n');
             }
             continue;
           }
@@ -26082,6 +26277,11 @@ class _MachinesPageState extends State<MachinesPage>
           ? 'كل الملفات في الفترة دي اتفحصت قبل كده ($skipped ملف).'
           : 'مفيش ملفات PDF في الفترة دي.';
     }
+    // «صح ✓» اللي علّمتها على ملف مش بتاع النهارده بتفضل محفوظة مع إعادة الفحص
+    final keepKeys = <String>{
+      for (final r in results)
+        if (r.notTodayKeep) r.key,
+    };
     // امسح كل النتايج/النسخ القديمة للملفات اللي هنفحصها دلوقتي *قبل* التسمية،
     // علشان أسماء قديمة متعملش تضارب وتطلّع "_2" من غير ما يكون فيه ملف مكرر.
     for (final pf in pdfs) {
@@ -26118,7 +26318,8 @@ class _MachinesPageState extends State<MachinesPage>
       }
       final r = MResult(name)
         ..srcPath = f.path
-        ..size = size;
+        ..size = size
+        ..notTodayKeep = keepKeys.contains('$name:$size');
       setState(() => status = 'تعريف الملفات ${i + 1} / ${pdfs.length}: $name');
       try {
         await _identifyOne(r, f, rec);
@@ -26297,6 +26498,7 @@ class _MachinesPageState extends State<MachinesPage>
       r.cntOk = true;
       r.seqBad = false;
       r.detail = 'للمراجعة (مش معدود)';
+      _applyNotToday(r, id.day, id.month, sb.toString());
       return;
     }
     await _applyName(r, f, tid, id.day, id.month);
@@ -26306,24 +26508,49 @@ class _MachinesPageState extends State<MachinesPage>
         'Terminal ID مش واضح، الوحدة اتحددت من Merchant ID/الاسم جوه الـ PDF، راجع',
       );
     }
-    // v105: ملف قديم (كل تواريخه قبل الفترة): يتشال لوحده من عد النهارده — بيفضل ظاهر، و ✓ ترجّعه
-    final co = _oldCutoff;
-    if (co != null && r.newName != null && !_manualPicked.contains(f.path)) {
-      final od = oldPdfDay(sb.toString(), co, DateTime.now());
-      if (od != null) {
-        final op = r.openPath;
-        try {
-          if (op != null && op != f.path && op.startsWith(destDir)) {
-            File(op).deleteSync();
-          }
-        } catch (_) {}
-        r.verdict = -1;
-        r.idNotes.add(
-          '📅 ملف قديم: تاريخه $od — اتشال من عد النهارده لوحده. لو هو تبع النهارده اضغط «صح ✓»',
-        );
-        _dbg('OLD_PDF ${r.pdfName}: $od');
-      }
+    // بوابة المحتوى: تاريخ الإيصالات المقروء مش النهارده = مستبعد تلقائياً
+    // حتى لو اتحمّل النهارده (بيفضل ظاهر، و«صح ✓» ترجّعه ومش هيستبعد تاني)
+    _applyNotToday(r, id.day, id.month, sb.toString());
+  }
+
+  // استبعاد تلقائي لو تاريخ المحتوى مش النهارده. التاريخ من التعريف،
+  // ولو مش مقروء: كل تواريخ الملف قبل النهارده (تاريخين على الأقل) = قديم.
+  // التاريخ غير المقروء خالص ما بيستبعدش (مراجعة زي ما هي).
+  void _applyNotToday(
+    MResult r,
+    String? day,
+    String? month,
+    String text,
+  ) {
+    if (r.notTodayKeep || r.verdict > 0) return;
+    String? cd =
+        (day != null && month != null) ? '$day.$month' : null;
+    if (cd == null || !contentNotToday(cd)) {
+      final now = DateTime.now();
+      final od = oldPdfDay(
+        text,
+        DateTime(now.year, now.month, now.day),
+        now,
+      );
+      if (od != null) cd = od;
     }
+    if (cd == null || !contentNotToday(cd)) return;
+    final parts = cd.split('.');
+    r.dayUsed = parts[0];
+    r.monthUsed = parts[1];
+    final op = r.openPath;
+    try {
+      if (op != null && op != r.srcPath && op.startsWith(destDir)) {
+        File(op).deleteSync(); // النسخة المتسمية بس، الأصلي ما يتلمسش
+      }
+    } catch (_) {}
+    r.notToday = true;
+    r.verdict = -1;
+    r.idNotes.removeWhere((n) => n.contains('مش بتاع النهارده'));
+    r.idNotes.add(
+      '🚫 مستبعد — مش بتاع النهارده (تاريخه $cd). لو هو تبع النهارده اضغط «صح ✓»',
+    );
+    _dbg('NOT_TODAY ${r.pdfName}: $cd');
   }
 
   // لو ملفين اتعرفوا على نفس الماكينة: الأقوى (أكتر أصوات) يفضل، والتاني ياخد مرشحه التاني لو قراءته واضحة
@@ -26501,6 +26728,10 @@ class _MachinesPageState extends State<MachinesPage>
         r.cntNotes.add(
           'فشل العد: ${e.toString().split('\n').first}. من ⋮ اختار إعادة العد',
         );
+      }
+      // بوابة المحتوى بعد العد: أغلب إيصالات الملف تاريخها مش النهارده = مستبعد
+      if (!r.excluded) {
+        _applyNotToday(r, r.dayUsed, r.monthUsed, '');
       }
       r.tries = 0;
       saveMState(results);
@@ -27044,6 +27275,10 @@ class _MachinesPageState extends State<MachinesPage>
         'العد لقى ماكينة ${terminals[sc.tid]!.orderNum} بس التسمية ماكينة ${r.orderNum}، راجع',
       );
     }
+    if (sc.day != null && sc.month != null) {
+      r.dayUsed = sc.day;
+      r.monthUsed = sc.month;
+    }
     return true;
   }
 
@@ -27179,7 +27414,12 @@ class _MachinesPageState extends State<MachinesPage>
     if (r.newName == null && sc.tid != null) {
       // التعريف السريع فشل: نسمّي من نتيجة العد الكاملة
       await _applyName(r, src, sc.tid, sc.day, sc.month);
-    } else if (sc.tid != null &&
+    }
+    if (sc.day != null && sc.month != null) {
+      r.dayUsed = sc.day;
+      r.monthUsed = sc.month;
+    }
+    if (sc.tid != null &&
         terminals[sc.tid] != null &&
         r.orderNum != null &&
         terminals[sc.tid]!.orderNum != r.orderNum) {
