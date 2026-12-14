@@ -28892,7 +28892,128 @@ DateTime? _updLastCheck;
 bool _updSkipped = false; // «بعدين» = منسألش تاني لحد ما التطبيق يتفتح من جديد
 bool _updDialogOpen = false;
 
-// تلقائي: أول ما التطبيق يفتح، وبعدها مرة كل ~6 ساعات بالكتير وهو مفتوح
+// ── حفظ تحميل التحديث واستكماله ──
+// الملف بينزل باسم فيه رقم البناء في Download (ظاهر في مدير الملفات)،
+// وأثناء التنزيل آخره .part. الحالة بتتحفظ في SharedPreferences، فالخروج
+// والدخول أو وقف النت ما بيضيّعش اللي نزل: الكامل يتعرض «تثبيت» على طول،
+// والناقص «استكمال التحميل X%» وبيكمّل بـ HTTP Range من آخر بايت.
+const String _updStateKey = 'upd_dl_state';
+
+class _UpdSaved {
+  const _UpdSaved(this.info, this.path, this.got, this.complete);
+  final UpdInfo info;
+  final String path; // مسار الملف (.part وهو ناقص، .apk وهو كامل)
+  final int got;
+  final bool complete;
+  double get frac =>
+      info.size > 0 ? (got / info.size).clamp(0.0, 1.0) : 0.0;
+}
+
+String _updFileName(int build) => 'A2R-POS-build$build.apk';
+
+Future<void> _updSaveState(_UpdSaved s) async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(
+      _updStateKey,
+      jsonEncode({
+        'build': s.info.build,
+        'tag': s.info.tag,
+        'label': s.info.label,
+        'url': s.info.apkUrl,
+        'page': s.info.pageUrl,
+        'size': s.info.size,
+        'path': s.path,
+        'got': s.got,
+        'complete': s.complete,
+      }),
+    );
+  } catch (_) {}
+}
+
+Future<void> _updClearState({bool deleteFile = false}) async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    if (deleteFile) {
+      final raw = p.getString(_updStateKey);
+      if (raw != null) {
+        final j = jsonDecode(raw);
+        if (j is Map && j['path'] is String) {
+          try {
+            File(j['path'] as String).deleteSync();
+          } catch (_) {}
+        }
+      }
+    }
+    await p.remove(_updStateKey);
+  } catch (_) {}
+}
+
+// الحالة المحفوظة لو لسه صالحة: أحدث من المتسطّب والملف موجود فعلاً.
+// لو النسخة اتثبتت خلاص أو الملف اتمسح يدويًا، الحالة بتتنضّف.
+Future<_UpdSaved?> _updLoadSaved() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString(_updStateKey);
+    if (raw == null) return null;
+    final j = jsonDecode(raw);
+    if (j is! Map) return null;
+    final build = (j['build'] as num?)?.toInt() ?? 0;
+    final local = updLocalBuild(kAppVersion);
+    if (build <= 0 || (local != null && build <= local)) {
+      await _updClearState(deleteFile: true);
+      return null;
+    }
+    final path = (j['path'] ?? '').toString();
+    final f = File(path);
+    if (path.isEmpty || !f.existsSync()) {
+      await _updClearState();
+      return null;
+    }
+    final size = (j['size'] as num?)?.toInt() ?? 0;
+    final onDisk = f.lengthSync();
+    final complete = j['complete'] == true &&
+        !path.endsWith('.part') &&
+        (size <= 0 || onDisk == size);
+    return _UpdSaved(
+      UpdInfo(
+        build: build,
+        tag: (j['tag'] ?? 'build-$build').toString(),
+        label: (j['label'] ?? 'build $build').toString(),
+        apkUrl: (j['url'] ?? '').toString().isEmpty
+            ? null
+            : (j['url'] as String),
+        pageUrl: (j['page'] ?? '').toString(),
+        size: size,
+      ),
+      path,
+      complete ? onDisk : onDisk,
+      complete,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+// مكان التنزيل: Download العام لو الكتابة نافعة، وإلا فولدر التطبيق، وإلا الكاش.
+Future<String> _updDownloadDir() async {
+  for (final d in ['$root/Download', '$baseDir/updates']) {
+    try {
+      final dir = Directory(d);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final probe = File('$d/.a2r_upd_probe');
+      probe.writeAsStringSync('1');
+      probe.deleteSync();
+      return d;
+    } catch (_) {}
+  }
+  final cache = await _chan.invokeMethod<String>('updCacheDir');
+  if (cache == null || cache.isEmpty) throw 'no dir';
+  return cache;
+}
+
+// تلقائي: أول ما التطبيق يفتح، وبعدها مرة كل ~6 ساعات بالكتير وهو مفتوح.
+// لو في تحميل محفوظ (كامل أو ناقص) بيتعرض حتى لو GitHub مش واصل.
 Future<void> updAutoCheck(BuildContext context) async {
   if (_updSkipped || _updDialogOpen) return;
   if (updLocalBuild(kAppVersion) == null) return;
@@ -28902,22 +29023,44 @@ Future<void> updAutoCheck(BuildContext context) async {
     return;
   }
   _updLastCheck = now;
+  final saved = await _updLoadSaved();
   final info = await updFetchLatest();
-  if (info == null || info.apkUrl == null) return;
-  if (!updIsNewer(kAppVersion, info.tag)) return;
   if (!context.mounted) return;
+  UpdInfo? offer;
+  _UpdSaved? offerSaved;
+  if (info != null && info.apkUrl != null && updIsNewer(kAppVersion, info.tag)) {
+    if (saved != null && saved.info.build > info.build) {
+      offer = saved.info;
+      offerSaved = saved;
+    } else {
+      if (saved != null && saved.info.build < info.build) {
+        await _updClearState(deleteFile: true); // نسخة أحدث: القديمة تتمسح
+      } else {
+        offerSaved = saved;
+      }
+      offer = info;
+    }
+  } else if (saved != null) {
+    offer = saved.info; // مفيش نت: اللي نازل/الناقص يتعرض برضو
+    offerSaved = saved;
+  }
+  if (offer == null) return;
+  final offerInfo = offer;
   // مانقاطعش شغل: لو الفحص الشامل شغال نستنى لحد ما يخلص
   if (chainStep.value != 0) {
     void l() {
       if (chainStep.value != 0) return;
       chainStep.removeListener(l);
-      if (context.mounted && !_updSkipped) _updOffer(context, info);
+      if (context.mounted && !_updSkipped) {
+        _updOffer(context, offerInfo, offerSaved);
+      }
     }
 
     chainStep.addListener(l);
     return;
   }
-  await _updOffer(context, info);
+  if (!context.mounted) return;
+  await _updOffer(context, offerInfo, offerSaved);
 }
 
 // يدوي من قايمة ⋮ «دوّر على تحديث»
@@ -28931,11 +29074,17 @@ Future<void> updManualCheck(BuildContext context) async {
     ),
   );
   _updLastCheck = DateTime.now();
+  final saved = await _updLoadSaved();
   final info = await updFetchLatest();
   if (!context.mounted) return;
   m?.hideCurrentSnackBar();
   final cur = updLocalLabel(kAppVersion);
   if (info == null) {
+    if (saved != null) {
+      _updSkipped = false;
+      await _updOffer(context, saved.info, saved);
+      return;
+    }
     m?.showSnackBar(
       SnackBar(
         content: w.Text(
@@ -28948,6 +29097,11 @@ Future<void> updManualCheck(BuildContext context) async {
     return;
   }
   if (!updIsNewer(kAppVersion, info.tag) || info.apkUrl == null) {
+    if (saved != null && saved.info.build > info.build) {
+      _updSkipped = false;
+      await _updOffer(context, saved.info, saved);
+      return;
+    }
     m?.showSnackBar(
       SnackBar(
         content: w.Text(
@@ -28964,13 +29118,25 @@ Future<void> updManualCheck(BuildContext context) async {
     return;
   }
   _updSkipped = false;
-  await _updOffer(context, info);
+  if (saved != null && saved.info.build < info.build) {
+    await _updClearState(deleteFile: true);
+    if (!context.mounted) return;
+    await _updOffer(context, info, null);
+  } else {
+    await _updOffer(context, info, saved);
+  }
 }
 
-Future<void> _updOffer(BuildContext context, UpdInfo info) async {
+Future<void> _updOffer(
+  BuildContext context,
+  UpdInfo info, [
+  _UpdSaved? saved,
+]) async {
   if (_updDialogOpen) return;
   _updDialogOpen = true;
   final ar = appSettings.isAr;
+  final complete = saved?.complete ?? false;
+  final pct = ((saved?.frac ?? 0) * 100).toStringAsFixed(0);
   bool? go;
   try {
     go = await showDialog<bool>(
@@ -28984,7 +29150,9 @@ Future<void> _updOffer(BuildContext context, UpdInfo info) async {
         content: w.Text(
           ar
               ? 'النسخة اللي عندك ${updLocalLabel(kAppVersion)}.\nبياناتك مش هتتمسح.'
-              : 'Installed: ${updLocalLabel(kAppVersion)}.\nYour data stays.',
+                    '${complete ? '\nالتحديث نازل عندك خلاص، دوس «تثبيت».' : saved != null ? '\nالتحميل وقف عند $pct%، هيكمّل من مكانه.' : ''}'
+              : 'Installed: ${updLocalLabel(kAppVersion)}.\nYour data stays.'
+                    '${complete ? '\nAlready downloaded — tap Install.' : saved != null ? '\nDownload stopped at $pct%, it will resume.' : ''}',
         ),
         actions: [
           TextButton(
@@ -28993,7 +29161,19 @@ Future<void> _updOffer(BuildContext context, UpdInfo info) async {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: w.Text(ar ? 'حدّث' : 'Update'),
+            child: w.Text(
+              ar
+                  ? (complete
+                        ? 'تثبيت'
+                        : saved != null
+                        ? 'استكمال التحميل $pct%'
+                        : 'حدّث')
+                  : (complete
+                        ? 'Install'
+                        : saved != null
+                        ? 'Resume download $pct%'
+                        : 'Update'),
+            ),
           ),
         ],
       ),
@@ -29006,7 +29186,7 @@ Future<void> _updOffer(BuildContext context, UpdInfo info) async {
     return;
   }
   if (!context.mounted) return;
-  await _updDownloadAndInstall(context, info);
+  await _updDownloadAndInstall(context, info, saved);
 }
 
 Future<void> _updOpenInBrowser(UpdInfo info) async {
@@ -29033,9 +29213,64 @@ Future<void> _updWaitResume() {
   );
 }
 
-Future<void> _updDownloadAndInstall(BuildContext context, UpdInfo info) async {
+Future<void> _updInstallFile(
+  BuildContext context,
+  UpdInfo info,
+  String path,
+) async {
   final ar = appSettings.isAr;
-  final progress = ValueNotifier<double>(-1);
+  try {
+    var can = await _chan.invokeMethod<bool>('updCanInstall') ?? true;
+    if (!can) {
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: w.Text(
+              ar
+                  ? 'فعّل «السماح من المصدر ده» وارجع للتطبيق'
+                  : 'Allow installs from this source, then come back',
+            ),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+      await _chan.invokeMethod('updOpenUnknownSources');
+      await _updWaitResume();
+      can = await _chan.invokeMethod<bool>('updCanInstall') ?? true;
+      if (!can) return;
+    }
+    // المثبّت بيشتغل من الكاش بمزوّد الملفات؛ الأصل بيفضل في Download.
+    var installPath = path;
+    try {
+      final cache = await _chan.invokeMethod<String>('updCacheDir');
+      if (cache != null && cache.isNotEmpty && !path.startsWith(cache)) {
+        final dst = File('$cache/a2r_update.apk');
+        await File(path).copy(dst.path);
+        installPath = dst.path;
+      }
+    } catch (_) {}
+    await _chan.invokeMethod('updInstall', {'path': installPath});
+  } catch (_) {
+    await _updOpenInBrowser(info);
+  }
+}
+
+Future<void> _updDownloadAndInstall(
+  BuildContext context,
+  UpdInfo info, [
+  _UpdSaved? saved,
+]) async {
+  final ar = appSettings.isAr;
+  // كامل ونازل: تثبيت على طول من غير أي تنزيل.
+  if (saved != null && saved.complete) {
+    await _updInstallFile(context, info, saved.path);
+    return;
+  }
+  if (info.apkUrl == null) {
+    await _updOpenInBrowser(info);
+    return;
+  }
+  final progress = ValueNotifier<double>(saved?.frac ?? -1);
   var cancelled = false;
   HttpClient? hc;
   final nav = Navigator.of(context);
@@ -29065,48 +29300,155 @@ Future<void> _updDownloadAndInstall(BuildContext context, UpdInfo info) async {
               hc?.close(force: true);
               Navigator.pop(ctx);
             },
-            child: w.Text(ar ? 'إلغاء' : 'Cancel'),
+            child: w.Text(ar ? 'وقف واستكمل بعدين' : 'Pause, resume later'),
           ),
         ],
       ),
     ),
   );
   String? path;
+  var got = 0;
+  var total = info.size;
   try {
-    final dir = await _chan.invokeMethod<String>('updCacheDir');
-    if (dir == null || dir.isEmpty) throw 'no dir';
-    final f = File('$dir/a2r_update.apk');
-    if (f.existsSync()) f.deleteSync();
-    hc = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-    hc.userAgent = 'A2R-POS-updater';
-    final rq = await hc.getUrl(Uri.parse(info.apkUrl!));
-    final rs = await rq.close();
-    if (rs.statusCode != 200) throw 'http ${rs.statusCode}';
-    final total = rs.contentLength > 0 ? rs.contentLength : info.size;
-    final sink = f.openWrite();
-    var got = 0;
-    try {
-      await for (final chunk in rs) {
-        if (cancelled) break;
-        sink.add(chunk);
-        got += chunk.length;
-        if (total > 0) progress.value = (got / total).clamp(0.0, 1.0);
+    final dir = await _updDownloadDir();
+    final part = File('$dir/${_updFileName(info.build)}.part');
+    final done = File('$dir/${_updFileName(info.build)}');
+    if (done.existsSync() && (total <= 0 || done.lengthSync() == total)) {
+      path = done.path;
+      got = done.lengthSync();
+      total = got;
+      await _updSaveState(_UpdSaved(info, path, got, true));
+    } else {
+      if (part.existsSync()) got = part.lengthSync();
+      if (total > 0 && got > total) {
+        part.deleteSync();
+        got = 0;
       }
-    } finally {
-      await sink.close();
+      hc = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+      hc.userAgent = 'A2R-POS-updater';
+      var rq = await hc.getUrl(Uri.parse(info.apkUrl!));
+      if (got > 0) rq.headers.set(HttpHeaders.rangeHeader, 'bytes=$got-');
+      var rs = await rq.close();
+      if (rs.statusCode == 416 && total > 0 && got == total) {
+        await rs.drain<void>();
+      } else {
+        if (rs.statusCode == 200 && got > 0) {
+          got = 0; // السيرفر تجاهل Range: نبدأ الملف ده من الأول
+        } else if (rs.statusCode != 200 && rs.statusCode != 206) {
+          throw 'http ${rs.statusCode}';
+        }
+        if (rs.statusCode == 206) {
+          final cr = rs.headers.value(HttpHeaders.contentRangeHeader) ?? '';
+          final m = RegExp(r'bytes (\d+)-(\d+)/(\d+)').firstMatch(cr);
+          if (m == null || int.parse(m.group(1)!) != got) {
+            await rs.drain<void>();
+            got = 0;
+            rq = await hc.getUrl(Uri.parse(info.apkUrl!));
+            rs = await rq.close();
+            if (rs.statusCode != 200) throw 'http ${rs.statusCode}';
+          } else {
+            total = int.parse(m.group(3)!);
+          }
+        } else if (rs.contentLength > 0) {
+          total = rs.contentLength;
+        }
+        final sink = part.openWrite(
+          mode: got > 0 ? FileMode.append : FileMode.write,
+        );
+        var sinceSave = 0;
+        try {
+          await for (final chunk in rs) {
+            if (cancelled) break;
+            sink.add(chunk);
+            got += chunk.length;
+            sinceSave += chunk.length;
+            if (total > 0) progress.value = (got / total).clamp(0.0, 1.0);
+            if (sinceSave >= 256 * 1024) {
+              sinceSave = 0;
+              await sink.flush();
+              await _updSaveState(
+                _UpdSaved(
+                  UpdInfo(
+                    build: info.build,
+                    tag: info.tag,
+                    label: info.label,
+                    apkUrl: info.apkUrl,
+                    pageUrl: info.pageUrl,
+                    size: total,
+                  ),
+                  part.path,
+                  got,
+                  false,
+                ),
+              );
+            }
+          }
+        } finally {
+          await sink.close();
+        }
+      }
+      if (cancelled) {
+        await _updSaveState(
+          _UpdSaved(
+            UpdInfo(
+              build: info.build,
+              tag: info.tag,
+              label: info.label,
+              apkUrl: info.apkUrl,
+              pageUrl: info.pageUrl,
+              size: total,
+            ),
+            part.path,
+            got,
+            false,
+          ),
+        );
+        return;
+      }
+      if (total > 0 && got != total) {
+        await _updSaveState(
+          _UpdSaved(
+            UpdInfo(
+              build: info.build,
+              tag: info.tag,
+              label: info.label,
+              apkUrl: info.apkUrl,
+              pageUrl: info.pageUrl,
+              size: total,
+            ),
+            part.path,
+            got,
+            false,
+          ),
+        );
+        throw 'size';
+      }
+      if (done.existsSync()) done.deleteSync();
+      part.renameSync(done.path);
+      path = done.path;
+      await _updSaveState(
+        _UpdSaved(
+          UpdInfo(
+            build: info.build,
+            tag: info.tag,
+            label: info.label,
+            apkUrl: info.apkUrl,
+            pageUrl: info.pageUrl,
+            size: total > 0 ? total : got,
+          ),
+          path,
+          got,
+          true,
+        ),
+      );
     }
-    if (cancelled) {
-      try {
-        f.deleteSync();
-      } catch (_) {}
-      return;
-    }
-    if (total > 0 && got != total) throw 'size';
-    final raf = f.openSync();
+    final raf = File(path).openSync();
     final head = raf.readSync(2);
     raf.closeSync();
-    if (head.length < 2 || head[0] != 0x50 || head[1] != 0x4B) throw 'not apk';
-    path = f.path;
+    if (head.length < 2 || head[0] != 0x50 || head[1] != 0x4B) {
+      await _updClearState(deleteFile: true);
+      throw 'not apk';
+    }
   } catch (_) {
     path = null;
   } finally {
@@ -29115,8 +29457,20 @@ Future<void> _updDownloadAndInstall(BuildContext context, UpdInfo info) async {
   }
   if (cancelled) return;
   if (path == null) {
-    // التنزيل فشل (نت / TLS قديم) → نفتح لينك التنزيل في المتصفح
     final m = context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
+    if (got > 0 && total > 0) {
+      // نزل جزء: اللي نزل محفوظ، الاستكمال من مكانه — مش متصفح.
+      m?.showSnackBar(
+        SnackBar(
+          content: w.Text(
+            ar
+                ? 'التحميل وقف عند ${(got / total * 100).toStringAsFixed(0)}% — دوس «دوّر على تحديث» وهيكمّل من مكانه'
+                : 'Download stopped at ${(got / total * 100).toStringAsFixed(0)}% — it will resume where it stopped',
+          ),
+        ),
+      );
+      return;
+    }
     m?.showSnackBar(
       SnackBar(
         content: w.Text(
@@ -29129,28 +29483,6 @@ Future<void> _updDownloadAndInstall(BuildContext context, UpdInfo info) async {
     await _updOpenInBrowser(info);
     return;
   }
-  try {
-    var can = await _chan.invokeMethod<bool>('updCanInstall') ?? true;
-    if (!can) {
-      if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: w.Text(
-              ar
-                  ? 'فعّل «السماح من المصدر ده» وارجع للتطبيق'
-                  : 'Allow installs from this source, then come back',
-            ),
-            duration: const Duration(seconds: 6),
-          ),
-        );
-      }
-      await _chan.invokeMethod('updOpenUnknownSources');
-      await _updWaitResume();
-      can = await _chan.invokeMethod<bool>('updCanInstall') ?? true;
-      if (!can) return;
-    }
-    await _chan.invokeMethod('updInstall', {'path': path});
-  } catch (_) {
-    await _updOpenInBrowser(info);
-  }
+  if (!context.mounted) return;
+  await _updInstallFile(context, info, path);
 }
