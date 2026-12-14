@@ -25191,7 +25191,16 @@ class _MachinesPageState extends State<MachinesPage>
     final nm = r.newName ?? r.pdfName;
     final why = <String>[];
     if (r.pending) why.add('لسه ما اتعدّش');
-    if (!r.ok) why.addAll(r.notes.take(2));
+    // تنبيه «نفس الماكينة اتعرفت كمان في ملف تاني» ملغي (أحمد 2026-12-14):
+    // العلامة بتفضل جوه التطبيق للمراجعة، بس ما بتطلعش في الإشعار أبداً.
+    final notes = r.notes
+        .where(
+          (n) =>
+              !n.startsWith('نفس الماكينة') &&
+              !n.startsWith('الـ PDF اتعرّف على نفس ماكينة ملف تاني'),
+        )
+        .toList();
+    if (!r.ok) why.addAll(notes.take(2));
     final d = _batchDiff(r);
     if (d != null && d != 0) {
       why.add(
@@ -25201,7 +25210,9 @@ class _MachinesPageState extends State<MachinesPage>
       );
     }
     if (r.softWarn && why.isEmpty) why.add('فرق بسيط عن المتوقع - راجعه');
-    if (!r.ok && why.isEmpty)
+    // لو السبب الوحيد لعدم السلامة هو علامة نفس الماكينة الملغية من الإشعار،
+    // السطر يطلع سليم ✅ من غير «محتاج مراجعة».
+    if (!r.ok && why.isEmpty && (r.seqBad || notes.isNotEmpty || !r.cntOk))
       why.add(r.seqBad ? 'العدد مختلف عن تسلسل الإيصالات' : 'محتاج مراجعة');
     final cnt = r.count >= 0 ? '${r.count} إيصال' : '';
     if (why.isEmpty) return '✅ $nm: $cnt';
