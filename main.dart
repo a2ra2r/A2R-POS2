@@ -135,6 +135,11 @@ bool downloadedToday(File f, [DateTime? now]) {
 
 // date بصيغة يوم.شهر زي ما القراءة بتطلعها. null/مش مفهومة = مش مستبعد (مراجعة زي ما هي).
 // قراءة ناقصة رقم من يوم النهارده (1 بدل 14) مش استبعاد: دي غلطة OCR معروفة.
+String todayStamp([DateTime? now]) {
+  final n = now ?? DateTime.now();
+  return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+}
+
 bool contentNotToday(String? date, [DateTime? now]) {
   if (date == null) return false;
   final parts = date.trim().split('.');
@@ -1386,6 +1391,104 @@ class _RootPageState extends State<RootPage> {
   int tab = 0;
 
   AppLifecycleListener? _lcl;
+  bool _newDayAskedThisLaunch = false;
+
+  // بداية يوم جديد (تاريخ جديد، أي ساعة): أول فتح/رجوع للبرنامج يطلع اختيار
+  // مسح كاش وملفات امبارح، بموافقة أحمد بس. مش مربوط بنص الليل.
+  // «لا» = نسأل تاني الفتح الجاي (مش بنسجّل اليوم).
+  Future<void> _maybeNewDayCleanup() async {
+    if (_newDayAskedThisLaunch || !mounted) return;
+    final cfg = _readCfg();
+    final last = cfg['lastOpenDay'] as String?;
+    if (last == todayStamp()) return;
+    await loadScanCache();
+    final items = _newDayCandidates();
+    final hasCache = _scanCache.isNotEmpty;
+    if (!newDayShouldAsk(last, DateTime.now(), items.isNotEmpty || hasCache)) {
+      cfg['lastOpenDay'] = todayStamp();
+      _writeCfg(cfg);
+      return;
+    }
+    // ما نسألش ولا نمسح وفحص شغال: نستنى يخلص
+    for (var i = 0; i < 120 && mounted; i++) {
+      if (!homeBusyG && !machBusyG && !quickBusyG) break;
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+    if (!mounted || homeBusyG || machBusyG || quickBusyG) return;
+    _newDayAskedThisLaunch = true;
+    final ar = AppSettings.of(context).isAr;
+    final cacheN = items.where((e) => e.cache).length;
+    final fileN = items.length - cacheN;
+    var bytes = 0;
+    for (final e in items) {
+      try {
+        bytes += e.file.lengthSync();
+      } catch (_) {}
+    }
+    final mb = (bytes / 1048576).toStringAsFixed(1);
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: w.Text(ar ? 'يوم جديد 🌅' : 'New day 🌅'),
+        content: w.Text(
+          ar
+              ? 'بداية يوم جديد 🌅\nأمسح كاش وملفات امبارح؟\n\n'
+                    '• ملفات فحص امبارح: $fileN ملف\n'
+                    '• ملفات كاش مؤقتة: $cacheN${hasCache ? ' + كاش القراءة' : ''}\n'
+                    '• الحجم الكلي: $mb ميجا\n\n'
+                    'مش هيتمس: ملفات النهارده، وملفات واتساب الأصلية، '
+                    'وقرارات صح/غلط والتصحيحات المحفوظة.\n'
+                    'لو قلت لا، هسألك تاني الفتح الجاي.'
+              : 'Start of a new day 🌅\nClear yesterday cache and files?\n\n'
+                    '• Yesterday scan files: $fileN\n'
+                    '• Temporary cache files: $cacheN${hasCache ? ' + reading cache' : ''}\n'
+                    '• Total size: $mb MB\n\n'
+                    'Not touched: today files, original WhatsApp files, '
+                    'and saved صح/غلط decisions and corrections.\n'
+                    'If you say no, I will ask again next launch.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: w.Text(ar ? 'لا' : 'No'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: w.Text(ar ? 'موافق، امسح' : 'Yes, clear'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return; // لا: نسأل الفتح الجاي
+    if (homeBusyG || machBusyG || quickBusyG) return;
+    var deleted = 0;
+    var freed = 0;
+    for (final e in items) {
+      try {
+        if (!isBeforeTodayFile(e.file, DateTime.now())) continue;
+        freed += e.file.lengthSync();
+        e.file.deleteSync();
+        deleted++;
+      } catch (_) {}
+    }
+    await clearScanCache();
+    imageCache.clear();
+    imageCache.clearLiveImages();
+    final cfg2 = _readCfg();
+    cfg2['lastOpenDay'] = todayStamp();
+    _writeCfg(cfg2);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: w.Text(
+          ar
+              ? 'تم مسح $deleted ملف من امبارح (${(freed / 1048576).toStringAsFixed(1)} ميجا) 🧹'
+              : 'Cleared $deleted yesterday files (${(freed / 1048576).toStringAsFixed(1)} MB) 🧹',
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -1394,13 +1497,15 @@ class _RootPageState extends State<RootPage> {
     openReqG.addListener(_onOpenReq);
     _chan.setMethodCallHandler(_onNative);
     _lcl = AppLifecycleListener(
-      onResume: () {
+      onResume: () async {
         _pullOpen();
+        await _maybeNewDayCleanup();
         if (mounted) updAutoCheck(context);
       },
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       _pullOpen();
+      await _maybeNewDayCleanup();
       if (mounted) updAutoCheck(context);
     });
   }
@@ -1842,7 +1947,7 @@ class SysTotal {
   List<double> cands; // احتمالات المبالغ المقروءة من الصورة
   bool manual; // اتعدّلت يدوياً؟
   bool notToday = false; // مستبعدة تلقائياً: تاريخ المحتوى مش النهارده
-  bool notTodayKeep = false; // انت علّمتها صح بإيدك: ما ترجعش مستبعدة
+  String? notTodayKeepDay; // يوم ما علّمتها صح بإيدك: التأكيد صالح لليوم ده بس
   // مش بيتحفظوا: بيتحسبوا من جديد كل مرة من مقارنة المبلغ بالباتشات
   String? review; // سبب "راجع الماكينة" (ترمنل قريب من ماكينة تانية والمبلغ مش مطابق)
   String? tidFixFrom; // الترمنل اللي اتقرا قبل ما يتصحح بالمبلغ (زي 0 اتقرت 1 في آخر رقم)
@@ -1883,7 +1988,7 @@ class SysTotal {
     'cands': cands,
     'man': manual,
     'nt': notToday,
-    'ntk': notTodayKeep,
+    if (notTodayKeepDay != null) 'ntk': notTodayKeepDay,
     if (unitCode != null) 'uc': unitCode,
     if (stripTid != null) 'st': stripTid,
     if (paperTid != null) 'pt': paperTid,
@@ -1908,7 +2013,7 @@ class SysTotal {
     paperTid: m['pt'] as String?,
   )..srcKey = m['sk'] as String?
     ..notToday = m['nt'] == true
-    ..notTodayKeep = m['ntk'] == true;
+    ..notTodayKeepDay = m['ntk'] is String ? m['ntk'] as String : null;
 }
 
 // حساب مسافة التعديل (تبديل/حذف/إضافة) لمعالجة مؤشر الماوس فوق الرقم
@@ -3371,6 +3476,97 @@ Future<void> wipeEverything(BuildContext context) async {
       ),
     ),
   );
+}
+
+// ───────── مسح يوم جديد (بموافقة أحمد بس) ─────────
+// ملف قبل النهارده: الأقدم من تاريخ اسمه (واتساب) ووقت تعديله قبل أول النهارده.
+// ملفات النهارده ما بتتلمسش أبداً، وقرارات صح/غلط والتصحيحات بره المسح.
+bool isBeforeTodayFile(File f, DateTime now) {
+  try {
+    final mt = f.lastModifiedSync();
+    final fd = fileDate(f);
+    final eff = fd.isBefore(mt) ? fd : mt;
+    return eff.isBefore(DateTime(now.year, now.month, now.day));
+  } catch (_) {
+    return false;
+  }
+}
+
+bool newDayShouldAsk(String? lastOpenDay, DateTime now, bool hasCandidates) =>
+    hasCandidates && lastOpenDay != todayStamp(now);
+
+class _NewDayItem {
+  final File file;
+  final bool cache;
+  const _NewDayItem(this.file, this.cache);
+}
+
+List<_NewDayItem> _newDayCandidates([DateTime? now]) {
+  final n = now ?? DateTime.now();
+  final out = <_NewDayItem>[];
+  final seen = <String>{};
+  void add(File f, bool cache) {
+    if (!seen.add(f.path)) return;
+    if (isBeforeTodayFile(f, n)) out.add(_NewDayItem(f, cache));
+  }
+
+  void addDir(String path, bool cache, {bool Function(File)? only}) {
+    try {
+      final d = Directory(path);
+      if (!d.existsSync()) return;
+      for (final e in d.listSync(recursive: true, followLinks: false)) {
+        if (e is File && (only == null || only(e))) add(e, cache);
+      }
+    } catch (_) {}
+  }
+
+  bool appOut(File f) {
+    final name = baseName(f.path);
+    final l = name.toLowerCase();
+    return name == 'review_report.txt' ||
+        name == 'ocr_debug.txt' ||
+        ((l.endsWith('.xlsx') || l.endsWith('.pdf')) &&
+            _normAr(name).contains('اسكندري'));
+  }
+
+  // كاش ومؤقتات التطبيق بس
+  addDir(tmpDir, true);
+  addDir(mTmpDir, true);
+  addDir('$baseDir/.scans', true);
+  addDir('$baseDir/.manual_scans', true);
+  addDir(Directory.systemTemp.path, true);
+  // ملفات فحص امبارح في فولدرات التطبيق
+  addDir(rawImagesDir, false);
+  addDir(defaultMDest, false);
+  final protectedDirs = <String>{
+    root,
+    baseDir,
+    '$root/Download',
+    '$root/Documents',
+    '$root/DCIM',
+    '$root/Pictures',
+  };
+  for (final dir in {outputDir, defaultOutputDir}) {
+    addDir(dir, false, only: protectedDirs.contains(dir) ? appOut : null);
+  }
+  // نسخ الدفع المتسمية لو فولدرها مخصص
+  try {
+    final dest = loadMOut();
+    if (dest != defaultMDest && !protectedDirs.contains(dest)) {
+      for (final r in loadMState()) {
+        final p = r.openPath;
+        if (r.newName != null && p != null && p != r.srcPath &&
+            p.startsWith(dest)) {
+          final f = File(p);
+          if (f.existsSync()) add(f, false);
+          r.ctl.dispose();
+        }
+      }
+    }
+  } catch (_) {}
+  final dbg = File('$baseDir/id_debug.txt');
+  if (dbg.existsSync()) add(dbg, true);
+  return out;
 }
 
 final ValueNotifier<int> sharedDays = ValueNotifier<int>(
@@ -10843,6 +11039,7 @@ class ReceiptItem {
   bool dupSuspect; // مشكوك إنه مكرر: بيدخل المراجعة ومش بيتحسب لحد ما تقرر
   bool userExcluded; // انت استبعدته في المراجعة
   bool notToday = false; // مستبعد تلقائياً: تاريخ المحتوى مش النهارده
+  String? notTodayKeepDay; // يوم تأكيد «صح»: صالح لليوم ده بس
   String? dupDecision; // 'keep' | 'drop' (قرارك بيتحفظ للمرة الجاية)
   int? dupOf; // رقم الماكينة اللي شبهه
   String? unusual; // إجمالي بعيد عن المعتاد (للمراجعة)
@@ -10908,6 +11105,7 @@ class ReceiptItem {
     'dup': dupSuspect,
     'ux': userExcluded,
     'nt': notToday,
+    if (notTodayKeepDay != null) 'ntk': notTodayKeepDay,
     'dd': dupDecision,
     'dof': dupOf,
     'unu': unusual,
@@ -10958,6 +11156,7 @@ class ReceiptItem {
     it.dateMain = m['dmain'] as String?;
     it.dateFix = m['dfix'] as String?;
     it.notToday = m['nt'] == true;
+    it.notTodayKeepDay = m['ntk'] is String ? m['ntk'] as String : null;
     it.txn = (m['txn'] as num?)?.toInt();
     it.cands = ((m['cands'] as List?) ?? const [])
         .map((e) => (e as num).toDouble())
@@ -10979,20 +11178,22 @@ class ReceiptItem {
           how == 'manual' ||
           how == 'extra-batch');
 
+  // المستبعد بإيدك قراره اتاخد: مش «محتاج مراجعة» مهما كان عليه علامات تانية
+  // (BATCH CLOSED ناقص/مكرر...)، فبيصغر لكارت صغير وبيطلع من عدّ المراجعة.
   bool get needsReview =>
       !notToday &&
+      !userExcluded &&
       (ignoredDoc ||
-      dupSuspect ||
-      dateOdd ||
-      reprintSummary ||
-      missingBatchClosed ||
-      (!userExcluded &&
-          (amount <= 0 ||
-              row == null ||
-              !ok ||
-              alt != null ||
-              unusual != null ||
-              weakId)));
+          dupSuspect ||
+          dateOdd ||
+          reprintSummary ||
+          missingBatchClosed ||
+          amount <= 0 ||
+          row == null ||
+          !ok ||
+          alt != null ||
+          unusual != null ||
+          weakId);
 }
 
 // ───────────────────── نتايج قايمة التقفيل (بتفضل محفوظة حتى لو قفلت التطبيق) ─────────────────────
@@ -11493,6 +11694,7 @@ void saveFix(ReceiptItem item) {
       if (item.dupDecision != null) 'dup': item.dupDecision,
       if (item.ign != null) 'ign': item.ign,
       if (item.dateFix != null) 'date': item.dateFix,
+      if (item.notTodayKeepDay != null) 'ntk': item.notTodayKeepDay,
       'rep': item.reprintSummary,
       'nobc': item.missingBatchClosed,
       'ux': item.userExcluded, // v107: «غلط»/«صح» اليدوي بيفضل محفوظ مع كل إعادة فحص
@@ -11543,8 +11745,9 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
     if (fd is String) {
       item.date = fd;
       item.dateFix = fd;
-      item.notToday = false; // انت أكدت التاريخ بإيدك: مش مستبعد
     }
+    // تأكيد «صح» بتاع يوم فات ما يخليش بيانات امبارح تتحسب النهارده
+    if (fx['ntk'] is String) item.notTodayKeepDay = fx['ntk'] as String;
     if (fx['rep'] == true || fx['rep'] == false)
       item.reprintSummary = fx['rep'];
     if (fx['nobc'] == true || fx['nobc'] == false)
@@ -11571,7 +11774,7 @@ void saveSysFix(SysTotal value) {
       'ta': value.txnAll,
       'cnt': true,
       if (value.reviewedMsg != null) 'rv': value.reviewedMsg,
-      if (value.notTodayKeep) 'ntk': true,
+      if (value.notTodayKeepDay != null) 'ntk': value.notTodayKeepDay,
       if (value.manualTotal != null) 'mt': value.manualTotal,
     };
     m['sys:${value.file}'] = record;
@@ -11599,7 +11802,7 @@ void applySysFix(SysTotal s) {
     s.manual = true;
   }
   if (fx['rv'] is String) s.reviewedMsg = fx['rv'] as String;
-  if (fx['ntk'] == true) s.notTodayKeep = true;
+  if (fx['ntk'] is String) s.notTodayKeepDay = fx['ntk'] as String;
   if (fx['mt'] is num) s.manualTotal = (fx['mt'] as num).toInt();
   if (fx['cnt'] == true) {
     final stx = (fx['tx'] as num?)?.toInt();
@@ -11615,7 +11818,7 @@ void applySysFix(SysTotal s) {
 // علّمته صح: يرجع محسوب ومش هيستبعد تاني (تاريخه اتأكد بإيدك)
 void keepNotToday(ReceiptItem it) {
   it.notToday = false;
-  it.dateFix = it.date;
+  it.notTodayKeepDay = todayStamp(); // التأكيد لفحص النهارده بس
   it.dateOdd = false;
   it.dateMain = null;
   saveFix(it);
@@ -11671,7 +11874,8 @@ void keepAsExtraBatch(ReceiptItem it, List<ReceiptItem> all) {
 // بوابة المحتوى للباتش: تاريخه المقروء مش النهارده = مستبعد تلقائياً،
 // إلا لو انت أكدت تاريخه/علّمته صح قبل كده (dateFix).
 bool applyReceiptNotToday(ReceiptItem it) {
-  final nt = it.dateFix == null && contentNotToday(it.date);
+  final nt =
+      it.notTodayKeepDay != todayStamp() && contentNotToday(it.date);
   if (nt == it.notToday) return false;
   it.notToday = nt;
   if (nt) {
@@ -11683,7 +11887,7 @@ bool applyReceiptNotToday(ReceiptItem it) {
 
 // بوابة المحتوى لصورة السيستم (إلا لو علّمتها صح قبل كده)
 bool applySysNotToday(SysTotal s) {
-  final nt = !s.notTodayKeep && contentNotToday(s.date);
+  final nt = s.notTodayKeepDay != todayStamp() && contentNotToday(s.date);
   if (nt == s.notToday) return false;
   s.notToday = nt;
   if (nt) s.review = null;
@@ -13278,6 +13482,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (processedItems.isNotEmpty || sysReads.isNotEmpty) return;
       final m = loadClosingState();
       if (m == null) return;
+      // نتيجة فحص يوم فات ما ترجعش في فحص النهارده: امبارح يختفي زي ملفات الدفع
+      // (الملفات نفسها على الجهاز ما بتتمسش، واختيارها يدوياً يرجّعها).
+      final ts = (m['ts'] as num?)?.toInt();
+      if (ts != null &&
+          !isTodayDate(
+            DateTime.fromMillisecondsSinceEpoch(ts),
+            DateTime.now(),
+          )) {
+        return;
+      }
       final its = <ReceiptItem>[];
       for (final e in (m['items'] as List? ?? const [])) {
         if (e is! Map) continue;
@@ -13285,6 +13499,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (it.path.isEmpty || !File(it.path).existsSync()) continue;
         applyReceiptFix(it, loadFixes(), it.key);
         applyReceiptNotToday(it);
+        if (it.notToday) continue; // بيانات امبارح ما تظهرش في النهارده
         its.add(it);
       }
       final sys = <SysTotal>[
@@ -13295,6 +13510,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         applySysFix(s);
         applySysNotToday(s);
       }
+      sys.removeWhere((s) => s.notToday);
       if (its.isEmpty && sys.isEmpty) return;
       processedItems.addAll(its);
       sysReads.addAll(sys);
@@ -15070,25 +15286,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _sysCard(SysTotal s) {
     if (s.notToday) {
+      // كارت صغير زي ملف الدفع المستبعد: سطرين بالكتير و«صح ✓» للرجوع
+      final cs = Theme.of(context).colorScheme;
       return Card(
         margin: const EdgeInsets.symmetric(vertical: 2),
+        clipBehavior: Clip.antiAlias,
         color: _tintBg(context, Colors.grey, strong: true),
-        child: ListTile(
-          dense: true,
-          leading: const Icon(Icons.event_busy, color: Colors.grey),
-          title: w.Text(
-            '🚫 مستبعد — مش بتاع النهارده${s.date != null ? ' (تاريخه ${s.date})' : ''}',
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              decoration: TextDecoration.lineThrough,
+        child: Container(
+          decoration: const BoxDecoration(
+            border: BorderDirectional(
+              start: BorderSide(color: Colors.grey, width: 4),
             ),
           ),
-          subtitle: w.Text(s.file),
-          trailing: TextButton(
-            onPressed: busy ? null : () => _sysConfirm(s),
-            child: const Text('صح ✓'),
+          child: InkWell(
+            onTap: () => editSysTotal(s),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 5, 4, 5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        w.Text(
+                          s.file,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: kFsMd,
+                            decoration: TextDecoration.lineThrough,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        w.Text(
+                          '🚫 مستبعد — مش بتاع النهارده${s.date != null ? ' (تاريخه ${s.date})' : ''}'
+                          '${s.amount != null ? ' • ${_fmtMoney(s.amount!)} ج.م' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: kFsSm,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : () => _sysConfirm(s),
+                    child: const Text('صح ✓'),
+                  ),
+                ],
+              ),
+            ),
           ),
-          onTap: () => editSysTotal(s),
         ),
       );
     }
@@ -15701,7 +15953,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (s.notToday) {
       // علّمتها صح: ترجع محسوبة ومش هتستبعد تاني
       s.notToday = false;
-      s.notTodayKeep = true;
+      s.notTodayKeepDay = todayStamp();
       saveSysFix(s);
       _publishClosing(processedItems, sysReads);
       _saveClosing(force: true);
@@ -17302,6 +17554,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     for (final s in sysReads) {
       applySysNotToday(s);
     }
+    if (manualPaths == null) {
+      // فحص النهارده: بيانات امبارح تختفي من العرض والعدّ زي ملفات الدفع
+      // (مش بتتمسح من الجهاز، واختيار الصورة يدوياً يرجّعها كارت صغير).
+      rawReceipts.removeWhere((it) => it.notToday);
+      ignoredItems.removeWhere((it) {
+        applyReceiptNotToday(it);
+        return it.notToday;
+      });
+      sysReads.removeWhere((s) => s.notToday);
+      processedItems.removeWhere((it) => it.notToday);
+    }
     for (final s in sysReads) {
       if (s.notToday) continue;
       if (s.tid == null) {
@@ -17823,9 +18086,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  // المستبعد دايماً كارت صغير زي ملف الدفع المستبعد، حتى لو عليه BATCH CLOSED
+  // ناقص أو علامة مكرر. المتجاهل اللي لسه ما قررتش فيه يفضل كبير للمراجعة.
   static bool _isCompactExcluded(ReceiptItem i) =>
-      !i.needsReview &&
-      (i.userExcluded || i.notToday || i.ignoredDoc || i.ign == 'drop');
+      i.userExcluded || i.notToday || i.ign == 'drop';
 
   // كارت صغير للمستبعد: نفس شكل المستبعد في «إيصالات الدفع» (رمادي، الاسم متشطّب، سطر واحد)
   Widget _compactExcludedCard(
@@ -17845,9 +18109,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : doc
         ? 'مستند متجاهل'
         : 'مستبعد (مكرر)';
-    final line = item.amount > 0
-        ? '$why • ${item.amount.toStringAsFixed(2)} ج.م'
-        : why;
+    final line =
+        '$why${item.missingBatchClosed ? ' • BATCH CLOSED ناقص' : ''}'
+        '${item.amount > 0 ? ' • ${item.amount.toStringAsFixed(2)} ج.م' : ''}';
     return _swipeWrap(
       item,
       Card(
@@ -22663,7 +22927,7 @@ class MResult {
   int verdict =
       0; // 0 = لسه ما اتراجعش، 1 = صح (يفضل مع ملفات اليوم)، -1 = غلط (مستبعد)
   bool notToday = false; // مستبعد تلقائياً: تاريخ المحتوى مش النهارده
-  bool notTodayKeep = false; // انت علّمته صح بإيدك: ما يرجعش مستبعد
+  String? notTodayKeepDay; // يوم تأكيد «صح»: صالح لليوم ده بس
   final TextEditingController ctl = TextEditingController();
   MResult(this.pdfName);
 
@@ -22704,7 +22968,7 @@ class MResult {
     'seqBad': seqBad,
     'verdict': verdict,
     'nt': notToday,
-    'ntk': notTodayKeep,
+    if (notTodayKeepDay != null) 'ntk': notTodayKeepDay,
     'dayUsed': dayUsed,
     'monthUsed': monthUsed,
     'exp': ctl.text,
@@ -22737,7 +23001,7 @@ class MResult {
     r.seqBad = j['seqBad'] == true;
     r.verdict = (j['verdict'] as num?)?.toInt() ?? 0;
     r.notToday = j['nt'] == true;
-    r.notTodayKeep = j['ntk'] == true;
+    r.notTodayKeepDay = j['ntk'] is String ? j['ntk'] as String : null;
     r.dayUsed = j['dayUsed'] as String?;
     r.monthUsed = j['monthUsed'] as String?;
     r.ctl.text = (j['exp'] ?? '').toString();
@@ -25513,7 +25777,21 @@ class _MachinesPageState extends State<MachinesPage>
     wipeSignal.addListener(_onWipe);
     settingsResetSignal.addListener(_onSettingsReset);
     closingTxn.addListener(_onClosing);
-    results.addAll(loadMState());
+    // نتايج امبارح ما تظهرش النهارده (قرارات صح/غلط بتفضل محفوظة في الملف
+    // وبتترجع لو نفس الملف اتفحص تاني، اختيار يدوي أو تحميل النهارده)
+    results.addAll(
+      loadMState().where((r) {
+        final src = File(r.srcPath);
+        if (r.srcPath.isNotEmpty && src.existsSync()) {
+          return downloadedToday(src);
+        }
+        final open = r.openPath;
+        if (open != null && open.isNotEmpty && File(open).existsSync()) {
+          return downloadedToday(File(open));
+        }
+        return false;
+      }),
+    );
     results.sort(_cmpM);
     final pend = results.where((r) => r.pending).length;
     if (results.isNotEmpty) {
@@ -25805,7 +26083,7 @@ class _MachinesPageState extends State<MachinesPage>
     if (nv > 0 && r.notToday) {
       // علّمته صح: يرجع محسوب ومش هيستبعد تاني
       r.notToday = false;
-      r.notTodayKeep = true;
+      r.notTodayKeepDay = todayStamp();
     }
     final wasExcluded = r.excluded;
     r.verdict = nv;
@@ -25905,7 +26183,7 @@ class _MachinesPageState extends State<MachinesPage>
     r.verdict = 1;
     if (r.notToday) {
       r.notToday = false;
-      r.notTodayKeep = true;
+      r.notTodayKeepDay = todayStamp();
     }
     r.cntNotes.clear();
     r.count = -1; // يتعدّ من جديد
@@ -26223,7 +26501,18 @@ class _MachinesPageState extends State<MachinesPage>
     if (manualPaths != null) dirs.clear();
     final now = DateTime.now();
     final cutoff = DateTime(now.year, now.month, now.day);
+    // فحص النهارده بيبدأ من جديد زي الباتشات: القايمة بتتبني من ملفات النهارده
+    // بس، مش بتتضم على نتايج فحص قبل كده. التعريف/العدّ المحفوظين بيتعاد
+    // استخدامهم ككاش، وقرارات صح/غلط بتترجع زي ما هي.
+    final fresh = manualPaths == null;
     final have = results.map((r) => r.key).toSet();
+    final prevDecisions = <String, (int, String?, String)>{};
+    for (final r in [...loadMState(), ...results]) {
+      prevDecisions[r.key] = (r.verdict, r.notTodayKeepDay, r.ctl.text);
+    }
+    final prevByKey = <String, MResult>{
+      for (final r in results) r.key: r,
+    };
     _dbg('DIRS: ${dirs.map((d) => d.path).join(' | ')}');
     final pdfs = <File>[];
     var skipped = 0;
@@ -26259,7 +26548,7 @@ class _MachinesPageState extends State<MachinesPage>
             }
             continue;
           }
-          if (have.contains('$n:${e.lengthSync()}') && skipDone) {
+          if (!fresh && have.contains('$n:${e.lengthSync()}') && skipDone) {
             skipped++;
             _dbg('SKIP(اتفحص قبل كده) $n');
             continue;
@@ -26270,18 +26559,63 @@ class _MachinesPageState extends State<MachinesPage>
     }
     pdfs.sort((a, b) => baseName(a.path).compareTo(baseName(b.path)));
     if (manualPaths != null) pdfs.addAll(manualPaths.map((p) => File(p)));
+    if (fresh) {
+      // نفس الملف من مكانين ما يتكررش في القايمة
+      final seenKeys = <String>{};
+      pdfs.retainWhere((f) {
+        try {
+          return seenKeys.add('${baseName(f.path)}:${f.lengthSync()}');
+        } catch (_) {
+          return true;
+        }
+      });
+    }
     if (pdfs.isEmpty) {
+      if (fresh && results.isNotEmpty) {
+        // مفيش ملفات النهارده: نتايج امبارح/الفحص اللي فات تختفي
+        for (final r in results) {
+          r.ctl.dispose();
+        }
+        results.clear();
+        saveMState(results);
+        if (mounted) setState(() {});
+      }
       if (dirs.isEmpty)
         return 'مش لاقي فولدر مستندات واتساب. اختار فولدر بإيدك.';
       return skipped > 0
           ? 'كل الملفات في الفترة دي اتفحصت قبل كده ($skipped ملف).'
           : 'مفيش ملفات PDF في الفترة دي.';
     }
-    // «صح ✓» اللي علّمتها على ملف مش بتاع النهارده بتفضل محفوظة مع إعادة الفحص
-    final keepKeys = <String>{
-      for (final r in results)
-        if (r.notTodayKeep) r.key,
+    // اللي هيتعاد استخدامه ككاش (اتعرّف واتعدّ قبل كده ونسخته موجودة)
+    bool reusable(MResult? r) {
+      if (r == null || r.pending || r.count < 0) return false;
+      if (r.count == 0 && r.verdict == 0 && !r.notToday && r.idOk) {
+        return false; // فشل قبل كده: يتعاد
+      }
+      final op = r.openPath;
+      if (r.newName != null &&
+          op != null &&
+          op != r.srcPath &&
+          !File(op).existsSync()) {
+        return false;
+      }
+      return true;
+    }
+
+    final reuseKeys = <String>{
+      if (fresh)
+        for (final f in pdfs)
+          if (reusable(prevByKey['${baseName(f.path)}:${f.lengthSync()}']))
+            '${baseName(f.path)}:${f.lengthSync()}',
     };
+    if (fresh) {
+      for (final r in results) {
+        if (!reuseKeys.contains(r.key)) r.ctl.dispose();
+      }
+      results.clear();
+      saveMState(results);
+      if (mounted) setState(() {});
+    }
     // امسح كل النتايج/النسخ القديمة للملفات اللي هنفحصها دلوقتي *قبل* التسمية،
     // علشان أسماء قديمة متعملش تضارب وتطلّع "_2" من غير ما يكون فيه ملف مكرر.
     for (final pf in pdfs) {
@@ -26307,6 +26641,15 @@ class _MachinesPageState extends State<MachinesPage>
       final f = pdfs[i];
       final name = baseName(f.path);
       final size = f.lengthSync();
+      if (reuseKeys.contains('$name:$size')) {
+        final r = prevByKey['$name:$size']!;
+        r.srcPath = f.path;
+        results.add(r);
+        saveMState(results);
+        if (!mounted) return null;
+        setState(() => progressValue = (i + 1) / pdfs.length);
+        continue;
+      }
       // لو الملف ده اتفحص قبل كده وإحنا بنعيد: امسح الإدخال القديم ونسخته
       for (final o in results.where((x) => x.key == '$name:$size').toList()) {
         try {
@@ -26316,10 +26659,13 @@ class _MachinesPageState extends State<MachinesPage>
         o.ctl.dispose();
         results.remove(o);
       }
+      final dec = prevDecisions['$name:$size'];
       final r = MResult(name)
         ..srcPath = f.path
         ..size = size
-        ..notTodayKeep = keepKeys.contains('$name:$size');
+        ..verdict = dec?.$1 ?? 0
+        ..notTodayKeepDay = dec?.$2;
+      if (dec != null && dec.$3.isNotEmpty) r.ctl.text = dec.$3;
       setState(() => status = 'تعريف الملفات ${i + 1} / ${pdfs.length}: $name');
       try {
         await _identifyOne(r, f, rec);
@@ -26335,6 +26681,16 @@ class _MachinesPageState extends State<MachinesPage>
         );
       }
       r.openPath ??= f.path;
+      if (r.verdict < 0 && !r.notToday) {
+        // قرار «غلط» محفوظ: النسخة المتسمية تتمسح زي ما بيحصل وقت القرار
+        try {
+          final op = r.openPath;
+          if (op != null && op != r.srcPath && op.startsWith(destDir)) {
+            File(op).deleteSync();
+            r.openPath = r.srcPath;
+          }
+        } catch (_) {}
+      }
       results.add(r);
       saveMState(results);
       _dbg(
@@ -26522,7 +26878,7 @@ class _MachinesPageState extends State<MachinesPage>
     String? month,
     String text,
   ) {
-    if (r.notTodayKeep || r.verdict > 0) return;
+    if (r.notTodayKeepDay == todayStamp() || r.verdict > 0) return;
     String? cd =
         (day != null && month != null) ? '$day.$month' : null;
     if (cd == null || !contentNotToday(cd)) {
