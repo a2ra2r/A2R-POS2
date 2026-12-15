@@ -1583,16 +1583,28 @@ class _RootPageState extends State<RootPage> {
   Widget build(BuildContext context) {
     AppSettings.of(context);
     return Scaffold(
-      body: Column(
-        children: [
-          SafeArea(bottom: false, child: updBannerWidget()),
-          Expanded(
-            child: IndexedStack(
-              index: tab,
-              children: const [HomePage(), MachinesPage()],
+      // الشريط مخفي = صفر مساحة فوق (SafeArea بره كانت بتحجز ارتفاع
+      // شريط الحالة حتى والشريط مخفي، فوق مسافة الـ AppBar الداخلية).
+      // الشريط ظاهر = SafeArea له هو، ومسافة المحتوى العلوية بتتشال
+      // عشان ما تتكررش.
+      body: ValueListenableBuilder<UpdBannerState?>(
+        valueListenable: updBanner,
+        builder: (context, banner, _) => Column(
+          children: [
+            if (banner != null)
+              SafeArea(bottom: false, child: updBannerWidget()),
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: banner != null,
+                child: IndexedStack(
+                  index: tab,
+                  children: const [HomePage(), MachinesPage()],
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
