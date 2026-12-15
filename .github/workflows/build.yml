@@ -268,6 +268,17 @@ jobs:
                                   val dst = call.argument<String>("dst") ?: ""
                                   nativeRectPrep(src, dst, result)
                               }
+                              "verifyApk" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  Thread {
+                                      val r = try {
+                                          updVerifyApk(path)
+                                      } catch (e: Exception) {
+                                          mapOf("ok" to false, "code" to "error", "message" to (e.message ?: ""))
+                                      }
+                                      runOnUiThread { result.success(r) }
+                                  }.start()
+                              }
                               "updCacheDir" -> {
                                   val d = externalCacheDir ?: cacheDir
                                   result.success(d.absolutePath)
@@ -323,6 +334,67 @@ jobs:
                               else -> result.notImplemented()
                           }
                       }
+              }
+
+
+              // فحص ملف التحديث الكامل قبل «تثبيت» (زي A2R Contacts):
+              // نفس الحزمة + versionCode أحدث + نفس التوقيع.
+              private fun updCertSet(info: android.content.pm.PackageInfo?): Set<String> {
+                  if (info == null) return emptySet()
+                  val out = HashSet<String>()
+                  val md = java.security.MessageDigest.getInstance("SHA-256")
+                  val sigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                      val si = info.signingInfo
+                      if (si == null) {
+                          null
+                      } else if (si.hasMultipleSigners()) {
+                          si.apkContentsSigners
+                      } else {
+                          si.signingCertificateHistory
+                      }
+                  } else {
+                      @Suppress("DEPRECATION")
+                      info.signatures
+                  }
+                  if (sigs != null) {
+                      for (s in sigs) {
+                          out.add(md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) })
+                      }
+                  }
+                  return out
+              }
+
+              private fun updVerifyApk(path: String): Map<String, Any?> {
+                  fun res(ok: Boolean, code: String, message: String): Map<String, Any?> =
+                      mapOf("ok" to ok, "code" to code, "message" to message)
+                  val file = java.io.File(path)
+                  if (!file.exists() || file.length() <= 0) return res(false, "missing", "الملف مش موجود")
+                  val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                      android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                  } else {
+                      android.content.pm.PackageManager.GET_SIGNATURES
+                  }
+                  val archive = packageManager.getPackageArchiveInfo(path, flags)
+                      ?: return res(false, "not_apk", "الملف مش APK سليم")
+                  if (archive.packageName != packageName) {
+                      return res(false, "package", "الملف لتطبيق تاني")
+                  }
+                  val installed = packageManager.getPackageInfo(packageName, flags)
+                  val newCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) archive.longVersionCode else archive.versionCode.toLong()
+                  val oldCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) installed.longVersionCode else installed.versionCode.toLong()
+                  if (newCode <= oldCode) {
+                      return res(false, "old", "النسخة دي مش أحدث من اللي عندك")
+                  }
+                  val a = updCertSet(archive)
+                  val b = updCertSet(installed)
+                  if (a.isEmpty() || b.isEmpty()) {
+                      // النظام مقدرش يقرا التوقيع؛ أندرويد نفسه هيرفض التسطيب لو التوقيع مختلف.
+                      return res(true, "cert_unknown", "")
+                  }
+                  if (a.intersect(b).isEmpty()) {
+                      return res(false, "cert", "توقيع الملف مختلف عن التطبيق المتسطب")
+                  }
+                  return res(true, "ok", "")
               }
 
               private fun openFolder(path: String): Boolean {
