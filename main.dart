@@ -1392,11 +1392,23 @@ class _RootPageState extends State<RootPage> {
 
   AppLifecycleListener? _lcl;
   bool _newDayAskedThisLaunch = false;
+  bool _newDayChecking = false;
 
   // بداية يوم جديد (تاريخ جديد، أي ساعة): أول فتح/رجوع للبرنامج يطلع اختيار
   // مسح كاش وملفات امبارح، بموافقة أحمد بس. مش مربوط بنص الليل.
-  // «لا» = نسأل تاني الفتح الجاي (مش بنسجّل اليوم).
+  // السؤال مرة واحدة بس في اليوم: أي اختيار (موافق أو لا) يخلّص اليوم،
+  // و«لا» ما بتتكررش الفتح الجاي. ولو مفيش حاجة تتمسح ما بيظهرش أصلاً.
   Future<void> _maybeNewDayCleanup() async {
+    if (_newDayAskedThisLaunch || _newDayChecking || !mounted) return;
+    _newDayChecking = true;
+    try {
+      await _maybeNewDayCleanupInner();
+    } finally {
+      _newDayChecking = false;
+    }
+  }
+
+  Future<void> _maybeNewDayCleanupInner() async {
     if (_newDayAskedThisLaunch || !mounted) return;
     final cfg = _readCfg();
     final last = cfg['lastOpenDay'] as String?;
@@ -1404,7 +1416,13 @@ class _RootPageState extends State<RootPage> {
     await loadScanCache();
     final items = _newDayCandidates();
     final hasCache = _scanCache.isNotEmpty;
-    if (!newDayShouldAsk(last, DateTime.now(), items.isNotEmpty || hasCache)) {
+    // مفيش ملفات تتمسح (0 ملف و0 كاش) = ما نسألش، ونعلّم اليوم خلص بصمت.
+    // كاش القراءة لوحده من غير ملفات مش سبب يطلّع السؤال.
+    if (!newDayShouldAsk(
+      last,
+      DateTime.now(),
+      newDayHasSomethingToDelete(items.length),
+    )) {
       cfg['lastOpenDay'] = todayStamp();
       _writeCfg(cfg);
       return;
@@ -1416,6 +1434,11 @@ class _RootPageState extends State<RootPage> {
     }
     if (!mounted || homeBusyG || machBusyG || quickBusyG) return;
     _newDayAskedThisLaunch = true;
+    // نعلّم اليوم خلص قبل ما السؤال يظهر: ظهر مرة = ما يظهرش تاني النهارده
+    // مهما كان الاختيار، حتى لو البرنامج اتقفل والسؤال مفتوح.
+    final cfgMark = _readCfg();
+    cfgMark['lastOpenDay'] = todayStamp();
+    _writeCfg(cfgMark);
     final ar = AppSettings.of(context).isAr;
     final cacheN = items.where((e) => e.cache).length;
     final fileN = items.length - cacheN;
@@ -1439,14 +1462,14 @@ class _RootPageState extends State<RootPage> {
                     '• الحجم الكلي: $mb ميجا\n\n'
                     'مش هيتمس: ملفات النهارده، وملفات واتساب الأصلية، '
                     'وقرارات صح/غلط والتصحيحات المحفوظة.\n'
-                    'لو قلت لا، هسألك تاني الفتح الجاي.'
+                    'السؤال ده بيظهر مرة واحدة بس النهارده، مهما اخترت.'
               : 'Start of a new day 🌅\nClear yesterday cache and files?\n\n'
                     '• Yesterday scan files: $fileN\n'
                     '• Temporary cache files: $cacheN${hasCache ? ' + reading cache' : ''}\n'
                     '• Total size: $mb MB\n\n'
                     'Not touched: today files, original WhatsApp files, '
                     'and saved صح/غلط decisions and corrections.\n'
-                    'If you say no, I will ask again next launch.',
+                    'This question shows only once today, whatever you choose.',
         ),
         actions: [
           TextButton(
@@ -1460,7 +1483,7 @@ class _RootPageState extends State<RootPage> {
         ],
       ),
     );
-    if (ok != true || !mounted) return; // لا: نسأل الفتح الجاي
+    if (ok != true || !mounted) return; // لا: اليوم اتعلّم خلص، ما نسألش تاني
     if (homeBusyG || machBusyG || quickBusyG) return;
     var deleted = 0;
     var freed = 0;
@@ -1560,9 +1583,16 @@ class _RootPageState extends State<RootPage> {
   Widget build(BuildContext context) {
     AppSettings.of(context);
     return Scaffold(
-      body: IndexedStack(
-        index: tab,
-        children: const [HomePage(), MachinesPage()],
+      body: Column(
+        children: [
+          SafeArea(bottom: false, child: updBannerWidget()),
+          Expanded(
+            child: IndexedStack(
+              index: tab,
+              children: const [HomePage(), MachinesPage()],
+            ),
+          ),
+        ],
       ),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
@@ -3494,6 +3524,9 @@ bool isBeforeTodayFile(File f, DateTime now) {
 
 bool newDayShouldAsk(String? lastOpenDay, DateTime now, bool hasCandidates) =>
     hasCandidates && lastOpenDay != todayStamp(now);
+
+// السؤال يطلع بس لو فيه ملفات حقيقية تتمسح؛ كاش قراءة لوحده (0 ملف) لا.
+bool newDayHasSomethingToDelete(int candidateFiles) => candidateFiles > 0;
 
 class _NewDayItem {
   final File file;
@@ -30004,7 +30037,7 @@ Future<UpdInfo?> updFetchLatest() async {
 }
 
 DateTime? _updLastCheck;
-bool _updSkipped = false; // «بعدين» = منسألش تاني لحد ما التطبيق يتفتح من جديد
+String? _updSkippedTag; // ✕ = النسخة دي بس متظهرش تاني لحد الفتحة الجاية (في الذاكرة)
 bool _updDialogOpen = false;
 
 // ── حفظ تحميل التحديث واستكماله ──
@@ -30127,55 +30160,353 @@ Future<String> _updDownloadDir() async {
   return cache;
 }
 
+
+// ===== شريط التحديث الثابت في الشاشة الرئيسية (زي A2R Contacts) =====
+// الحالة في الذاكرة بس: ✕ بيخفي الشريط للفتحة دي، والملف والحالة المحفوظة
+// مبيتمسوش، فبيرجع يظهر الفتحة الجاية (الاسترجاع قبل فحص GitHub، حتى من غير نت).
+class UpdBannerState {
+  final UpdInfo info;
+  final _UpdSaved? saved;
+
+  final bool downloading;
+  final bool ready;
+  final bool partial;
+  final double? progress;
+  final int received;
+  final int total;
+  final String? error;
+  final VoidCallback? onCancel;
+  const UpdBannerState(this.info,
+      {this.saved, this.downloading = false,
+      this.ready = false,
+      this.partial = false,
+      this.progress,
+      this.received = 0,
+      this.total = 0,
+      this.error,
+      this.onCancel});
+}
+
+final ValueNotifier<UpdBannerState?> updBanner = ValueNotifier(null);
+bool _updDownloading = false;
+
+String _updMb(int b, bool ar) =>
+    '${(b / 1048576).toStringAsFixed(1)} ${ar ? 'ميجا' : 'MB'}';
+
+/// نفس شكل UpdateBanner في A2R Contacts: عنوان + ✕، وزر تثبيت/استكمال/تحديث.
+class UpdateBanner extends StatelessWidget {
+  final UpdBannerState s;
+  final VoidCallback onGo;
+  final VoidCallback onBrowser;
+  final VoidCallback onClose;
+  const UpdateBanner(
+      {super.key,
+      required this.s,
+      required this.onGo,
+      required this.onBrowser,
+      required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = appSettings.isAr;
+    final cs = Theme.of(context).colorScheme;
+    final background = cs.primaryContainer;
+    final foreground = cs.onPrimaryContainer;
+    final version = s.info.label;
+    final String title;
+    if (s.downloading) {
+      final percent =
+          s.progress == null ? null : '${(s.progress! * 100).round()}%';
+      title = percent == null
+          ? (ar ? 'بينزل التحديث $version…' : 'Downloading update $version…')
+          : (ar
+              ? 'بينزل التحديث $version… $percent من الحجم'
+              : 'Downloading update $version… $percent');
+    } else if (s.ready) {
+      title = ar ? 'التحديث $version اتنزل' : 'Update $version downloaded';
+    } else if (s.partial) {
+      final percent =
+          s.total > 0 ? '${((s.received * 100) ~/ s.total).clamp(0, 100)}%' : '';
+      title = ar
+          ? 'التحديث $version نزل منه $percent'
+          : 'Update $version: $percent downloaded';
+    } else {
+      title = ar ? 'فيه نسخة جديدة $version' : 'New version $version';
+    }
+    final sizeLine = s.total > 0
+        ? '${_updMb(s.received, ar)} ${ar ? 'من' : 'of'} ${_updMb(s.total, ar)}'
+        : _updMb(s.received, ar);
+    return Container(
+      color: background,
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                s.downloading
+                    ? Icons.downloading
+                    : (s.ready
+                        ? Icons.check_circle_outline
+                        : Icons.system_update),
+                size: 16,
+                color: foreground,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: w.Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: foreground,
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: s.downloading ? null : onClose,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.close,
+                    size: 16,
+                    color: s.downloading
+                        ? foreground.withAlpha(120)
+                        : foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (s.downloading) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: s.progress,
+                minHeight: 5,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: w.Text(
+                    sizeLine,
+                    style: TextStyle(fontSize: 11, color: foreground),
+                  ),
+                ),
+                TextButton(
+                  onPressed: s.onCancel,
+                  child: w.Text(
+                    ar ? 'إلغاء' : 'Cancel',
+                    style: TextStyle(fontSize: 12, color: foreground),
+                  ),
+                ),
+              ],
+            ),
+          ] else if (s.ready) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                FilledButton(
+                  onPressed: onGo,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(96, 36),
+                  ),
+                  child: w.Text(ar ? 'تثبيت' : 'Install'),
+                ),
+                const SizedBox(width: 8),
+                if (s.error != null)
+                  TextButton(
+                    onPressed: onBrowser,
+                    child: w.Text(
+                      ar ? 'فتح في المتصفح' : 'Open in browser',
+                      style: TextStyle(fontSize: 12, color: foreground),
+                    ),
+                  ),
+              ],
+            ),
+            if (s.error != null) ...[
+              const SizedBox(height: 4),
+              w.Text(
+                s.error!,
+                style: TextStyle(fontSize: 11, color: foreground),
+              ),
+            ],
+          ] else if (s.partial) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                FilledButton(
+                  onPressed: onGo,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(96, 36),
+                  ),
+                  child: w.Text(s.total > 0
+                      ? (ar
+                          ? 'استكمال التحميل ${((s.received * 100) ~/ s.total).clamp(0, 100)}%'
+                          : 'Resume download ${((s.received * 100) ~/ s.total).clamp(0, 100)}%')
+                      : (ar ? 'استكمال التحميل' : 'Resume download')),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: onBrowser,
+                  child: w.Text(
+                    ar ? 'فتح في المتصفح' : 'Open in browser',
+                    style: TextStyle(fontSize: 12, color: foreground),
+                  ),
+                ),
+              ],
+            ),
+            if (s.error != null) ...[
+              const SizedBox(height: 4),
+              w.Text(
+                s.error!,
+                style: TextStyle(fontSize: 11, color: foreground),
+              ),
+            ],
+          ] else ...[
+            if (s.error != null) ...[
+              const SizedBox(height: 4),
+              w.Text(s.error!,
+                  style: const TextStyle(fontSize: 11, color: Colors.red)),
+            ],
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: onGo,
+                child: w.Text(
+                  s.error == null
+                      ? (ar ? 'تحديث' : 'Update')
+                      : (ar ? 'حاول تاني' : 'Try again'),
+                  style: TextStyle(fontSize: 12, color: foreground),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// الشريط في عمود الشاشة الرئيسية (بعرض الشاشة كله)، زي Contacts.
+Widget updBannerWidget() => ValueListenableBuilder<UpdBannerState?>(
+      valueListenable: updBanner,
+      builder: (context, s, _) => s == null
+          ? const SizedBox.shrink()
+          : UpdateBanner(
+              s: s,
+              onGo: () => _updBannerGo(context, s),
+              onBrowser: () => _updOpenInBrowser(s.info),
+              onClose: updBannerClose,
+            ),
+    );
+
+/// فحص الملف الكامل قبل ما نقول «تثبيت» وبقبل التثبيت نفسه (زي Contacts):
+/// نفس الحزمة + versionCode أحدث + نفس التوقيع، من الكود الأصلي في build.yml.
+/// لو المعالج الأصلي مش موجود (build.yml لسه مترفعش) بنكتفي بفحص الحجم وPK
+/// اللي موجود، وأندرويد نفسه بيرفض التوقيع المختلف وقت التثبيت.
+Future<bool> _updVerifyApk(String path) async {
+  try {
+    final r = await _chan.invokeMethod('verifyApk', {'path': path});
+    if (r is Map) return r['ok'] == true;
+    return true;
+  } on MissingPluginException {
+    return true;
+  } catch (_) {
+    return true;
+  }
+}
+
+
+void _updShowBanner(UpdBannerState s, {bool force = false}) {
+  if (!force && s.info.tag == _updSkippedTag) return; // ✕ للفتحة دي بس
+  updBanner.value = s;
+}
+
+/// ✕: إخفاء للفتحة دي بس (في الذاكرة) — الملف والحالة مبيتمسوش،
+/// فالشريط بيرجع الفتحة الجاية من الاسترجاع.
+void updBannerClose() {
+  _updSkippedTag = updBanner.value?.info.tag;
+  updBanner.value = null;
+}
+
+Future<void> _updBannerGo(BuildContext context, UpdBannerState s) async {
+  if (_updDownloading) return;
+  await _updDownloadAndInstall(context, s.info, s.saved);
+}
+
+/// حالة الشريط من اللي نازل على الموبايل: كامل (بعد فحص الحزمة/التوقيع)
+/// = «تثبيت»، ناقص = «استكمال التحميل X%»، مفيش = نسخة جديدة.
+Future<void> _updRefreshBanner(UpdInfo info, _UpdSaved? saved,
+    {bool force = false}) async {
+  if (_updDownloading) return;
+  final ar = appSettings.isAr;
+  if (saved != null && saved.complete) {
+    if (await _updVerifyApk(saved.path)) {
+      _updShowBanner(
+          UpdBannerState(info,
+              saved: saved,
+              ready: true,
+              received: saved.got,
+              total: info.size),
+          force: force);
+      return;
+    }
+    // الملف الكامل طلع مش صالح: نمسحه علشان ميعرضش «تثبيت» تاني (زي Contacts)
+    await _updClearState(deleteFile: true);
+    _updShowBanner(
+        UpdBannerState(info,
+            total: info.size,
+            error: ar
+                ? 'الملف اللي نزل مش صالح، نزّله تاني.'
+                : 'The downloaded file is not valid, download it again.'),
+        force: force);
+    return;
+  }
+  _updShowBanner(
+      UpdBannerState(info,
+          saved: saved,
+          partial: saved != null && saved.got > 0,
+          received: saved?.got ?? 0,
+          total: info.size),
+      force: force);
+}
+
 // تلقائي: أول ما التطبيق يفتح، وبعدها مرة كل ~6 ساعات بالكتير وهو مفتوح.
-// لو في تحميل محفوظ (كامل أو ناقص) بيتعرض حتى لو GitHub مش واصل.
+// زي Contacts: الاسترجاع الأول (اللي نزل قبل كده يظهر في الشريط حتى لو
+// مفيش نت)، وبعده فحص GitHub — ولو في أحدث من المحفوظ هو اللي يتعرض،
+// وملف القديم بيتمسح وقت ما تنزيل الجديد يبدأ مش قبل كده.
 Future<void> updAutoCheck(BuildContext context) async {
-  if (_updSkipped || _updDialogOpen) return;
+  if (_updDialogOpen || _updDownloading) return;
   if (updLocalBuild(kAppVersion) == null) return;
+  final saved = await _updLoadSaved();
+  if (saved != null) {
+    await _updRefreshBanner(saved.info, saved);
+  }
   final now = DateTime.now();
   if (_updLastCheck != null &&
       now.difference(_updLastCheck!) < const Duration(hours: 6)) {
     return;
   }
   _updLastCheck = now;
-  final saved = await _updLoadSaved();
   final info = await updFetchLatest();
   if (!context.mounted) return;
-  UpdInfo? offer;
-  _UpdSaved? offerSaved;
   if (info != null && info.apkUrl != null && updIsNewer(kAppVersion, info.tag)) {
     if (saved != null && saved.info.build > info.build) {
-      offer = saved.info;
-      offerSaved = saved;
+      await _updRefreshBanner(saved.info, saved);
     } else {
-      if (saved != null && saved.info.build < info.build) {
-        await _updClearState(deleteFile: true); // نسخة أحدث: القديمة تتمسح
-      } else {
-        offerSaved = saved;
-      }
-      offer = info;
+      await _updRefreshBanner(
+          info, saved != null && saved.info.build == info.build ? saved : null);
     }
-  } else if (saved != null) {
-    offer = saved.info; // مفيش نت: اللي نازل/الناقص يتعرض برضو
-    offerSaved = saved;
+  } else if (info != null && saved == null) {
+    updBanner.value = null; // على آخر نسخة
   }
-  if (offer == null) return;
-  final offerInfo = offer;
-  // مانقاطعش شغل: لو الفحص الشامل شغال نستنى لحد ما يخلص
-  if (chainStep.value != 0) {
-    void l() {
-      if (chainStep.value != 0) return;
-      chainStep.removeListener(l);
-      if (context.mounted && !_updSkipped) {
-        _updOffer(context, offerInfo, offerSaved);
-      }
-    }
-
-    chainStep.addListener(l);
-    return;
-  }
-  if (!context.mounted) return;
-  await _updOffer(context, offerInfo, offerSaved);
+  // GitHub مش واصل: شريط المحفوظ اللي ظهر من الاسترجاع بيفضل زي ما هو
 }
 
 // يدوي من قايمة ⋮ «دوّر على تحديث»
@@ -30196,7 +30527,7 @@ Future<void> updManualCheck(BuildContext context) async {
   final cur = updLocalLabel(kAppVersion);
   if (info == null) {
     if (saved != null) {
-      _updSkipped = false;
+      _updSkippedTag = null;
       await _updOffer(context, saved.info, saved);
       return;
     }
@@ -30213,7 +30544,7 @@ Future<void> updManualCheck(BuildContext context) async {
   }
   if (!updIsNewer(kAppVersion, info.tag) || info.apkUrl == null) {
     if (saved != null && saved.info.build > info.build) {
-      _updSkipped = false;
+      _updSkippedTag = null;
       await _updOffer(context, saved.info, saved);
       return;
     }
@@ -30232,76 +30563,29 @@ Future<void> updManualCheck(BuildContext context) async {
     );
     return;
   }
-  _updSkipped = false;
-  if (saved != null && saved.info.build < info.build) {
-    await _updClearState(deleteFile: true);
-    if (!context.mounted) return;
-    await _updOffer(context, info, null);
-  } else {
-    await _updOffer(context, info, saved);
-  }
+  _updSkippedTag = null;
+  await _updOffer(context, info,
+      saved != null && saved.info.build == info.build ? saved : null);
 }
 
+/// العرض بقى شريط ثابت في الشاشة الرئيسية (زي Contacts) مش نافذة:
+/// الفحص اليدوي بيرجّع الشريط حتى لو اتقفل بـ ✕، وبينبّه إنه في الرئيسية.
 Future<void> _updOffer(
   BuildContext context,
   UpdInfo info, [
   _UpdSaved? saved,
 ]) async {
-  if (_updDialogOpen) return;
-  _updDialogOpen = true;
-  final ar = appSettings.isAr;
-  final complete = saved?.complete ?? false;
-  final pct = ((saved?.frac ?? 0) * 100).toStringAsFixed(0);
-  bool? go;
-  try {
-    go = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: w.Text(
-          ar
-              ? 'في تحديث جديد ${info.label} — حدّث دلوقتي'
-              : 'New update ${info.label} — update now',
-        ),
-        content: w.Text(
-          ar
-              ? 'النسخة اللي عندك ${updLocalLabel(kAppVersion)}.\nبياناتك مش هتتمسح.'
-                    '${complete ? '\nالتحديث نازل عندك خلاص، دوس «تثبيت».' : saved != null ? '\nالتحميل وقف عند $pct%، هيكمّل من مكانه.' : ''}'
-              : 'Installed: ${updLocalLabel(kAppVersion)}.\nYour data stays.'
-                    '${complete ? '\nAlready downloaded — tap Install.' : saved != null ? '\nDownload stopped at $pct%, it will resume.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: w.Text(ar ? 'بعدين' : 'Later'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: w.Text(
-              ar
-                  ? (complete
-                        ? 'تثبيت'
-                        : saved != null
-                        ? 'استكمال التحميل $pct%'
-                        : 'حدّث')
-                  : (complete
-                        ? 'Install'
-                        : saved != null
-                        ? 'Resume download $pct%'
-                        : 'Update'),
-            ),
-          ),
-        ],
-      ),
-    );
-  } finally {
-    _updDialogOpen = false;
-  }
-  if (go != true) {
-    _updSkipped = true;
-    return;
-  }
+  _updSkippedTag = null;
+  await _updRefreshBanner(info, saved, force: true);
   if (!context.mounted) return;
-  await _updDownloadAndInstall(context, info, saved);
+  final ar = appSettings.isAr;
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    SnackBar(
+      content: w.Text(ar
+          ? 'في تحديث جديد ${info.label} — هتلاقي شريط التحديث في الشاشة الرئيسية'
+          : 'New update ${info.label} — see the update banner on the main screen'),
+    ),
+  );
 }
 
 Future<void> _updOpenInBrowser(UpdInfo info) async {
@@ -30376,8 +30660,25 @@ Future<void> _updDownloadAndInstall(
   _UpdSaved? saved,
 ]) async {
   final ar = appSettings.isAr;
-  // كامل ونازل: تثبيت على طول من غير أي تنزيل.
+  // نسخة أحدث بتبدّل القديمة: ملف القديمة بيتمسح وقت ما تنزيل الجديدة يبدأ
+  final prevSaved = await _updLoadSaved();
+  if (prevSaved != null && prevSaved.info.build < info.build) {
+    await _updClearState(deleteFile: true);
+  }
+  // كامل ونازل: فحص الحزمة/التوقيع وبعدين تثبيت على طول من غير أي تنزيل.
   if (saved != null && saved.complete) {
+    if (!await _updVerifyApk(saved.path)) {
+      await _updClearState(deleteFile: true);
+      updBanner.value = UpdBannerState(info,
+          total: info.size,
+          error: ar
+              ? 'الملف اللي نزل مش صالح، نزّله تاني.'
+              : 'The downloaded file is not valid, download it again.');
+      return;
+    }
+    updBanner.value = UpdBannerState(info,
+        saved: saved, ready: true, received: saved.got, total: info.size);
+    if (!context.mounted) return;
     await _updInstallFile(context, info, saved.path);
     return;
   }
@@ -30385,48 +30686,40 @@ Future<void> _updDownloadAndInstall(
     await _updOpenInBrowser(info);
     return;
   }
+  _updDownloading = true;
   final progress = ValueNotifier<double>(saved?.frac ?? -1);
   var cancelled = false;
   HttpClient? hc;
-  final nav = Navigator.of(context);
-  showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        title: w.Text(ar ? 'بنزّل التحديث…' : 'Downloading update…'),
-        content: ValueListenableBuilder<double>(
-          valueListenable: progress,
-          builder: (_, p, child) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LinearProgressIndicator(value: p < 0 ? null : p),
-              const SizedBox(height: 8),
-              w.Text(p < 0 ? '…' : '${(p * 100).toStringAsFixed(0)}%'),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              cancelled = true;
-              hc?.close(force: true);
-              Navigator.pop(ctx);
-            },
-            child: w.Text(ar ? 'وقف واستكمل بعدين' : 'Pause, resume later'),
-          ),
-        ],
-      ),
-    ),
-  );
+  // التنزيل بيبان في الشريط نفسه (زي Contacts) و✕ مقفول وهو بينزل
+  var lastPct = -2;
+  void showDl(double pv) {
+    final pct = pv < 0 ? -1 : (pv * 100).round();
+    if (pct == lastPct) return;
+    lastPct = pct;
+    updBanner.value = UpdBannerState(info,
+        saved: saved,
+        downloading: true,
+        progress: pv < 0 ? null : pv,
+        received: pv > 0 && info.size > 0
+            ? (pv * info.size).round()
+            : (saved?.got ?? 0),
+        total: info.size,
+        onCancel: () {
+          cancelled = true;
+          hc?.close(force: true);
+        });
+  }
+
+  showDl(progress.value);
+  progress.addListener(() => showDl(progress.value));
   String? path;
+  var partPath = '';
   var got = 0;
   var total = info.size;
   try {
     final dir = await _updDownloadDir();
     final part = File('$dir/${_updFileName(info.build)}.part');
+    partPath = part.path;
     final done = File('$dir/${_updFileName(info.build)}');
     if (done.existsSync() && (total <= 0 || done.lengthSync() == total)) {
       path = done.path;
@@ -30439,6 +30732,9 @@ Future<void> _updDownloadAndInstall(
         part.deleteSync();
         got = 0;
       }
+      // الحالة بتتحفظ من أول التنزيل (قبل أي بايت) علشان لو التطبيق اتقفل
+      // في أول مرة، الـ.part ميبقاش يتيم والشريط يرجع بـ«استكمال التحميل»
+      await _updSaveState(_UpdSaved(info, part.path, got, false));
       hc = HttpClient()..connectionTimeout = const Duration(seconds: 20);
       hc.userAgent = 'A2R-POS-updater';
       var rq = await hc.getUrl(Uri.parse(info.apkUrl!));
@@ -30518,7 +30814,7 @@ Future<void> _updDownloadAndInstall(
             false,
           ),
         );
-        return;
+        throw 'cancel';
       }
       if (total > 0 && got != total) {
         await _updSaveState(
@@ -30568,36 +30864,42 @@ Future<void> _updDownloadAndInstall(
     path = null;
   } finally {
     hc?.close(force: true);
-    if (!cancelled && nav.mounted) nav.pop();
+    _updDownloading = false;
+    progress.dispose();
   }
-  if (cancelled) return;
-  if (path == null) {
-    final m = context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
-    if (got > 0 && total > 0) {
-      // نزل جزء: اللي نزل محفوظ، الاستكمال من مكانه — مش متصفح.
-      m?.showSnackBar(
-        SnackBar(
-          content: w.Text(
-            ar
-                ? 'التحميل وقف عند ${(got / total * 100).toStringAsFixed(0)}% — دوس «دوّر على تحديث» وهيكمّل من مكانه'
-                : 'Download stopped at ${(got / total * 100).toStringAsFixed(0)}% — it will resume where it stopped',
-          ),
-        ),
-      );
-      return;
-    }
-    m?.showSnackBar(
-      SnackBar(
-        content: w.Text(
-          ar
-              ? 'التنزيل من جوه التطبيق مانفعش، هفتحلك اللينك في المتصفح'
-              : 'In-app download failed, opening the link in the browser',
-        ),
-      ),
-    );
-    await _updOpenInBrowser(info);
+  if (cancelled || path == null) {
+    // اللي نزل محفوظ والشريط بيقول وقف عند كام % (زي Contacts) — مش متصفح
+    final pct = total > 0 ? (got * 100 ~/ total).clamp(0, 100) : 0;
+    updBanner.value = UpdBannerState(info,
+        saved: _UpdSaved(info, partPath, got, false),
+        partial: got > 0,
+        received: got,
+        total: total,
+        error: got > 0
+            ? (ar
+                ? 'التنزيل وقف عند $pct% — دوس «استكمال التحميل» وهنكمّل من مكان ما وقف.'
+                : 'Download stopped at $pct% — tap Resume to continue where it stopped.')
+            : (ar
+                ? 'مش قادر ينزل التحديث، جرّب تاني.'
+                : 'Could not download the update, try again.'));
     return;
   }
+  // قبل التثبيت: نفس الحزمة + أحدث + نفس التوقيع (زي Contacts)
+  if (!await _updVerifyApk(path)) {
+    await _updClearState(deleteFile: true);
+    updBanner.value = UpdBannerState(info,
+        total: info.size,
+        error: ar
+            ? 'الملف اللي نزل مش صالح، نزّله تاني.'
+            : 'The downloaded file is not valid, download it again.');
+    return;
+  }
+  // كامل وجاهز: الشريط بيقول «اتنزل» + «تثبيت» ويفضل لو التثبيت ماكملش
+  updBanner.value = UpdBannerState(info,
+      saved: _UpdSaved(info, path, got, true),
+      ready: true,
+      received: got,
+      total: total);
   if (!context.mounted) return;
   await _updInstallFile(context, info, path);
 }
