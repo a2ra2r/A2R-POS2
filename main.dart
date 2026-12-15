@@ -12845,6 +12845,309 @@ _StructPage _structCount(RecognizedText res) {
   return out;
 }
 
+// ───────── تصنيف ملف الدفع: إيصالات فيزا بس ─────────
+// ملف الدفع الحقيقي صفحاته ورق مليان إيصالات كارت بنكية متكررة (الناس
+// بتسميها «فيزا» وهي مخلوطة VISA وMASTER وMEZZA في نفس الصفحة، وأغلبها
+// مش VISA أصلاً — اتأكد من ملفين حقيقيين)، وكل إيصال فيه براند الكارت +
+// Terminal ID + RRN + AMOUNT + Approved. وجود Terminal ID وتاريخ
+// لوحدهم مش كفاية: صورة كولاج فيها إيصال فيزا واحد وسط أوراق/إيصالات بوابة
+// كانت بتتعرّف على الماكينة وتتعدّ. التصنيف هنا بيبص على بنية الصفحة كلها:
+// تكرار علامات إيصال الفيزا، وكمية المحتوى اللي بره منطقة الإيصالات.
+// إيصالات البوابة (قسط التأمين) لو ظهرت في أي صفحة تُلغي الملف كله.
+enum VisaPageKind { visa, allowed, portal, collage, other, uncertain }
+
+class VisaPageClass {
+  final VisaPageKind kind;
+  final int slipEstimate;
+  final int visaHits;
+  final int outsideLines;
+  final int totalLines;
+  final bool substantial;
+  final String reason;
+  const VisaPageClass(
+    this.kind, {
+    this.slipEstimate = 0,
+    this.visaHits = 0,
+    this.outsideLines = 0,
+    this.totalLines = 0,
+    this.substantial = false,
+    this.reason = '',
+  });
+  bool get isVisa => kind == VisaPageKind.visa;
+  bool get isAllowed => kind == VisaPageKind.allowed;
+  bool get definiteBad =>
+      kind == VisaPageKind.portal ||
+      kind == VisaPageKind.collage ||
+      kind == VisaPageKind.other;
+}
+
+class VisaPdfClass {
+  final bool isVisa;
+  final bool definite;
+  final String reason;
+  final List<VisaPageClass> pages;
+  const VisaPdfClass(this.isVisa, this.definite, this.reason, this.pages);
+}
+
+int _lineHits(List<OcrLine> lines, RegExp re) =>
+    lines.where((l) => re.hasMatch(l.text.toUpperCase())).length;
+
+VisaPageClass classifyVisaPageLines(
+  List<OcrLine> lines, {
+  bool idSlip = false,
+}) {
+  final total = lines.length;
+  final chars = lines.fold<int>(0, (a, l) => a + l.text.trim().length);
+  if (idSlip) {
+    return VisaPageClass(
+      VisaPageKind.allowed,
+      totalLines: total,
+      reason: 'ورقة تعريف',
+    );
+  }
+  if (total <= 2 && chars <= 24) {
+    return VisaPageClass(
+      VisaPageKind.allowed,
+      totalLines: total,
+      reason: 'صفحة فاضية',
+    );
+  }
+
+  final all = lines.map((l) => l.text).join('\n');
+  final ar = _normAr(all).replaceAll(RegExp(r'[ً-ٰٟ]'), '');
+  const portalStrong = [
+    'ايصال سداد قسط التامين',
+    'قسط التامين الالزامي',
+    'ايصال قسط التامين',
+    'المدة التامينيه',
+    'اجمالي القسط',
+  ];
+  const portalWeak = [
+    'رقم الشاسيه',
+    'رقم الموتور',
+    'وحده المرور',
+    'شركه التامين',
+    'المؤمن له',
+    'اسم المؤمن',
+  ];
+  final portalStrongHits = portalStrong.where(ar.contains).length;
+  final portalWeakHits = portalWeak.where(ar.contains).length;
+  if (portalStrongHits >= 1 || portalWeakHits >= 2) {
+    return VisaPageClass(
+      VisaPageKind.portal,
+      totalLines: total,
+      substantial: true,
+      reason: 'فيه إيصالات بوابة (قسط تأمين)',
+    );
+  }
+
+  // أي براند كارت: الإيصال مكتوب «VISA - Sale» أو «MASTER - Sale» أو
+  // «MEZZA - Sale»، وسطر التطبيق فيه Visa Debit / Debit Mastercard / meeza.
+  final brandRe = RegExp(
+    r'\bV[IL1]S[ A4]\b|\bVISA\b|\bMASTER\s?CARD\b|\bMASTER\b|'
+    r'\bMEEZA\b|\bMEZZA\b|\bMEZA\b',
+  );
+  final bankRe = RegExp(r'NATIONAL\s*BANK|BANK\s*OF\s*EGYPT|\bNBE\b');
+  final termRe = RegExp(r'TERMINAL|TERM[IL1]NAL');
+  final merchantRe = RegExp(r'MERCHANT');
+  final rrnRe = RegExp(r'\bR{1,2}N\b|(?<!\d)63\d{10}(?!\d)');
+  // AMOUNT ممكن تتقص من حافة الصورة وتبقى MOUNT في أول السطر.
+  final amountRe = RegExp(r'\bAMOUNT\b|^\s*MOUNT\b');
+  final approvedRe = RegExp(r'APPROVED|APPR[O0]VED');
+  final authRe = RegExp(r'\bAUTH\b|AUTHORI[ZS]ATION');
+  final batchRe = RegExp(r'\bBATCH\b');
+  final receiptRe = RegExp(r'\bRECEIPT\s*#|\bRECEIPT\s*NO\b');
+  final cardRe = RegExp(r'\d{4,6}\s*\*{2,}\s*\d{3,4}|\*{4}\s*\d{4}');
+  final dateRe = RegExp(r'(?<!\d)20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?!\d)');
+  final decimalRe = RegExp(r'(?<!\d)\d{1,3}(?:,\d{3})*\.\d{2}(?!\d)');
+  final longNumRe = RegExp(r'(?<!\d)\d{6,}(?!\d)');
+  final closingRe = RegExp(
+    r'GRAND\s*TOTAL|BATCH\s*CLOS|SUMMARY|REPRINT|DUPLICATE|SUCCESSF',
+  );
+
+  final brand = _lineHits(lines, brandRe);
+  final bank = _lineHits(lines, bankRe);
+  final term = _lineHits(lines, termRe);
+  final merchant = _lineHits(lines, merchantRe);
+  final rrn = _lineHits(lines, rrnRe);
+  final amount = _lineHits(lines, amountRe);
+  final approved = _lineHits(lines, approvedRe);
+  final auth = _lineHits(lines, authRe);
+  final batch = _lineHits(lines, batchRe);
+  final receiptNo = _lineHits(lines, receiptRe);
+  final card = _lineHits(lines, cardRe);
+  final dates = _lineHits(lines, dateRe);
+  final decimals = _lineHits(lines, decimalRe);
+  final longNums = _lineHits(lines, longNumRe);
+  final closing = _lineHits(lines, closingRe);
+
+  final markerRe = RegExp(
+    r'\bV[IL1]S[ A4]\b|\bVISA\b|\bMASTER\b|\bMEZZA\b|\bMEEZA\b|NATIONAL\s*BANK|BANK\s*OF\s*EGYPT|TERMINAL|MERCHANT|\bR{1,2}N\b|\bAMOUNT\b|^\s*MOUNT\b|APPROVED|\bAUTH\b|\bBATCH\b|\bRECEIPT\s*#',
+  );
+  final markerLines = [
+    for (final l in lines)
+      if (markerRe.hasMatch(l.text.toUpperCase())) l,
+  ];
+  var outside = <OcrLine>[];
+  if (markerLines.isEmpty) {
+    outside = lines;
+  } else {
+    final pageW = lines.map((l) => l.right).reduce(math.max);
+    final pageH = lines.map((l) => l.bottom).reduce(math.max);
+    final minL = markerLines.map((l) => l.left).reduce(math.min);
+    final maxR = markerLines.map((l) => l.right).reduce(math.max);
+    final minT = markerLines.map((l) => l.top).reduce(math.min);
+    final maxB = markerLines.map((l) => l.bottom).reduce(math.max);
+    final mx = pageW > 0 ? pageW * 0.08 : 0.0;
+    final my = pageH > 0 ? pageH * 0.05 : 0.0;
+    outside = lines.where((l) {
+      final cx = (l.left + l.right) / 2;
+      return cx < minL - mx ||
+          cx > maxR + mx ||
+          l.cy < minT - my ||
+          l.cy > maxB + my;
+    }).toList();
+  }
+  final outsideRatio = total == 0 ? 0.0 : outside.length / total;
+  final outsideDates = _lineHits(outside, dateRe);
+  final outsideDecimals = _lineHits(outside, decimalRe);
+  final outsideLong = _lineHits(outside, longNumRe);
+
+  final core = [brand, term, amount, approved]..sort();
+  final slipEstimate = core[1]; // الوسيط الأدنى: تكرار بنية الإيصال كاملة
+  final types = [
+    brand,
+    bank,
+    term,
+    merchant,
+    rrn,
+    amount,
+    approved,
+    auth,
+    batch,
+    receiptNo,
+    card,
+  ].where((v) => v > 0).length;
+  final substantial = total >= 8 || chars >= 100;
+
+  VisaPageClass make(VisaPageKind kind, String reason) => VisaPageClass(
+    kind,
+    slipEstimate: slipEstimate,
+    visaHits: brand,
+    outsideLines: outside.length,
+    totalLines: total,
+    substantial: substantial,
+    reason: reason,
+  );
+
+  // إيصال إقفال/ملخص لوحده صفحة مسموحة جوه ملف الفيزا، مش إيصال دفع.
+  if (closing > 0 && brand == 0 && rrn == 0 && (bank > 0 || term > 0)) {
+    return make(VisaPageKind.allowed, 'إيصال إقفال/ملخص');
+  }
+  final portalNumeric =
+      dates >= 2 && decimals >= 2 && longNums >= 3 && slipEstimate <= 1;
+  final outsidePortalNumeric =
+      outside.length >= 6 &&
+      (outsideDates >= 2 || outsideDecimals >= 2 || outsideLong >= 4);
+  if (portalNumeric && brand == 0) {
+    return make(VisaPageKind.portal, 'شكل إيصالات بوابة/مستندات تأمين');
+  }
+  if (slipEstimate <= 1 && outsidePortalNumeric) {
+    return make(
+      VisaPageKind.collage,
+      'إيصال فيزا وسط أوراق/إيصالات بوابة',
+    );
+  }
+  if (slipEstimate <= 2 &&
+      outside.length >= 8 &&
+      outsideRatio >= 0.35) {
+    return make(VisaPageKind.collage, 'صورة أوراق فيها إيصال فيزا');
+  }
+
+  final cleanOutside = outsideRatio <= 0.35;
+  if (slipEstimate >= 3 && brand >= 2 && types >= 4 && cleanOutside) {
+    return make(VisaPageKind.visa, 'صفحة إيصالات فيزا متكررة');
+  }
+  if (slipEstimate == 2 &&
+      brand >= 1 &&
+      types >= 4 &&
+      outside.length <= 8 &&
+      outsideRatio <= 0.30) {
+    return make(VisaPageKind.visa, 'إيصالين فيزا');
+  }
+  // بره منطقة الإيصالات بيبقى شريط العنوان اللي فوق الصفحة (رقم الصفحة
+  // والوحدة والتاريخ) — كام سطر، فالحد 6 سطور / 30% مش 4 / 25%.
+  if (slipEstimate == 1 &&
+      brand >= 1 &&
+      term >= 1 &&
+      amount >= 1 &&
+      approved >= 1 &&
+      types >= 5 &&
+      outside.length <= 6 &&
+      outsideRatio <= 0.30) {
+    return make(VisaPageKind.visa, 'إيصال فيزا واحد كامل');
+  }
+
+  if (brand == 0 && term == 0 && amount == 0 && approved == 0) {
+    if (substantial) {
+      return make(
+        portalNumeric ? VisaPageKind.portal : VisaPageKind.other,
+        portalNumeric
+            ? 'شكل إيصالات بوابة/مستندات تأمين'
+            : 'مستند مش إيصالات فيزا',
+      );
+    }
+    return make(VisaPageKind.uncertain, 'مفيش علامات إيصالات فيزا واضحة');
+  }
+  return make(
+    VisaPageKind.uncertain,
+    'علامات إيصالات فيزا مش كفاية للتأكد',
+  );
+}
+
+VisaPdfClass classifyVisaPdfPages(List<VisaPageClass> pages) {
+  if (pages.isEmpty) {
+    return const VisaPdfClass(
+      false,
+      false,
+      'مش متأكد إنه ملف إيصالات فيزا (مفيش صفحات اتقرت)',
+      [],
+    );
+  }
+  for (var i = 0; i < pages.length; i++) {
+    final p = pages[i];
+    if (p.definiteBad) {
+      return VisaPdfClass(
+        false,
+        true,
+        'مش ملف إيصالات فيزا: ${p.reason} (صفحة ${i + 1})',
+        pages,
+      );
+    }
+  }
+  final visaPages = pages.where((p) => p.isVisa).length;
+  final uncertainSubstantial = pages
+      .where((p) => p.kind == VisaPageKind.uncertain && p.substantial)
+      .length;
+  if (visaPages > 0 && uncertainSubstantial == 0) {
+    return VisaPdfClass(true, true, 'ملف إيصالات فيزا', pages);
+  }
+  if (visaPages > 0) {
+    return VisaPdfClass(
+      false,
+      false,
+      'مش متأكد إنه ملف إيصالات فيزا بس (فيه صفحة مش واضحة)',
+      pages,
+    );
+  }
+  return VisaPdfClass(
+    false,
+    false,
+    'مش متأكد إنه ملف إيصالات فيزا',
+    pages,
+  );
+}
+
 bool sameDay(ReceiptItem a, ReceiptItem b) =>
     a.date == null || b.date == null || a.date == b.date;
 
@@ -22589,7 +22892,7 @@ void _collect(RecognizedText res, double x0, double scale, MCollector col) {
 // قراءة الصفحة كلها + قراءة شرائح مكبّرة، وبعدين دمج النتايج (نفس الإيصال بيتعدّ مرة)
 int _tmStrips = 0, _tmOcr = 0; // تشخيص: مجموع الوقت (ms) لعمل الشرائح وللـ OCR
 
-Future<void> ocrPageStrips(
+Future<VisaPageClass?> ocrPageStrips(
   TextRecognizer rec,
   String pngPath,
   String prefix,
@@ -22616,7 +22919,7 @@ Future<void> ocrPageStrips(
       } catch (_) {}
     }
     _tmOcr += tWhole;
-    return;
+    return classifyVisaPageLines(toLines(whole), idSlip: true);
   }
   if (whole != null) _collect(whole, 0, 1, col);
   final t1 = sw.elapsedMilliseconds;
@@ -22631,6 +22934,7 @@ Future<void> ocrPageStrips(
     } catch (_) {}
   }
   _tmOcr += tWhole + (sw.elapsedMilliseconds - t1);
+  return whole == null ? null : classifyVisaPageLines(toLines(whole));
 }
 
 // ───────── حالة فحص إيصالات الدفع: بتتحفظ بعد كل ملف علشان لو التطبيق اتقفل يكمّل من مكانه ─────────
@@ -22928,6 +23232,9 @@ class MResult {
       0; // 0 = لسه ما اتراجعش، 1 = صح (يفضل مع ملفات اليوم)، -1 = غلط (مستبعد)
   bool notToday = false; // مستبعد تلقائياً: تاريخ المحتوى مش النهارده
   String? notTodayKeepDay; // يوم تأكيد «صح»: صالح لليوم ده بس
+  bool notVisa = false; // مش ملف إيصالات فيزا (بوابة/كولاج/مستند/مش مؤكد)
+  bool visaClassified = false; // اتصنّف بقاعدة الفيزا الحالية (الكاش القديم يتعاد)
+  String? visaReason;
   final TextEditingController ctl = TextEditingController();
   MResult(this.pdfName);
 
@@ -22936,7 +23243,8 @@ class MResult {
   bool seqBad =
       false; // العدد مختلف عن تسلسل الـ RRN بـ kSoftGap إيصالات أو أكتر
   bool get ok =>
-      verdict != 0 || (idOk && cntOk && (!seqBad || _sysCntMatch(this)));
+      verdict != 0 ||
+      (!notVisa && idOk && cntOk && (!seqBad || _sysCntMatch(this)));
   // فرق بسيط (أقل من kSoftGap إيصالات، ناقص أو زيادة): الملف سليم ومش بيدخل المراجعة، بس عليه علامة تحذير ⚠️
   bool get softWarn {
     if (excluded || pending || verdict != 0 || !ok) return false;
@@ -22969,6 +23277,9 @@ class MResult {
     'verdict': verdict,
     'nt': notToday,
     if (notTodayKeepDay != null) 'ntk': notTodayKeepDay,
+    'nv': notVisa,
+    'vc': visaClassified,
+    if (visaReason != null) 'vr': visaReason,
     'dayUsed': dayUsed,
     'monthUsed': monthUsed,
     'exp': ctl.text,
@@ -23002,6 +23313,9 @@ class MResult {
     r.verdict = (j['verdict'] as num?)?.toInt() ?? 0;
     r.notToday = j['nt'] == true;
     r.notTodayKeepDay = j['ntk'] is String ? j['ntk'] as String : null;
+    r.notVisa = j['nv'] == true;
+    r.visaClassified = j['vc'] == true;
+    r.visaReason = j['vr'] is String ? j['vr'] as String : null;
     r.dayUsed = j['dayUsed'] as String?;
     r.monthUsed = j['monthUsed'] as String?;
     r.ctl.text = (j['exp'] ?? '').toString();
@@ -23250,6 +23564,17 @@ const List<_NoteKind> _kNoteKinds = [
     'Nothing to do, this is normal.',
   ),
   _NoteKind(
+    'notvisa',
+    2,
+    Icons.credit_card_off_outlined,
+    'مش ملف إيصالات فيزا',
+    'Not a Visa receipts file',
+    'ملف الدفع لازم يكون إيصالات فيزا بس. الملف ده فيه إيصالات بوابة أو صورة أوراق/كولاج أو علامات الفيزا مش كفاية، فمش محسوب.',
+    'A payment file must contain Visa receipts only. This file contains portal receipts, a document photo/collage, or not enough Visa slip structure, so it is not counted.',
+    'لو انت متأكد إنه ملف إيصالات فيزا، علّمه «صح ✓» واختار الماكينة وهيتعدّ.',
+    'If you are sure it is a Visa receipts file, mark it OK and assign the machine to count it.',
+  ),
+  _NoteKind(
     'nofile',
     2,
     Icons.folder_off_outlined,
@@ -23314,6 +23639,7 @@ final List<List<Object>> _noteRules = [
   [RegExp(r'صفحات ما لقيتش فيها إيصالات'), 'emptypages'],
   [RegExp(r'^إيصال متكرر'), 'dup'],
   [RegExp(r'الطريقتين اختلفوا|طرق العد اختلفت'), 'methoddiff'],
+  [RegExp(r'مش ملف إيصالات فيزا|مش متأكد إنه ملف إيصالات فيزا'), 'notvisa'],
   [RegExp(r'إقفال/ملخص'), 'nonpay'],
   [RegExp(r'الملف الأصلي مش موجود'), 'nofile'],
   [RegExp(r'مش قادر أعرف التاريخ'), 'datefail'],
@@ -23382,6 +23708,20 @@ _St _statusOf(MResult r) {
       Colors.grey,
     );
   }
+  if (r.notVisa && r.excluded) {
+    return const _St(
+      'مستبعد — مش ملف إيصالات فيزا',
+      'Excluded — not a Visa receipts file',
+      Colors.grey,
+    );
+  }
+  if (r.notVisa) {
+    return const _St(
+      'مش ملف إيصالات فيزا — للمراجعة',
+      'Not a Visa receipts file — review',
+      kReviewTone,
+    );
+  }
   if (r.excluded) return const _St('مستبعد', 'Excluded', Colors.grey);
   if (r.pending)
     return const _St('لسه ما اتعدّش', 'Not counted yet', Colors.blueGrey);
@@ -23446,6 +23786,17 @@ String _mSummary(BuildContext c, MResult r) {
       c,
       '🚫 مستبعد — مش بتاع النهارده$d',
       '🚫 Excluded — not today$d',
+    );
+  }
+  if (r.notVisa) {
+    return _l(
+      c,
+      r.excluded
+          ? '🚫 مستبعد — مش ملف إيصالات فيزا'
+          : '⚠️ مش ملف إيصالات فيزا — للمراجعة',
+      r.excluded
+          ? '🚫 Excluded — not a Visa receipts file'
+          : '⚠️ Not a Visa receipts file — review',
     );
   }
   if (r.excluded) return _l(c, 'مستبعد (علامة غلط)', 'Excluded (marked wrong)');
@@ -23614,6 +23965,12 @@ Widget _flagChip(BuildContext c, String text, MaterialColor col) => Container(
 
 Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
   final cs = Theme.of(c).colorScheme;
+  if (r.notVisa) {
+    return Text(
+      _mSummary(c, r),
+      style: TextStyle(fontSize: kFsSm, color: cs.onSurfaceVariant),
+    );
+  }
   if (r.excluded || r.pending) {
     return Text(
       r.pending && busy
@@ -26080,6 +26437,20 @@ class _MachinesPageState extends State<MachinesPage>
   // صح = يفضل مع ملفات اليوم، غلط = يتشال من الإرسال والعد والفولدر. الضغط تاني بيلغي الاختيار
   void setVerdict(MResult r, int v, {bool toggle = true}) {
     final nv = (toggle && r.verdict == v) ? 0 : v;
+    if (nv > 0 && r.notVisa) {
+      // «صح ✓» قرار أحمد: الملف يرجع يتسمّى ويتعدّ ومش هيستبعد بالتصنيف
+      r.notVisa = false;
+      r.visaClassified = true;
+      r.visaReason = null;
+      r.idNotes.removeWhere(
+        (n) =>
+            n.contains('مش ملف إيصالات فيزا') ||
+            n.contains('مش متأكد إنه ملف إيصالات فيزا'),
+      );
+    }
+    if (nv == 0 && r.verdict > 0) {
+      r.visaClassified = false; // شال «صح»: الفحص الجاي يعيد التصنيف
+    }
     if (nv > 0 && r.notToday) {
       // علّمته صح: يرجع محسوب ومش هيستبعد تاني
       r.notToday = false;
@@ -26107,9 +26478,8 @@ class _MachinesPageState extends State<MachinesPage>
     } catch (_) {}
     saveMState(results);
     setState(() {});
-    // علّمته صح بس التطبيق مش عارف ماكينته: اسأل عليها وسمّيه وعدّه
-    if (nv > 0 && r.newName == null && r.tidUsed == null && !busy)
-      assignMachine(r);
+    // علّمته صح وهو لسه مش متسمّي: سمّيه (واسأل عن الماكينة لو مش معروفة) وعدّه
+    if (nv > 0 && r.newName == null && !busy) assignMachine(r);
   }
 
   // تحديد الماكينة بإيدك لملف مش معروف: بيتسمّى وبيتعدّ وبيدخل في إيصالات اليوم
@@ -26121,7 +26491,9 @@ class _MachinesPageState extends State<MachinesPage>
     );
     if (guess != null && (guess < 1 || guess > machineCount)) guess = null;
     int? sel = guess;
-    final picked = await showDialog<int>(
+    final picked = (r.tidUsed != null && r.orderNum != null)
+        ? r.orderNum
+        : await showDialog<int>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
@@ -26181,6 +26553,9 @@ class _MachinesPageState extends State<MachinesPage>
       r.idNotes.add('فشل التسمية: ${e.toString().split('\n').first}');
     }
     r.verdict = 1;
+    r.notVisa = false;
+    r.visaClassified = true;
+    r.visaReason = null;
     if (r.notToday) {
       r.notToday = false;
       r.notTodayKeepDay = todayStamp();
@@ -26492,6 +26867,59 @@ class _MachinesPageState extends State<MachinesPage>
   }
 
 
+  // تطبيق تصنيف «إيصالات فيزا بس»: البوابة/الكولاج مستبعد نهائياً من العد،
+  // وغير المؤكد يفضل للمراجعة بعدد صفر. قرار «صح ✓» اليدوي يغلب التصنيف.
+  bool _applyVisaClass(MResult r, VisaPdfClass cls) {
+    if (r.verdict > 0) {
+      r.notVisa = false;
+      r.visaClassified = true;
+      r.visaReason = null;
+      return true;
+    }
+    r.visaClassified = true;
+    r.visaReason = cls.reason;
+    if (cls.isVisa) {
+      r.notVisa = false;
+      return true;
+    }
+    r.notVisa = true;
+    r.count = 0;
+    r.cntOk = true;
+    r.seqBad = false;
+    r.idOk = false;
+    r.pageCounts = {};
+    r.pageWarn = {};
+    r.pageNote = {};
+    r.amtSum = 0;
+    r.amtRead = 0;
+    r.detail = cls.definite
+        ? 'مستبعد — مش ملف إيصالات فيزا'
+        : 'للمراجعة — مش متأكد إنه ملف إيصالات فيزا';
+    r.idNotes.removeWhere(
+      (n) =>
+          n.contains('مش ملف إيصالات فيزا') ||
+          n.contains('مش متأكد إنه ملف إيصالات فيزا'),
+    );
+    r.idNotes.add(
+      '🚫 ${cls.reason}. لو هو ملف إيصالات فيزا اضغط «صح ✓»',
+    );
+    final op = r.openPath;
+    try {
+      if (op != null && op != r.srcPath && op.startsWith(destDir)) {
+        File(op).deleteSync(); // النسخة المتسمية بس، الأصلي ما يتلمسش
+      }
+    } catch (_) {}
+    r.newName = null;
+    r.openPath = r.srcPath;
+    if (cls.definite) {
+      r.verdict = -1;
+      r.tidUsed = null;
+      r.orderNum = null;
+    }
+    _dbg('NOT_VISA ${r.pdfName}: ${cls.reason} definite=${cls.definite}');
+    return false;
+  }
+
   // بيرجّع رسالة لو مفيش حاجة جديدة يفحصها
   Future<String?> _identifyAll(
     TextRecognizer rec, {
@@ -26589,6 +27017,8 @@ class _MachinesPageState extends State<MachinesPage>
     // اللي هيتعاد استخدامه ككاش (اتعرّف واتعدّ قبل كده ونسخته موجودة)
     bool reusable(MResult? r) {
       if (r == null || r.pending || r.count < 0) return false;
+      // كاش قبل قاعدة «فيزا بس» يتعاد تصنيفه، إلا لو أحمد قرر بنفسه صح/غلط
+      if (!r.visaClassified && r.verdict == 0) return false;
       if (r.count == 0 && r.verdict == 0 && !r.notToday && r.idOk) {
         return false; // فشل قبل كده: يتعاد
       }
@@ -26712,11 +27142,10 @@ class _MachinesPageState extends State<MachinesPage>
   // ⚡ تعريف سريع من صور الصفحات (JPEG) جوه الـ PDF مباشرة: نفس الصور اللي العد السريع بيقراها، من غير تحويل.
   // بيتقبل بس لو النتيجة قوية بنفس شرط الوقوف البدري بتاع الطريقة القديمة (Terminal ID واضح + يوم معقول)،
   // غير كده بنرجع للطريقة القديمة (تحويل الصفحات) من الأول. القراءات بتتحفظ علشان العد ما يعيدهاش.
-  Future<(StringBuffer, Map<String, double>, MIdent)?> _identifyFromJpeg(
-    MResult r,
-    Uint8List bytes,
-    TextRecognizer rec,
-  ) async {
+  Future<
+    (StringBuffer, Map<String, double>, MIdent, List<VisaPageClass>)?
+  >
+  _identifyFromJpeg(MResult r, Uint8List bytes, TextRecognizer rec) async {
     final A2RPdfPagePlan plan;
     try {
       plan = await _pdfPagePlanAsync(bytes);
@@ -26726,6 +27155,7 @@ class _MachinesPageState extends State<MachinesPage>
     if (plan.pages.isEmpty) return null;
     final sb = StringBuffer();
     final votes = <String, double>{};
+    final classes = <VisaPageClass>[];
     var id = MIdent();
     for (var pi = 0; pi < plan.pages.length && pi < 25; pi++) {
       if (stopReq) throw const ScanStopped();
@@ -26735,19 +27165,28 @@ class _MachinesPageState extends State<MachinesPage>
       try {
         final res = await _ocrJpegPage(rec, bytes, rg, 'idj_$pi', keep: true);
         sb.writeln(res.text);
+        classes.add(
+          classifyVisaPageLines(toLines(res), idSlip: _isIdSlip(res)),
+        );
         _tidVotes(res.text).forEach((k, v) => votes[k] = (votes[k] ?? 0) + v);
       } catch (_) {
         continue;
       }
       id = _identify(sb.toString());
       final rk = _rankVotes(votes);
-      if (id.day != null &&
+      final cls = classifyVisaPdfPages(classes);
+      if (!cls.isVisa && cls.definite) {
+        _dbg('ID_JPEG ${r.pdfName}: ${cls.reason}');
+        return (sb, votes, id, classes);
+      }
+      if (cls.isVisa &&
+          id.day != null &&
           _plausibleDay(id.day, id.month) &&
           rk.isNotEmpty &&
           rk.first.value >= 3 &&
           (rk.length < 2 || rk.first.value >= rk[1].value * 2)) {
         _dbg('ID_JPEG ${r.pdfName}: ${pi + 1} صفحة');
-        return (sb, votes, id);
+        return (sb, votes, id, classes);
       }
     }
     _dbg('ID_JPEG ${r.pdfName}: مش واضح، هنحوّل الصفحات (الطريقة القديمة)');
@@ -26759,11 +27198,13 @@ class _MachinesPageState extends State<MachinesPage>
     var sb = StringBuffer();
     var votes = <String, double>{};
     var id = MIdent();
+    var classes = <VisaPageClass>[];
     final fast = await _identifyFromJpeg(r, bytes, rec);
     if (fast != null) {
       sb = fast.$1;
       votes = fast.$2;
       id = fast.$3;
+      classes = fast.$4;
     }
     for (var pi = 0; fast == null && pi < 25; pi++) {
       if (stopReq) throw const ScanStopped();
@@ -26785,6 +27226,9 @@ class _MachinesPageState extends State<MachinesPage>
           try {
             final res = await _ocr(rec, tp.path);
             sb.writeln(res.text);
+            classes.add(
+              classifyVisaPageLines(toLines(res), idSlip: _isIdSlip(res)),
+            );
             _tidVotes(res.text)
                 .forEach((k, v) => votes[k] = (votes[k] ?? 0) + v);
           } catch (_) {}
@@ -26798,8 +27242,12 @@ class _MachinesPageState extends State<MachinesPage>
       if (!got) break;
       id = _identify(sb.toString());
       final rk = _rankVotes(votes);
-      // وقف بدري لو الماكينة واضحة (Terminal ID مقروء بوضوح) واليوم معروف
-      if (id.day != null &&
+      final cls = classifyVisaPdfPages(classes);
+      if (!cls.isVisa && cls.definite) break;
+      // وقف بدري لو صفحة فيزا واضحة والماكينة واضحة واليوم معروف.
+      // ورقة التعريف لوحدها ما توقفش: نكمّل لحد ما نشوف صفحة إيصالات.
+      if (cls.isVisa &&
+          id.day != null &&
           rk.isNotEmpty &&
           rk.first.value >= 3 &&
           (rk.length < 2 || rk.first.value >= rk[1].value * 2)) {
@@ -26834,6 +27282,17 @@ class _MachinesPageState extends State<MachinesPage>
         mode: FileMode.append,
       );
     } catch (_) {}
+    // بوابة «فيزا بس» قبل التسمية والعد: البوابة/الكولاج ما يتسمّاش ولا يتعدّ،
+    // حتى لو فيه Terminal ID وتاريخ واضحين من إيصال فيزا واحد وسط الأوراق.
+    if (tid != null && terminals.containsKey(tid)) {
+      r.tidUsed = tid;
+      r.orderNum = terminals[tid]!.orderNum;
+    }
+    if (id.day != null && id.month != null) {
+      r.dayUsed = id.day;
+      r.monthUsed = id.month;
+    }
+    if (!_applyVisaClass(r, classifyVisaPdfPages(classes))) return;
     final top = rk.isNotEmpty ? rk.first.value : 0.0;
     final weak =
         tid != null &&
@@ -27189,12 +27648,17 @@ class _MachinesPageState extends State<MachinesPage>
     var total2 = 0;
     final pageAmt = <int, List<double>>{}; // رقم الصفحة -> المبالغ المقروءة
     final pageAmtN = <int, int>{}; // رقم الصفحة -> عدد علامات AMOUNT
+    final pageClasses = List<VisaPageClass?>.filled(ranges.length, null);
     final par = parallelCount;
     // معالجة نتيجة صفحة (بترتيب الصفحات دايماً - نفس المنطق للمتوازي والعادي)
     void process(int i, Object out) {
       try {
         if (out is! RecognizedText) throw out;
         final res = out;
+        pageClasses[i] = classifyVisaPageLines(
+          toLines(res),
+          idSlip: _isIdSlip(res),
+        );
         if (_isIdSlip(res)) {
           slips++;
         } else {
@@ -27296,6 +27760,24 @@ class _MachinesPageState extends State<MachinesPage>
       'FAST${par ? '-PAR$_parWorkers' : ''} ${r.pdfName}: ${ranges.length} صفحة، ${sw.elapsedMilliseconds ~/ 1000}ث، عدد $total (بالطريقة التانية $totalMx)، فشل $failed'
       '${cacheHits > 0 ? '، من قراءة التعريف $cacheHits' : ''}${rendered.isNotEmpty ? '، اتحولت ${rendered.length}' : ''}${retried > 0 ? '، اتعادت بالتحويل $retried' : ''}',
     );
+    // بوابة الفيزا على كل الصفحات، مش عينة التعريف بس: صفحة بوابة/كولاج
+    // في أي مكان تُلغي الملف حتى لو باقي الصفحات إيصالات فيزا.
+    final readClasses = pageClasses.whereType<VisaPageClass>().toList();
+    final fileClass = classifyVisaPdfPages(readClasses);
+    if (!fileClass.isVisa &&
+        (fileClass.definite ||
+            !readClasses.any((p) => p.isVisa))) {
+      _applyVisaClass(r, fileClass);
+      return true;
+    }
+    if (!fileClass.isVisa) {
+      r.cntOk = false;
+      r.cntNotes.add('${fileClass.reason} (راجع الصفحات)');
+    } else if (r.verdict == 0) {
+      r.notVisa = false;
+      r.visaClassified = true;
+      r.visaReason = null;
+    }
     if (total == 0 || failed == ranges.length) {
       // مفيش إيصالات اتقرت: الملف بيتعلّم للمراجعة بدل ما يتعد كله تاني بالطريقة البطيئة (اللي نتيجتها مش مضمونة).
       // الصفحات اللي فشلت اتجربت خلاص بالتحويل صفحة صفحة. لو الملف فيه إيصالات: ⋮ ← "عدّ بالطريقة البطيئة"
@@ -27658,6 +28140,11 @@ class _MachinesPageState extends State<MachinesPage>
     // "عدّ بالطريقة البطيئة" من ⋮ : المرة دي بس الملف ده يتعد بالتحويل + الشرائح (الطريقة القديمة الكاملة)
     final forceSlow = _forceSlow.remove(r.key);
     if (forceSlow) _dbg('FORCE_SLOW ${r.pdfName}');
+    if (r.notVisa && r.verdict <= 0 && !forceSlow) {
+      r.count = 0;
+      r.cntOk = true;
+      return;
+    }
     if (fastCount && !forceSlow) {
       try {
         if (await _countOneFast(r, rec, bytes, src)) return;
@@ -27678,6 +28165,7 @@ class _MachinesPageState extends State<MachinesPage>
     double? dpiCache; // مقاس الصفحات في الملف الممسوح واحد: نقيس مرة بس
     // صفحة صفحة (مش الملف كله مرة واحدة) علشان الذاكرة ما تخلصش والتطبيق ما يقفلش
     final failedPages = <int>[];
+    final pageClasses = <VisaPageClass>[];
     var consecFail = 0;
     for (var pg = 1; pg <= 400; pg++) {
       if (stopReq) throw const ScanStopped();
@@ -27700,7 +28188,13 @@ class _MachinesPageState extends State<MachinesPage>
             final tp = File('$mTmpDir/m_$pg.png');
             _ensureMTmp();
             await tp.writeAsBytes(png);
-            await ocrPageStrips(rec, tp.path, '$mTmpDir/m_${pg}_s', col);
+            final pc = await ocrPageStrips(
+              rec,
+              tp.path,
+              '$mTmpDir/m_${pg}_s',
+              col,
+            );
+            if (pc != null) pageClasses.add(pc);
             try {
               tp.deleteSync();
             } catch (_) {}
@@ -27744,6 +28238,20 @@ class _MachinesPageState extends State<MachinesPage>
       '(raster+png ${tRaster ~/ 1000}ث، شرائح ${_tmStrips ~/ 1000}ث، OCR ${_tmOcr ~/ 1000}ث)',
     );
     final sc = col.finish();
+    final fileClass = classifyVisaPdfPages(pageClasses);
+    if (!fileClass.isVisa &&
+        (fileClass.definite || !pageClasses.any((p) => p.isVisa))) {
+      _applyVisaClass(r, fileClass);
+      return;
+    }
+    if (!fileClass.isVisa) {
+      r.cntOk = false;
+      r.cntNotes.add('${fileClass.reason} (راجع الصفحات)');
+    } else if (r.verdict == 0) {
+      r.notVisa = false;
+      r.visaClassified = true;
+      r.visaReason = null;
+    }
     r.count = sc.count;
     if (failedPages.isNotEmpty) {
       r.cntOk = false;
