@@ -2608,8 +2608,17 @@ bool isA2rSystemSlipText(String text) {
 // v116: صورة شكلها ملخص فحص A2R SYSTEM بس القراءة ضعيفة (متصورة من شاشة والإيصال صغير في النص):
 // الشريط تحت الصورة لوحده علامة كفاية، أو A2R/SYSTEM مع إجمالي/تاريخ/كود وحدة، أو عنوانين من الأعداد.
 // المشكوك فيه ما بيختفيش: قراءة محسّنة، ولو لسه مش مؤكد بيروح مراجعة كصورة سيستم مش «مش مستند».
+// v119: علامات الباتش الحقيقي — الباتش يفضل باتش مهما حصل. CLOSE BATCH REPRINT
+// مفيهاش BATCH CLOSED، فكانت بتعدي لفحص السيستم وتتصنف صورة سيستم.
+bool _hasBatchMarkText(String text) {
+  if (_hasBatchClosedText(text)) return true;
+  final up = text.toUpperCase();
+  return RegExp(r'C[L1I][O0Q]SE\s*BATCH|BATCH\s*REPRINT|GRAND\s*T[O0]TALS')
+      .hasMatch(up);
+}
+
 bool looksLikeSysSlipSuspect(String text) {
-  if (_hasBatchClosedText(text)) return false;
+  if (_hasBatchMarkText(text)) return false;
   if (sysStripIn(text) != null) return true;
   final up = text.toUpperCase();
   final sysish = RegExp(r'A\s?[2Z]\s?R|S\s?Y\s?S\s?T\s?[E3]\s?M|OPERAT|CONSOL').hasMatch(up);
@@ -2637,7 +2646,7 @@ int portalMarkHits(String text) {
   return _portalMarks.where((m) => RegExp(m).hasMatch(up)).length;
 }
 bool isPortalReceiptText(String text) {
-  if (_hasBatchClosedText(text)) return false;
+  if (_hasBatchMarkText(text)) return false;
   // v117: رقم الترمنل ما بيحميش — إيصال البوابة نفسه شايل رقم الماكينة،
   // فالحماية دي كانت بتخليه يعدي باتش. الحماية BATCH CLOSED بس.
   final hits = portalMarkHits(text);
@@ -2647,7 +2656,7 @@ bool isPortalReceiptText(String text) {
       RegExp(r'TOTAL|E\s?G\s?[PRF]').hasMatch(text.toUpperCase());
 }
 bool isPortalSuspectText(String text) =>
-    !_hasBatchClosedText(text) && portalMarkHits(text) == 1;
+    !_hasBatchMarkText(text) && portalMarkHits(text) == 1;
 
 // v106: «دي صورة سيستم» / «دي صورة باتش» من ⋮ الكارت (بيتحفظ للمرة الجاية في .app_fix.json)
 String? kindOverrideOf(Map<String, dynamic> fixes, String key) {
@@ -2754,6 +2763,8 @@ SysTotal? parseSysConsole(
   bool force = false, // v106: «دي صورة سيستم» من ⋮ الكارت = اقراها سيستم من غير شروط الكشف
 }) {
   // الشريط بيتقرا لوحده وبيتشال من النص، علشان قراءة الورقة نفسها تفضل زي ما هي
+  // v119: علامة باتش = مش سيستم أبدًا (إلا اختيار يدوي صريح «دي صورة سيستم»)
+  if (!force && _hasBatchMarkText(text)) return null;
   final strip = sysStripIn(text);
   if (strip != null) {
     final ls = text.split('\n');
@@ -2805,12 +2816,13 @@ SysTotal? parseSysConsole(
   final newSlip = lab.hits >= 2 || (a2rSys && lab.hits >= 1);
   // v106: إيصال ملخص الكونسول الجديد (A2R SYSTEM): «A2R SYSTEM» / «SYSTEM TOTAL» أو العناوين الإنجليزي
   // مع كود الوحدة (AGAMY-2 ...). إيصال الباتش الحقيقي فيه BATCH CLOSED فمبيتلخبطش.
-  final sysSlip = !_hasBatchClosedText(text) &&
+  final sysSlip = !_hasBatchMarkText(text) &&
       (isA2rSystemSlipText(text) ||
           (newSlip && slipUnitCodeIn(text) != null));
   // v116: المشكوك فيه (شريط/علامات ملخص) مع مبلغ أو تاريخ بيتدخل صورة سيستم وبيروح مراجعة لو ناقص،
   // بدل ما يترفض ويختفي خالص وهو متصور من شاشة.
-  final suspect = looksLikeSysSlipSuspect(text) || strip != null;
+  final suspect =
+      !_hasBatchMarkText(text) && (looksLikeSysSlipSuspect(text) || strip != null);
   final strong =
       code != null ||
       sysSlip ||
@@ -6383,6 +6395,8 @@ String classifyReceipt(String text) {
   ];
   final batchRes = <RegExp>[
     RegExp(r'BATCH\s*CLOS'),
+    RegExp(r'CLOSE\s*BATCH'),
+    RegExp(r'GRAND\s*TOTALS'),
     RegExp(r'SUCCESSF'),
     RegExp(r'GRAND\s*TOTAL'),
     RegExp(r'TOTAL\s*NET'),
@@ -15625,7 +15639,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysNotToday(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, 'v119': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -17579,6 +17593,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ce['amt'] == null &&
                 ce['v118'] != true)
               hit = false;
+            // v119: باتش CLOSE BATCH REPRINT كان بيتحفظ سيستم — إعادة قراءة مرة واحدة
+            if ((kind == 'console' || kind == 'portal') &&
+                kindPre == null &&
+                !uxPre &&
+                ce['v119'] != true)
+              hit = false;
             // v109: صورة سيستم اتسجلت ومبلغها مش مقروء: تتقرا تاني مرة واحدة (قراءة SYSTEM TOTAL + إزالة التموجات)
             if (kind == 'console' && ce['amt'] == null && ce['v109'] != true) hit = false;
             // v112: صورة سيستم اتسجلت وأعدادها «متناقضة» (الإجمالي مقروء والإلكترونية لأ): تتقرا تاني مرة واحدة
@@ -17793,7 +17813,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, 'v119': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -17912,7 +17932,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, 'v119': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -18051,14 +18071,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _cachePut(key, {
               ..._receiptToCache(item, workPath != f.path ? rotDeg : null),
               'g96': true, // اتعدّى فحص "مستند ولا لأ" بتاع v96
-              'v117': true, 'v118': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
+              'v117': true, 'v118': true, 'v119': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
               if (edited != localFile.path) 'ed': sourceIdentity(edited),
             });
             applyReceiptFix(item, fixes, key);
             receiptAt[i] = item;
             processedItems.add(item);
           } else if (portalDoc || portalSuspect) {
-            _cachePut(fkey, {'k': 'portal', 'v117': true, 'v118': true, 'sus': portalSuspect});
+            _cachePut(fkey, {'k': 'portal', 'v117': true, 'v118': true, 'v119': true, 'sus': portalSuspect});
             _dbg('PORTAL_${portalDoc ? 'DROP' : 'REVIEW'} ${baseName(f.path)}');
             final igItem = ReceiptItem(
               path: f.path,
@@ -18084,7 +18104,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               processedItems.add(igItem);
             }
           } else {
-            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v117': true, 'v118': true});
+            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v117': true, 'v118': true, 'v119': true});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 'SKIP(مش مستند) ${baseName(f.path)}${notDoc ? ' (كلمات قليلة من غير علامة بنك)' : ''} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
