@@ -1048,13 +1048,15 @@ Widget _scanBar({
 
 // قايمة ⋮ الموحّدة (المظهر، الخلفية، الصيانة، الإصدار)
 Widget _moreMenu(BuildContext context,
-    {required bool busy, VoidCallback? onAddBatch}) {
+    {required bool busy, VoidCallback? onAddBatch, VoidCallback? onAddSys}) {
   final ar = AppSettings.of(context).isAr;
   return PopupMenuButton<String>(
     tooltip: tr('المزيد'),
     onSelected: (v) {
       if (v == 'addBatch') {
         onAddBatch?.call();
+      } else if (v == 'addSys') {
+        onAddSys?.call();
       } else if (v == 'appearance') {
         showAppearanceSheet(context);
       } else if (v == 'battery') {
@@ -1086,6 +1088,14 @@ Widget _moreMenu(BuildContext context,
           'addBatch',
           Icons.add_photo_alternate_outlined,
           ar ? 'ضيف صورة باتش من المعرض' : 'Add batch image from gallery',
+          enabled: !busy,
+        ),
+      if (onAddSys != null)
+        _menuItem(
+          context,
+          'addSys',
+          Icons.monitor_outlined,
+          ar ? 'ضيف صورة سيستم من المعرض' : 'Add system image from gallery',
           enabled: !busy,
         ),
       if (MediaQuery.sizeOf(context).width < 400)
@@ -15061,6 +15071,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  // v118: العكس برضو — من الباتش يضيف صورة سيستم من المعرض
+  Future<void> pickSysFromGallery() async {
+    try {
+      final paths = await pickFilesViaChooser(
+        context,
+        mime: 'image/*',
+        title: 'اختار صورة السيستم',
+        prefKey: 'defImage',
+      );
+      if (paths != null && paths.isNotEmpty) {
+        await runFullPipeline(manualPaths: paths, forceSys: true);
+      }
+    } catch (e) {
+      _dbg('pickSysFromGallery error: $e');
+    }
+  }
+
   void useDefaultOut() {
     saveOutDir(null);
     setState(() {
@@ -16691,6 +16718,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       primary: false,
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            onPressed: busy ? null : pickBatchFromGallery,
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+            label: const w.Text('ضيف صورة باتش من المعرض'),
+          ),
+        ),
+        const SizedBox(height: 6),
         _filterRowCompact(
           _sysReviewOnly,
           all.length,
@@ -17096,6 +17132,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     bool auto = false,
     bool lite = false,
     bool forceBatch = false,
+    bool forceSys = false,
   }) async {
     _fullRunning = true;
     if (!lite) await waitQuickIdle(); // لو الفحص الخفيف شغال نستناه يخلص
@@ -17134,6 +17171,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           manualPaths: manualPaths,
           lite: lite,
           forceBatch: forceBatch,
+          forceSys: forceSys,
         );
     } catch (e) {
       runErr = e;
@@ -17242,6 +17280,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     List<String>? manualPaths,
     bool lite = false,
     bool forceBatch = false,
+    bool forceSys = false,
   }) async {
     final granted = lite
         ? await Permission.manageExternalStorage.isGranted
@@ -17502,7 +17541,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           int? rotDeg;
           final ckey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxPre = fixes[ckey];
-          final kindPre = forceBatch ? 'batch' : kindOverrideOf(fixes, ckey);
+          final kindPre = forceBatch
+              ? 'batch'
+              : (forceSys ? 'sys' : kindOverrideOf(fixes, ckey));
           final ignPre = kindPre == 'batch'
               ? 'keep'
               : ((fxPre is Map && fxPre['ign'] is String)
@@ -17695,7 +17736,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (stopReq) break;
           final fkey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxm = fixes[fkey];
-          final kindOv = forceBatch ? 'batch' : kindOverrideOf(fixes, fkey);
+          final kindOv = forceBatch
+              ? 'batch'
+              : (forceSys ? 'sys' : kindOverrideOf(fixes, fkey));
           final ign = kindOv == 'batch'
               ? 'keep'
               : ((fxm is Map && fxm['ign'] is String)
@@ -18867,7 +18910,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         actions: [
           const NotificationBellButton(),
           const HeaderButtons(),
-          _moreMenu(context, busy: busy, onAddBatch: pickBatchFromGallery),
+          _moreMenu(context,
+              busy: busy,
+              onAddBatch: pickBatchFromGallery,
+              onAddSys: pickSysFromGallery),
         ],
       ),
       // v115: الفحص من الشريط السفلي بس زي v114 (أحمد شال اللوحة اللي فوق)
