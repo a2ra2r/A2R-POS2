@@ -113,9 +113,10 @@ bool _plausibleDay(String? d, String? m) {
 bool _truncatedDay(String a, String main) {
   final pa = a.split('.'), pm = main.split('.');
   if (pa.length != 2 || pm.length != 2) return false;
+  // v118: الرقم الأول ممكن يتقص من الشمال في صورة شاشة (6 بدل 16) زي ما بيتقص من اليمين
   return pa[1] == pm[1] &&
       pa[0].length < pm[0].length &&
-      pm[0].startsWith(pa[0]);
+      (pm[0].startsWith(pa[0]) || pm[0].endsWith(pa[0]));
 }
 
 // ───── قاعدة «النهارده بس» (أحمد 2026-12-14) ─────
@@ -1046,12 +1047,15 @@ Widget _scanBar({
 );
 
 // قايمة ⋮ الموحّدة (المظهر، الخلفية، الصيانة، الإصدار)
-Widget _moreMenu(BuildContext context, {required bool busy}) {
+Widget _moreMenu(BuildContext context,
+    {required bool busy, VoidCallback? onAddBatch}) {
   final ar = AppSettings.of(context).isAr;
   return PopupMenuButton<String>(
     tooltip: tr('المزيد'),
     onSelected: (v) {
-      if (v == 'appearance') {
+      if (v == 'addBatch') {
+        onAddBatch?.call();
+      } else if (v == 'appearance') {
         showAppearanceSheet(context);
       } else if (v == 'battery') {
         askBatteryExempt(force: true);
@@ -1076,6 +1080,14 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
     },
     // v115: كل عنصر بأيقونة من نفس الستايل، ومجموعات بفواصل، والمسح والريسيت تحت خالص بالأحمر
     itemBuilder: (_) => [
+      if (onAddBatch != null)
+        _menuItem(
+          context,
+          'addBatch',
+          Icons.add_photo_alternate_outlined,
+          ar ? 'ضيف صورة باتش من المعرض' : 'Add batch image from gallery',
+          enabled: !busy,
+        ),
       if (MediaQuery.sizeOf(context).width < 400)
         _menuItem(
           context,
@@ -2597,7 +2609,8 @@ bool looksLikeSysSlipSuspect(String text) {
   if (sysish && withIt) return true;
   final lab = slipLabelsOf(_linesFromText(text));
   if (lab.hits >= 2) return true; // v117: عنوانين من الملخص كفاية للشك حتى لو الكود ما اتقراش
-  return lab.hits >= 1 && slipUnitCodeIn(text) != null;
+  return lab.hits >= 1 &&
+      (slipUnitCodeIn(text) != null || withIt); // v118
 }
 
 // v116: إيصال بوابة (قسط تأمين) في صور التقفيل: علاماته اللاتيني (القارئ لاتيني بس فالعربي مش مقروء).
@@ -2869,14 +2882,29 @@ SysTotal? parseSysConsole(
   // صورة سيستم قوية بس الترمنل مش مقروء: برضه مش باتش (بتتسجل بترمنل فاضي وبيطلع تحذير)
   if (tid == null && !strong && !force) return null;
 
+  // v118: تاريخ الطباعة هو الأساس. أول تاريخ في النص ممكن يكون اسم ملف
+  // باين فوق الشاشة ومتقص منه رقم (6-12 بدل 16-12)، فكان بيستبعد الصورة كلها
+  // ببوابة «النهارده بس» وتختفي من غير مراجعة. من غير طباعة: أكتر تاريخ متكرر،
+  // وتواريخ أسماء الملفات (_Summary/.pdf) بتتتجاهل.
   String? date;
-  final dm = RegExp(
-    r'(?<!\d)(\d{1,2})\s?[.\-/]\s?(\d{1,2})\s?[.\-/]\s?(20\d{2})(?!\d)',
-  ).firstMatch(text);
-  if (dm != null) {
-    date = '${int.parse(dm.group(1)!)}.${int.parse(dm.group(2)!)}';
-  } else if (printedM != null) {
+  if (printedM != null) {
     date = '${int.parse(printedM.group(3)!)}.${int.parse(printedM.group(2)!)}';
+  } else {
+    final counts = <String, int>{};
+    for (final m in RegExp(
+      r'(?<!\d)(\d{1,2})\s?[.\-/]\s?(\d{1,2})\s?[.\-/]\s?(20\d{2})(?!\d)',
+    ).allMatches(text)) {
+      final tail = text.substring(m.end, (m.end + 12).clamp(0, text.length));
+      if (RegExp(r'^\s*[_\-.]?\s*(SUMMARY|PDF)', caseSensitive: false)
+          .hasMatch(tail)) {
+        continue;
+      }
+      final d = '${int.parse(m.group(1)!)}.${int.parse(m.group(2)!)}';
+      counts[d] = (counts[d] ?? 0) + 1;
+    }
+    if (counts.isNotEmpty) {
+      date = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    }
   }
   var printed = '';
   if (printedM != null) {
@@ -11982,7 +12010,10 @@ bool applyReceiptNotToday(ReceiptItem it) {
 
 // بوابة المحتوى لصورة السيستم (إلا لو علّمتها صح قبل كده)
 bool applySysNotToday(SysTotal s) {
-  final nt = s.notTodayKeepDay != todayStamp() && contentNotToday(s.date);
+  // v118: مطبوعة النهارده = بتاعة النهارده مهما اتقرا تاريخ تاني غلط في الصورة
+  final nt = s.notTodayKeepDay != todayStamp() &&
+      !s.printed.startsWith(todayStamp()) &&
+      contentNotToday(s.date);
   if (nt == s.notToday) return false;
   s.notToday = nt;
   if (nt) s.review = null;
@@ -15000,6 +15031,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  // v118: «ضيف صورة باتش من المعرض» من قائمة ⋮: اختيار تطبيق المعرض،
+  // والصورة تدخل فحص التقفيل كباتش وتتقرا زي الباقي
+  Future<void> pickBatchFromGallery() async {
+    try {
+      final paths = await pickFilesViaChooser(
+        context,
+        mime: 'image/*',
+        title: 'اختر تطبيق المعرض',
+        prefKey: 'defImage',
+      );
+      if (paths == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: w.Text(
+                'منتقي الصور مش متاح في النسخة دي (الجزء الـ native ناقص).',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      if (paths.isNotEmpty) {
+        await runFullPipeline(manualPaths: paths, forceBatch: true);
+      }
+    } catch (e) {
+      _dbg('pickBatchFromGallery error: $e');
+    }
+  }
+
   void useDefaultOut() {
     saveOutDir(null);
     setState(() {
@@ -15537,7 +15598,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysNotToday(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -17034,6 +17095,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     List<String>? manualPaths,
     bool auto = false,
     bool lite = false,
+    bool forceBatch = false,
   }) async {
     _fullRunning = true;
     if (!lite) await waitQuickIdle(); // لو الفحص الخفيف شغال نستناه يخلص
@@ -17068,7 +17130,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     }
     try {
-      await _runPipelineInner(manualPaths: manualPaths, lite: lite);
+      await _runPipelineInner(
+          manualPaths: manualPaths,
+          lite: lite,
+          forceBatch: forceBatch,
+        );
     } catch (e) {
       runErr = e;
       rethrow;
@@ -17175,6 +17241,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _runPipelineInner({
     List<String>? manualPaths,
     bool lite = false,
+    bool forceBatch = false,
   }) async {
     final granted = lite
         ? await Permission.manageExternalStorage.isGranted
@@ -17435,7 +17502,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           int? rotDeg;
           final ckey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxPre = fixes[ckey];
-          final kindPre = kindOverrideOf(fixes, ckey);
+          final kindPre = forceBatch ? 'batch' : kindOverrideOf(fixes, ckey);
           final ignPre = kindPre == 'batch'
               ? 'keep'
               : ((fxPre is Map && fxPre['ign'] is String)
@@ -17460,16 +17527,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (kind == 'none' && autoRotate && ce['ar'] != true) hit = false;
             // v116: اللي اتسجل «مش مستند» أو باتش من غير BATCH CLOSED قبل كشف ملخص الفحص/البوابة:
             // يتقرا تاني مرة واحدة بس (ملخص متصور من شاشة كان بيختفي، وإيصال بوابة كان بيتحسب باتش)
-            if (kind == 'none' && ce['v117'] != true) hit = false;
+            if (kind == 'none' && ce['v118'] != true) hit = false;
             if (kind == 'receipt' &&
                 kindPre == null &&
                 !uxPre &&
                 ce['nobc'] == true &&
-                ce['v117'] != true)
+                ce['v118'] != true)
               hit = false;
             if (kind == 'console' &&
                 ce['amt'] == null &&
-                ce['v117'] != true)
+                ce['v118'] != true)
               hit = false;
             // v109: صورة سيستم اتسجلت ومبلغها مش مقروء: تتقرا تاني مرة واحدة (قراءة SYSTEM TOTAL + إزالة التموجات)
             if (kind == 'console' && ce['amt'] == null && ce['v109'] != true) hit = false;
@@ -17628,7 +17695,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (stopReq) break;
           final fkey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxm = fixes[fkey];
-          final kindOv = kindOverrideOf(fixes, fkey);
+          final kindOv = forceBatch ? 'batch' : kindOverrideOf(fixes, fkey);
           final ign = kindOv == 'batch'
               ? 'keep'
               : ((fxm is Map && fxm['ign'] is String)
@@ -17683,7 +17750,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -17802,7 +17869,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, 'v118': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -17941,14 +18008,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _cachePut(key, {
               ..._receiptToCache(item, workPath != f.path ? rotDeg : null),
               'g96': true, // اتعدّى فحص "مستند ولا لأ" بتاع v96
-              'v117': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
+              'v117': true, 'v118': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
               if (edited != localFile.path) 'ed': sourceIdentity(edited),
             });
             applyReceiptFix(item, fixes, key);
             receiptAt[i] = item;
             processedItems.add(item);
           } else if (portalDoc || portalSuspect) {
-            _cachePut(fkey, {'k': 'portal', 'v117': true, 'sus': portalSuspect});
+            _cachePut(fkey, {'k': 'portal', 'v117': true, 'v118': true, 'sus': portalSuspect});
             _dbg('PORTAL_${portalDoc ? 'DROP' : 'REVIEW'} ${baseName(f.path)}');
             final igItem = ReceiptItem(
               path: f.path,
@@ -17974,7 +18041,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               processedItems.add(igItem);
             }
           } else {
-            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v117': true});
+            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v117': true, 'v118': true});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 'SKIP(مش مستند) ${baseName(f.path)}${notDoc ? ' (كلمات قليلة من غير علامة بنك)' : ''} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -18800,7 +18867,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         actions: [
           const NotificationBellButton(),
           const HeaderButtons(),
-          _moreMenu(context, busy: busy),
+          _moreMenu(context, busy: busy, onAddBatch: pickBatchFromGallery),
         ],
       ),
       // v115: الفحص من الشريط السفلي بس زي v114 (أحمد شال اللوحة اللي فوق)
@@ -21255,33 +21322,34 @@ class _ReviewPageState extends State<ReviewPage> {
   Future<void> _openSystem() async {
     var system = widget.sysLineOf?.call(item)?.sys;
     if (system == null) {
-      system = await showModalBottomSheet<SysTotal>(
-        context: context,
-        isScrollControlled: true,
-        builder: (c) => SafeArea(
-          child: SizedBox(
-            height: 400,
-            child: ListView(
-              children: [
-                const ListTile(title: Text('اختار صورة السيستم المطابقة')),
-                for (final x in widget.systems)
-                  ListTile(
-                    leading: const Icon(Icons.image_outlined),
-                    title: Text(x.file),
-                    subtitle: Text(
-                      'ماكينة ${x.tid == null ? 'غير معروفة' : terminals[x.tid]?.orderNum} • ${x.date ?? 'تاريخ غير معروف'} • ${x.amount?.toStringAsFixed(2) ?? 'مبلغ غير مقروء'}',
-                    ),
-                    onTap: () => Navigator.pop(c, x),
-                  ),
-                if (widget.systems.isEmpty)
-                  const ListTile(title: Text('مفيش صور سيستم في الفحص الحالي')),
-              ],
-            ),
-          ),
-        ),
+      // v118: اختيار صورة السيستم من متصفحات/تطبيقات الصور زي إضافة الباتش،
+      // مش قائمة أسماء ملفات. الصورة المختارة تتقرا سيستم وتتفتح للمراجعة.
+      final paths = await pickFilesViaChooser(
+        context,
+        mime: 'image/*',
+        title: 'اختار صورة السيستم المطابقة',
+        prefKey: 'defImage',
       );
+      if (paths == null || paths.isEmpty || !mounted) return;
+      final path = paths.first;
+      final rec = TextRecognizer(script: TextRecognitionScript.latin);
+      try {
+        final res = await rec.processImage(InputImage.fromFilePath(path));
+        system = parseSysConsole(
+          res.text,
+          baseName(path),
+          rt: res,
+          path: path,
+          force: true,
+        );
+      } catch (_) {
+        system = null;
+      } finally {
+        await rec.close();
+      }
+      system ??= SysTotal(null, null, null, '', baseName(path), path: path);
     }
-    if (system == null || !mounted) return;
+    if (!mounted) return;
     final result = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
