@@ -2583,6 +2583,49 @@ bool isA2rSystemSlipText(String text) {
   ).hasMatch(up);
 }
 
+// v116: صورة شكلها ملخص فحص A2R SYSTEM بس القراءة ضعيفة (متصورة من شاشة والإيصال صغير في النص):
+// الشريط تحت الصورة لوحده علامة كفاية، أو A2R/SYSTEM مع إجمالي/تاريخ/كود وحدة، أو عنوانين من الأعداد.
+// المشكوك فيه ما بيختفيش: قراءة محسّنة، ولو لسه مش مؤكد بيروح مراجعة كصورة سيستم مش «مش مستند».
+bool looksLikeSysSlipSuspect(String text) {
+  if (_hasBatchClosedText(text)) return false;
+  if (sysStripIn(text) != null) return true;
+  final up = text.toUpperCase();
+  final sysish = RegExp(r'A\s?[2Z]\s?R|S\s?Y\s?S\s?T\s?[E3]\s?M|OPERAT|CONSOL').hasMatch(up);
+  final withIt = RegExp(r'T[O0]TAL|E\s?G\s?[PRF]|PRINTED').hasMatch(up) ||
+      RegExp(r'(?<!\d)\d{1,2}\s?[.\-/]\s?\d{1,2}\s?[.\-/]\s?20\d{2}(?!\d)').hasMatch(text) ||
+      slipUnitCodeIn(text) != null;
+  if (sysish && withIt) return true;
+  final lab = slipLabelsOf(_linesFromText(text));
+  return lab.hits >= 2 && slipUnitCodeIn(text) != null;
+}
+
+// v116: إيصال بوابة (قسط تأمين) في صور التقفيل: علاماته اللاتيني (القارئ لاتيني بس فالعربي مش مقروء).
+// كان بيعدي كباتش عادي علشان علامات عامة زي TOTAL/THANK YOU. المؤكد بيطلع كارت صغير رمادي مستبعد
+// بره العد والمراجعة ويرجع بـ«رجّعه»، والمشكوك فيه (علامة واحدة) بيروح مراجعة مش بيتحسب باتش.
+// إيصال الباتش الحقيقي فيه BATCH CLOSED وترمنل معروف، فدول بيحموه من الاستبعاد.
+const List<String> _portalMarks = [
+  'INSURANCE', 'EINSURANCE', 'POLICY', 'PREMIUM', 'TRAFFIC',
+  'LICEN[CS]E', 'PLATE', 'CHASSIS', 'VEHICLE', 'MOTOR\\s*NO',
+  'قسط التأمين', 'إيصال بوابة', 'مرور', 'لوحة', 'شاسيه',
+];
+int portalMarkHits(String text) {
+  final up = text.toUpperCase();
+  return _portalMarks.where((m) => RegExp(m).hasMatch(up)).length;
+}
+bool isPortalReceiptText(String text) {
+  if (_hasBatchClosedText(text)) return false;
+  if (findTerminalIn([text]) != null) return false;
+  final hits = portalMarkHits(text);
+  if (hits >= 2) return true;
+  return hits == 1 &&
+      RegExp(r'INSURANCE|قسط التأمين').hasMatch(text.toUpperCase()) &&
+      RegExp(r'TOTAL|E\s?G\s?[PRF]').hasMatch(text.toUpperCase());
+}
+bool isPortalSuspectText(String text) =>
+    !_hasBatchClosedText(text) &&
+    findTerminalIn([text]) == null &&
+    portalMarkHits(text) == 1;
+
 // v106: «دي صورة سيستم» / «دي صورة باتش» من ⋮ الكارت (بيتحفظ للمرة الجاية في .app_fix.json)
 String? kindOverrideOf(Map<String, dynamic> fixes, String key) {
   final v = fixes['kind:$key'];
@@ -2742,6 +2785,9 @@ SysTotal? parseSysConsole(
   final sysSlip = !_hasBatchClosedText(text) &&
       (isA2rSystemSlipText(text) ||
           (newSlip && slipUnitCodeIn(text) != null));
+  // v116: المشكوك فيه (شريط/علامات ملخص) مع مبلغ أو تاريخ بيتدخل صورة سيستم وبيروح مراجعة لو ناقص،
+  // بدل ما يترفض ويختفي خالص وهو متصور من شاشة.
+  final suspect = looksLikeSysSlipSuspect(text) || strip != null;
   final strong =
       code != null ||
       sysSlip ||
@@ -2749,7 +2795,8 @@ SysTotal? parseSysConsole(
       (titleish && extra >= 1) ||
       extra >= 3 ||
       (newSlip && lab.hits >= 3 && amount != null) ||
-      (strip?.tid != null && amount != null);
+      (strip?.tid != null && amount != null) ||
+      (suspect && (amount != null || printedish));
 
   String? tid = findTerminalIn([text]);
   tid ??= RegExp(r'(?<!\d)(50\d{6})(?!\d)').firstMatch(text)?.group(1);
@@ -2813,7 +2860,10 @@ SysTotal? parseSysConsole(
       if (classifyReceipt(text) != 'other') return null;
       if (findTerminalIn([text]) == null) return null;
     }
-  } else if (classifyReceipt(text) == 'batch' && !hasTitle && !titleish) {
+  } else if (classifyReceipt(text) == 'batch' &&
+      !hasTitle &&
+      !titleish &&
+      !suspect) {
     return null; // إيصال بنك حقيقي، مش سيستم
   }
   // صورة سيستم قوية بس الترمنل مش مقروء: برضه مش باتش (بتتسجل بترمنل فاضي وبيطلع تحذير)
@@ -15487,7 +15537,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysNotToday(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v116': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -17408,6 +17458,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ce['v106'] != true)
               hit = false;
             if (kind == 'none' && autoRotate && ce['ar'] != true) hit = false;
+            // v116: اللي اتسجل «مش مستند» أو باتش من غير BATCH CLOSED قبل كشف ملخص الفحص/البوابة:
+            // يتقرا تاني مرة واحدة بس (ملخص متصور من شاشة كان بيختفي، وإيصال بوابة كان بيتحسب باتش)
+            if (kind == 'none' && ce['v116'] != true) hit = false;
+            if (kind == 'receipt' &&
+                kindPre == null &&
+                !uxPre &&
+                ce['nobc'] == true &&
+                ce['v116'] != true)
+              hit = false;
+            if (kind == 'console' &&
+                ce['amt'] == null &&
+                ce['v116'] != true)
+              hit = false;
             // v109: صورة سيستم اتسجلت ومبلغها مش مقروء: تتقرا تاني مرة واحدة (قراءة SYSTEM TOTAL + إزالة التموجات)
             if (kind == 'console' && ce['amt'] == null && ce['v109'] != true) hit = false;
             // v112: صورة سيستم اتسجلت وأعدادها «متناقضة» (الإجمالي مقروء والإلكترونية لأ): تتقرا تاني مرة واحدة
@@ -17466,6 +17529,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 cs0.srcKey ??= ckey;
                 applySysFix(cs0);
                 sysReads.add(cs0);
+              } else if (kind == 'portal') {
+                // v116: إيصال بوابة مؤكد: كارت صغير رمادي مستبعد، بره العد والمراجعة، ويرجع بـ«رجّعه»
+                if (ignPre != 'keep') {
+                  final igItem = ReceiptItem(
+                    path: f.path,
+                    key: ckey,
+                    how: 'portal',
+                    ignoredDoc: true,
+                  );
+                  igItem.ign = 'drop';
+                  ignoredAt[i] = igItem;
+                  processedItems.add(igItem);
+                }
               } else if (kind == 'pay') {
                 excludedPay.add(baseName(f.path));
                 if (ignPre != 'drop' && ce['auto'] != true) {
@@ -17560,13 +17636,41 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     : null);
           final uxPin = kindOv == null && fxm is Map && fxm['ux'] == true; // v107
           if ((ign != 'keep' && !uxPin) || kindOv == 'sys') {
-            final sp = parseSysConsole(
+            var sp = parseSysConsole(
               res.text,
               baseName(f.path),
               rt: res,
               path: f.path,
               force: kindOv == 'sys',
             );
+            // v116: شكلها ملخص فحص والقراءة الأولى ما أكدتهاش (متصورة من شاشة): قراءة محسّنة قبل ما نسيبها
+            if (sp == null && looksLikeSysSlipSuspect(res.text) && !stopReq) {
+              try {
+                final ep = '$tmpDir/w${wid}_sys_suspect.jpg';
+                await enhanceImageAsync(f.path, ep);
+                final resE = await recognizer.processImage(
+                  InputImage.fromFilePath(ep),
+                );
+                sp = parseSysConsole(
+                  resE.text,
+                  baseName(f.path),
+                  rt: resE,
+                  path: f.path,
+                );
+                if (sp != null) res = resE;
+              } catch (_) {}
+              // لسه مش مؤكد: ما يختفيش، بيروح مراجعة كصورة سيستم ناقصة (ترمنل الشريط لو مقروء)
+              sp ??= SysTotal(
+                sysStripIn(res.text)?.tid,
+                null,
+                null,
+                '',
+                baseName(f.path),
+                path: f.path,
+                stripTid: sysStripIn(res.text)?.tid,
+                unitCode: slipUnitCodeIn(res.text),
+              );
+            }
             if (sp != null) {
               final spFull = stopReq
                   ? sp
@@ -17579,7 +17683,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v116': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -17624,6 +17728,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             autoPay = isPaymentPhoto(res.text);
           }
 
+          // v116: إيصال بوابة مؤكد ما بيتحسبش باتش: كارت صغير رمادي مستبعد ويرجع بـ«رجّعه».
+          // المشكوك فيه (علامة بوابة واحدة) بيروح مراجعة كمتجاهل، مش بيتحسب ولا بيختفي.
+          var portalDoc = false;
+          var portalSuspect = false;
+          if (ign != 'keep' && !uxPin && kindOv != 'batch') {
+            portalDoc = isPortalReceiptText(res.text);
+            portalSuspect = !portalDoc && isPortalSuspectText(res.text);
+            if (portalDoc || portalSuspect) isReceipt = false;
+          }
+
           SysTotal? sysRot;
           var sysRotSrc = f.path;
           if (!isReceipt && !skipPay && autoRotate) {
@@ -17651,7 +17765,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 }
                 if ((receiptScore(r2.text) >= 2 ||
                         findTerminalIn([r2.text]) != null) &&
-                    classifyReceipt(r2.text) != 'payment') {
+                    classifyReceipt(r2.text) != 'payment' &&
+                    !isPortalReceiptText(r2.text) &&
+                    !isPortalSuspectText(r2.text)) {
                   res = r2;
                   workPath = tp;
                   rotDeg = deg;
@@ -17686,7 +17802,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v116': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -17825,11 +17941,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _cachePut(key, {
               ..._receiptToCache(item, workPath != f.path ? rotDeg : null),
               'g96': true, // اتعدّى فحص "مستند ولا لأ" بتاع v96
+              'v116': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
               if (edited != localFile.path) 'ed': sourceIdentity(edited),
             });
             applyReceiptFix(item, fixes, key);
             receiptAt[i] = item;
             processedItems.add(item);
+          } else if (portalDoc || portalSuspect) {
+            _cachePut(fkey, {'k': 'portal', 'v116': true, 'sus': portalSuspect});
+            _dbg('PORTAL_${portalDoc ? 'DROP' : 'REVIEW'} ${baseName(f.path)}');
+            final igItem = ReceiptItem(
+              path: f.path,
+              key: fkey,
+              how: 'portal',
+              ignoredDoc: true,
+            );
+            if (portalDoc) igItem.ign = 'drop'; // مؤكد: صغير رمادي، المشكوك يفضل كبير للمراجعة
+            ignoredAt[i] = igItem;
+            processedItems.add(igItem);
           } else if (skipPay) {
             excludedPay.add(baseName(f.path));
             _cachePut(fkey, {'k': 'pay', 'auto': autoPay});
@@ -17845,7 +17974,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               processedItems.add(igItem);
             }
           } else {
-            _cachePut(fkey, {'k': 'none', 'ar': autoRotate});
+            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v116': true});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 'SKIP(مش مستند) ${baseName(f.path)}${notDoc ? ' (كلمات قليلة من غير علامة بنك)' : ''} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
