@@ -2596,7 +2596,8 @@ bool looksLikeSysSlipSuspect(String text) {
       slipUnitCodeIn(text) != null;
   if (sysish && withIt) return true;
   final lab = slipLabelsOf(_linesFromText(text));
-  return lab.hits >= 2 && slipUnitCodeIn(text) != null;
+  if (lab.hits >= 2) return true; // v117: عنوانين من الملخص كفاية للشك حتى لو الكود ما اتقراش
+  return lab.hits >= 1 && slipUnitCodeIn(text) != null;
 }
 
 // v116: إيصال بوابة (قسط تأمين) في صور التقفيل: علاماته اللاتيني (القارئ لاتيني بس فالعربي مش مقروء).
@@ -2614,7 +2615,8 @@ int portalMarkHits(String text) {
 }
 bool isPortalReceiptText(String text) {
   if (_hasBatchClosedText(text)) return false;
-  if (findTerminalIn([text]) != null) return false;
+  // v117: رقم الترمنل ما بيحميش — إيصال البوابة نفسه شايل رقم الماكينة،
+  // فالحماية دي كانت بتخليه يعدي باتش. الحماية BATCH CLOSED بس.
   final hits = portalMarkHits(text);
   if (hits >= 2) return true;
   return hits == 1 &&
@@ -2622,9 +2624,7 @@ bool isPortalReceiptText(String text) {
       RegExp(r'TOTAL|E\s?G\s?[PRF]').hasMatch(text.toUpperCase());
 }
 bool isPortalSuspectText(String text) =>
-    !_hasBatchClosedText(text) &&
-    findTerminalIn([text]) == null &&
-    portalMarkHits(text) == 1;
+    !_hasBatchClosedText(text) && portalMarkHits(text) == 1;
 
 // v106: «دي صورة سيستم» / «دي صورة باتش» من ⋮ الكارت (بيتحفظ للمرة الجاية في .app_fix.json)
 String? kindOverrideOf(Map<String, dynamic> fixes, String key) {
@@ -15537,7 +15537,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       applySysNotToday(sp);
       saveKindOverride(key, 'sys');
       await loadScanCache();
-      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v116': true, ...sp.toJson()});
+      _cachePut(key, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, ...sp.toJson()});
       await saveScanCache();
       final oldPath = item.path;
       if (!mounted) return;
@@ -17460,16 +17460,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (kind == 'none' && autoRotate && ce['ar'] != true) hit = false;
             // v116: اللي اتسجل «مش مستند» أو باتش من غير BATCH CLOSED قبل كشف ملخص الفحص/البوابة:
             // يتقرا تاني مرة واحدة بس (ملخص متصور من شاشة كان بيختفي، وإيصال بوابة كان بيتحسب باتش)
-            if (kind == 'none' && ce['v116'] != true) hit = false;
+            if (kind == 'none' && ce['v117'] != true) hit = false;
             if (kind == 'receipt' &&
                 kindPre == null &&
                 !uxPre &&
                 ce['nobc'] == true &&
-                ce['v116'] != true)
+                ce['v117'] != true)
               hit = false;
             if (kind == 'console' &&
                 ce['amt'] == null &&
-                ce['v116'] != true)
+                ce['v117'] != true)
               hit = false;
             // v109: صورة سيستم اتسجلت ومبلغها مش مقروء: تتقرا تاني مرة واحدة (قراءة SYSTEM TOTAL + إزالة التموجات)
             if (kind == 'console' && ce['amt'] == null && ce['v109'] != true) hit = false;
@@ -17683,7 +17683,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               spFull.srcKey ??= fkey;
               applySysFix(spFull);
               sysReads.add(spFull);
-              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v116': true, ...spFull.toJson()});
+              _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, ...spFull.toJson()});
               try {
                 File('$outputDir/ocr_debug.txt').writeAsStringSync(
                   '##### ${baseName(f.path)} (سيستم) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n'
@@ -17802,7 +17802,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             spFull.srcKey ??= fkey;
             applySysFix(spFull);
             sysReads.add(spFull);
-            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v116': true, ...spFull.toJson()});
+            _cachePut(fkey, {'k': 'console', 'v109': true, 'v112': true, 'v113': true, 'v114r': true, 'v117': true, ...spFull.toJson()});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 '##### ${baseName(f.path)} (سيستم متلفّة) tid=${spFull.tid} amt=${spFull.amount} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
@@ -17941,14 +17941,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _cachePut(key, {
               ..._receiptToCache(item, workPath != f.path ? rotDeg : null),
               'g96': true, // اتعدّى فحص "مستند ولا لأ" بتاع v96
-              'v116': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
+              'v117': true, // اتعدّى كشف ملخص الفحص/البوابة بتاع v116
               if (edited != localFile.path) 'ed': sourceIdentity(edited),
             });
             applyReceiptFix(item, fixes, key);
             receiptAt[i] = item;
             processedItems.add(item);
           } else if (portalDoc || portalSuspect) {
-            _cachePut(fkey, {'k': 'portal', 'v116': true, 'sus': portalSuspect});
+            _cachePut(fkey, {'k': 'portal', 'v117': true, 'sus': portalSuspect});
             _dbg('PORTAL_${portalDoc ? 'DROP' : 'REVIEW'} ${baseName(f.path)}');
             final igItem = ReceiptItem(
               path: f.path,
@@ -17974,7 +17974,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               processedItems.add(igItem);
             }
           } else {
-            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v116': true});
+            _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v117': true});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
                 'SKIP(مش مستند) ${baseName(f.path)}${notDoc ? ' (كلمات قليلة من غير علامة بنك)' : ''} ⏱ ${swF.elapsedMilliseconds}ms (OCR1 ${msOcr1}ms)\n',
