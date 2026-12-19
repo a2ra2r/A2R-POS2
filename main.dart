@@ -26285,6 +26285,41 @@ class _MachinesPageState extends State<MachinesPage>
     with WidgetsBindingObserver {
   String? pdfDir; // null = مستندات واتساب (تلقائي)
   int days = 0;
+
+  // واتساب التلقائي: النهارده بس زي ما هو. فولدر اختاره أحمد بإيده:
+  // ملفاته تتفحص حسب الفترة المختارة (اليوم/يومين/3 أيام/الكل).
+  bool _inPeriod(DateTime fd, DateTime now) {
+    if (pdfDir == null) return isTodayDate(fd, now);
+    if (days < 0) return true;
+    final cutoff = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(Duration(days: days));
+    return !fd.isBefore(cutoff);
+  }
+
+  DateTime _periodCutoff(DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    if (pdfDir == null) return today;
+    if (days < 0) return DateTime(2000);
+    return today.subtract(Duration(days: days));
+  }
+
+  // تاريخ محتوى (يوم.شهر) بره الفترة المختارة؟
+  bool _contentOutsidePeriod(String cd, DateTime now) {
+    if (pdfDir == null) return contentNotToday(cd);
+    if (days < 0) return false;
+    final parts = cd.split('.');
+    final d = int.tryParse(parts[0]);
+    final m = parts.length > 1 ? int.tryParse(parts[1]) : null;
+    if (d == null || m == null) return false;
+    var dt = DateTime(now.year, m, d);
+    if (dt.isAfter(now.add(const Duration(days: 1)))) {
+      dt = DateTime(now.year - 1, m, d); // أول السنة: تاريخ من آخر اللي فاتت
+    }
+    return dt.isBefore(_periodCutoff(now));
+  }
   bool skipDone = true;
   bool reviewOnly = false;
   String _q = '';
@@ -26317,11 +26352,17 @@ class _MachinesPageState extends State<MachinesPage>
       var n = 0, size = 0, latest = 0;
       for (final d in dirs) {
         if (d.path == destDir || d.path == defaultMDest) continue;
-        for (final e in d.listSync().whereType<File>()) {
+        for (final e
+            in d
+                .listSync(recursive: pdfDir != null, followLinks: false)
+                .whereType<File>()) {
+          if (e.path.startsWith('$destDir/') ||
+              e.path.startsWith('$defaultMDest/'))
+            continue; // ناتج التطبيق نفسه
           final b = baseName(e.path);
           if (b.startsWith('.')) continue;
           final fd = fileDate(e);
-          if (!isTodayDate(fd, DateTime.now())) continue; // بوابة التحميل
+          if (!_inPeriod(fd, DateTime.now())) continue; // بوابة الفترة
           var isPdf = b.toLowerCase().trim().endsWith('.pdf');
           if (!isPdf &&
               !b
@@ -26806,6 +26847,8 @@ class _MachinesPageState extends State<MachinesPage>
     if (res != null) {
       savePdfDir(res);
       setState(() => pdfDir = res);
+      // اختيار الفولدر = فحص ملفاته على طول، مش يستنى زرار الفحص
+      if (!busy) await start(count: true);
     }
   }
 
@@ -27459,19 +27502,26 @@ class _MachinesPageState extends State<MachinesPage>
       if (d.path == destDir || d.path == defaultMDest)
         continue; // ناتج التطبيق نفسه
       try {
-        for (final e in d.listSync().whereType<File>()) {
+        // فولدر مختار يدوياً: ملفاته وفولدراته الفرعية كلها. واتساب: زي ما هو.
+        for (final e
+            in d
+                .listSync(recursive: pdfDir != null, followLinks: false)
+                .whereType<File>()) {
+          if (e.path.startsWith('$destDir/') ||
+              e.path.startsWith('$defaultMDest/'))
+            continue; // ناتج التطبيق نفسه
           final n = baseName(e.path);
           final fd = fileDate(e);
           var isPdf = n.toLowerCase().trim().endsWith('.pdf');
           if (!isPdf &&
-              isTodayDate(fd, now) &&
+              _inPeriod(fd, now) &&
               !n
                   .substring(n.lastIndexOf('.') + 1)
                   .contains(RegExp(r'[A-Za-z0-9]'))) {
             isPdf = _hasPdfHeader(e); // ملفات واتساب DOC-... من غير امتداد
           }
           if (!isPdf) {
-            if (isTodayDate(fd, now))
+            if (_inPeriod(fd, now))
               _dbg('SKIP(مش PDF) $n  size=${e.lengthSync()}');
             continue;
           }
@@ -27480,10 +27530,10 @@ class _MachinesPageState extends State<MachinesPage>
             _dbg('SKIP(تقرير التطبيق) $n');
             continue;
           }
-          if (!isTodayDate(fd, now)) {
-            // بوابة التحميل: اللي اتحمّل قبل النهارده ما يتفحصش أصلاً
+          if (!_inPeriod(fd, now)) {
+            // بوابة الفترة: واتساب النهارده بس، والفولدر المختار حسب الفترة
             if (fd.isAfter(cutoff.subtract(const Duration(days: 14)))) {
-              _dbg('SKIP(مش متحمل النهارده: $fd) $n');
+              _dbg('SKIP(بره الفترة: $fd) $n');
             }
             continue;
           }
@@ -27864,18 +27914,14 @@ class _MachinesPageState extends State<MachinesPage>
     String text,
   ) {
     if (r.notTodayKeepDay == todayStamp() || r.verdict > 0) return;
+    final now = DateTime.now();
     String? cd =
         (day != null && month != null) ? '$day.$month' : null;
-    if (cd == null || !contentNotToday(cd)) {
-      final now = DateTime.now();
-      final od = oldPdfDay(
-        text,
-        DateTime(now.year, now.month, now.day),
-        now,
-      );
+    if (cd == null || !_contentOutsidePeriod(cd, now)) {
+      final od = oldPdfDay(text, _periodCutoff(now), now);
       if (od != null) cd = od;
     }
-    if (cd == null || !contentNotToday(cd)) return;
+    if (cd == null || !_contentOutsidePeriod(cd, now)) return;
     final parts = cd.split('.');
     r.dayUsed = parts[0];
     r.monthUsed = parts[1];
