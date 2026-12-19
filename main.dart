@@ -11417,6 +11417,39 @@ Map<String, dynamic> _pdfRecords() {
   }
 }
 
+// تاريخ الباتش بصيغة يوم.شهر من غير أصفار زيادة (18.12)، والمش مفهوم = null
+String? normBatchDate(String? date) {
+  if (date == null) return null;
+  final parts = date.trim().split('.');
+  if (parts.length != 2) return null;
+  final d = int.tryParse(parts[0]), m = int.tryParse(parts[1]);
+  if (d == null || m == null || d < 1 || d > 31 || m < 1 || m > 12) {
+    return null;
+  }
+  return '$d.$m';
+}
+
+// تاريخ الباتشات الأغلب في مجموعة (علشان غلطة قراءة واحدة ما تمنعش الضم،
+// والباتش الشاذ بيتعلّم للمراجعة زي ما هو). مفيش تاريخ مقروء = null.
+String? majorityBatchDate(Iterable<ReceiptItem> items) {
+  final votes = <String, int>{};
+  for (final it in items) {
+    if (it.ignoredDoc || it.skip || it.userExcluded) continue;
+    final d = normBatchDate(it.dateFix ?? it.date);
+    if (d == null) continue;
+    votes[d] = (votes[d] ?? 0) + 1;
+  }
+  String? best;
+  var bestN = 0;
+  votes.forEach((d, n) {
+    if (n > bestN) {
+      best = d;
+      bestN = n;
+    }
+  });
+  return best;
+}
+
 List<ReceiptItem> mergeReviewedReceipts(
   List<ReceiptItem> fresh,
   List<ReceiptItem> previous,
@@ -15052,7 +15085,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ListTile(
                 leading: const Icon(Icons.picture_as_pdf_outlined),
                 title: const w.Text('ملف PDF فيه الباتشات'),
-                subtitle: const w.Text('يتفك صفحات ويتفحص، والإكسل والـ PDF الجديد بالترتيب الصح'),
+                subtitle: const w.Text('يتفك صفحات ويتفحص، وينضم لنفس الفحص لو نفس تاريخ الباتشات'),
                 onTap: () => Navigator.pop(c, 'pdf'),
               ),
               ListTile(
@@ -17346,6 +17379,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final previousSystems = manualPaths == null
         ? <SysTotal>[]
         : List<SysTotal>.from(sysReads);
+    // حالة الفحص اللي شغال قبل الضم، علشان لو الملف الجديد تاريخه مختلف
+    // نرجّع الفحص زي ما كان بالظبط من غير لخبطة
+    final previousProcessed = manualPaths == null
+        ? <ReceiptItem>[]
+        : List<ReceiptItem>.from(processedItems);
+    final previousSysFull = manualPaths == null
+        ? <SysTotal>[]
+        : List<SysTotal>.from(sysReads);
+    final previousWarnings = List<String>.from(warnings);
+    final previousMissing = List<int>.from(missingTerminals);
+    final previousExcludedPay = List<String>.from(excludedPay);
+    final previousSourceNote = sourceNote;
     final oldFixes = loadFixes();
     // v106: اللي اتنقل من ⋮ الكارت (سيستم ↔ باتش) ميرجعش مرتين
     previousReceipts.removeWhere(
@@ -18201,6 +18246,57 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     for (final ig in ignoredAt) {
       if (ig != null) ignoredItems.add(ig);
+    }
+
+    // ضم ملف تاني على نفس الفحص: ينضم بس لو تاريخ الباتشات اللي فيه
+    // نفس تاريخ باتشات الفحص اللي شغال. لو مختلف، الملف ما يتضافش
+    // والفحص القديم يرجع زي ما كان من غير لخبطة.
+    if (manualPaths != null && previousProcessed.isNotEmpty) {
+      final joiningPdf =
+          manualPaths.any((p) => p.toLowerCase().endsWith('.pdf')) ||
+          previousReceipts.any(
+            (it) =>
+                manualPdfPagePathsG.contains(it.path) ||
+                manualPdfPageKeysG.contains(it.key),
+          );
+      final prevDate = majorityBatchDate(previousReceipts);
+      final newDate = majorityBatchDate(rawReceipts);
+      if (joiningPdf &&
+          prevDate != null &&
+          newDate != null &&
+          prevDate != newDate) {
+        await saveScanCache();
+        if (mounted) {
+          setState(() {
+            busy = false;
+            progress = 0;
+            processedItems
+              ..clear()
+              ..addAll(previousProcessed);
+            sysReads
+              ..clear()
+              ..addAll(previousSysFull);
+            missingTerminals = previousMissing;
+            warnings
+              ..clear()
+              ..addAll(previousWarnings);
+            excludedPay
+              ..clear()
+              ..addAll(previousExcludedPay);
+            sourceNote = previousSourceNote;
+            status =
+                'الملف الجديد ما اتضافش: تاريخ الباتشات اللي فيه $newDate، '
+                'والفحص اللي شغال تاريخه $prevDate.\n'
+                'الفحص زي ما هو من غير لخبطة. لو عايز تفحص الملف ده، '
+                'ابدأ فحص جديد الأول وبعدين ضيفه.';
+          });
+        }
+        return;
+      }
+      if (joiningPdf && prevDate != null && newDate == prevDate) {
+        sourceNote =
+            '$sourceNote • اتضاف على نفس الفحص (تاريخ الباتشات $prevDate)';
+      }
     }
 
     final combined = mergeReviewedReceipts(rawReceipts, previousReceipts);
