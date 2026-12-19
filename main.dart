@@ -764,7 +764,8 @@ Widget _countMethodsPanel({
   );
 }
 
-Widget _statusBox(String text) => Builder(
+Widget _statusBox(String text, {bool? autoValue, void Function(bool)? onAuto}) =>
+    Builder(
   builder: (c) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
     decoration: BoxDecoration(
@@ -785,6 +786,26 @@ Widget _statusBox(String text) => Builder(
         ),
         const SizedBox(width: 8),
         Expanded(child: Text(text, style: const TextStyle(fontSize: kFsSm))),
+        if (autoValue != null) ...[
+          const SizedBox(width: 6),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 24,
+                child: Switch(
+                  value: autoValue,
+                  onChanged: onAuto,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              Text(
+                _l(c, 'تلقائي', 'Auto'),
+                style: const TextStyle(fontSize: kFsXs),
+              ),
+            ],
+          ),
+        ],
       ],
     ),
   ),
@@ -4166,8 +4187,8 @@ const List<List<String>> _kEnPhrases = [
     'Unit was determined by name/merchant only - verify the machine and tap Save',
   ],
   [
-    'اضغط "فحص التقفيل" لسحب الصور وتوليد الإكسيل والـ PDF.',
-    'Tap "Scan closing" to collect the images and generate the Excel and PDF.',
+    'اضغط "فحص التقفيل" للفحص والإكسيل والـPDF.',
+    'Tap "Scan closing" to scan and make the Excel and PDF.',
   ],
   [
     'التطبيق اتجاهل الصورة دي لأن شكلها إيصال دفع أو مستند مش باتش',
@@ -14189,7 +14210,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? customOut;
   bool busy = false;
   double progress = 0;
-  String status = 'اضغط "فحص التقفيل" لسحب الصور وتوليد الإكسيل والـ PDF.';
+  String status = 'اضغط "فحص التقفيل" للفحص والإكسيل والـPDF.';
   final List<ReceiptItem> processedItems = [];
   final List<SysTotal> sysReads = []; // صور السيستم اللي اتقرت
   String? standardXlsxPath;
@@ -19621,7 +19642,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _statsRow(),
           const SizedBox(height: 8),
           _runAllCard(),
-          _statusBox(status),
+          _statusBox(status, autoValue: autoScan, onAuto: (v) => _setAuto(v)),
           const SizedBox(height: 6),
           // تنظيم الواجهة (تصور أحمد): كل الأزرار شبكة واحدة 3×3 مطوية
           // افتراضيًا وتنزل بالسهم، و«فحص التقفيل» بس اللي ظاهر تحت.
@@ -19702,11 +19723,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                    _switchRow(
-                      'فحص تلقائي خفيف (يفحص الإيصال الجديد لوحده ويبعتلك إشعار بالنتيجة)',
-                      autoScan,
-                      (v) => _setAuto(v),
-                    ),
                     const Divider(height: 4),
                     _sourceChips(
                       context,
@@ -29531,11 +29547,6 @@ class _MachinesPageState extends State<MachinesPage>
             ' • ${_l(context, 'المخرجات', 'Output')}: ${destDir == defaultMDest ? _l(context, 'الافتراضي', 'Default') : baseName(destDir)}'
             '${autoScan ? ' • ${_l(context, 'فحص تلقائي ✓', 'Auto-scan ✓')}' : ''}',
             [
-              _switchRow(
-                'فحص تلقائي خفيف (يعدّ الملف الجديد لوحده ويبعتلك إشعار بالنتيجة)',
-                autoScan,
-                (v) => _setAuto(v),
-              ),
               _countMethodsPanel(busy: busy, onChanged: () => setState(() {})),
               const Divider(height: 4),
               _sourceChips(
@@ -29566,7 +29577,7 @@ class _MachinesPageState extends State<MachinesPage>
             ],
           ),
           _runAllCard(),
-          _statusBox(status),
+          _statusBox(status, autoValue: autoScan, onAuto: (v) => _setAuto(v)),
           const SizedBox(height: 6),
           _statHero(
             context,
