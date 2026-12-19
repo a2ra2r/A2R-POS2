@@ -23739,6 +23739,7 @@ class MResult {
   String? notTodayKeepDay; // يوم تأكيد «صح»: صالح لليوم ده بس
   bool notVisa = false; // مش ملف إيصالات فيزا (بوابة/كولاج/مستند/مش مؤكد)
   bool visaClassified = false; // اتصنّف بقاعدة الفيزا الحالية (الكاش القديم يتعاد)
+  bool manualPick = false; // اختاره أحمد يدوياً: يفضل في الفحص وما يضيعش لما فحص واتساب يشتغل
   String? visaReason;
   final TextEditingController ctl = TextEditingController();
   MResult(this.pdfName);
@@ -23784,6 +23785,7 @@ class MResult {
     if (notTodayKeepDay != null) 'ntk': notTodayKeepDay,
     'nv': notVisa,
     'vc': visaClassified,
+    if (manualPick) 'mp': true,
     if (visaReason != null) 'vr': visaReason,
     'dayUsed': dayUsed,
     'monthUsed': monthUsed,
@@ -23820,6 +23822,7 @@ class MResult {
     r.notTodayKeepDay = j['ntk'] is String ? j['ntk'] as String : null;
     r.notVisa = j['nv'] == true;
     r.visaClassified = j['vc'] == true;
+    r.manualPick = j['mp'] == true;
     r.visaReason = j['vr'] is String ? j['vr'] as String : null;
     r.dayUsed = j['dayUsed'] as String?;
     r.monthUsed = j['monthUsed'] as String?;
@@ -26643,6 +26646,7 @@ class _MachinesPageState extends State<MachinesPage>
     // وبتترجع لو نفس الملف اتفحص تاني، اختيار يدوي أو تحميل النهارده)
     results.addAll(
       loadMState().where((r) {
+        if (r.manualPick) return true; // اختيار يدوي: بوابة التحميل ما تستبعدوش
         final src = File(r.srcPath);
         if (r.srcPath.isNotEmpty && src.existsSync()) {
           return downloadedToday(src);
@@ -26825,7 +26829,7 @@ class _MachinesPageState extends State<MachinesPage>
         }
         return;
       }
-      if (paths.isNotEmpty) await start(manualPaths: paths);
+      if (paths.isNotEmpty) await start(manualPaths: paths, count: true); // يدوي: تسمية وعدّ في نفس الفحص، مش يستنى زرار فحص واتساب
     } catch (e) {
       _dbg('pickManualPdfs error: $e');
     }
@@ -27171,6 +27175,7 @@ class _MachinesPageState extends State<MachinesPage>
     bool count = false,
     List<String>? manualPaths,
     bool lite = false,
+    Set<String>? onlyKeys,
   }) async {
     if (busy) return;
     if (!lite) await waitQuickIdle(); // لو الفحص الخفيف شغال نستناه يخلص
@@ -27209,7 +27214,7 @@ class _MachinesPageState extends State<MachinesPage>
       );
     }
     try {
-      await _run(resumeOnly, count, manualPaths: manualPaths, lite: lite);
+      await _run(resumeOnly, count, manualPaths: manualPaths, lite: lite, onlyKeys: onlyKeys);
     } finally {
       sw.stop();
       if (!lite) {
@@ -27272,6 +27277,7 @@ class _MachinesPageState extends State<MachinesPage>
     bool count, {
     List<String>? manualPaths,
     bool lite = false,
+    Set<String>? onlyKeys,
   }) async {
     await prepareDefaultFiles();
     setState(() {
@@ -27320,7 +27326,7 @@ class _MachinesPageState extends State<MachinesPage>
         _dbg('PHASE2 start');
         rec = TextRecognizer(script: TextRecognitionScript.latin);
         recClosed = false;
-        await _countAll(rec, only: lite ? _liteNew.toSet() : null);
+        await _countAll(rec, only: onlyKeys != null ? results.where((r) => onlyKeys.contains(r.key)).toSet() : (lite ? _liteNew.toSet() : null));
         _dbg('PHASE2 done');
       }
       _flagDuplicates();
@@ -27493,6 +27499,16 @@ class _MachinesPageState extends State<MachinesPage>
     pdfs.sort((a, b) => baseName(a.path).compareTo(baseName(b.path)));
     if (manualPaths != null) pdfs.addAll(manualPaths.map((p) => File(p)));
     if (fresh) {
+      // ملف اختاره أحمد يدوياً قبل كده ولسه ما اتعدّش/موجود: يدخل فحص النهارده
+      // مع ملفات واتساب ويتعدّ، بدل ما فحص واتساب يمسحه من القايمة
+      for (final r in results) {
+        if (!r.manualPick || r.srcPath.isEmpty) continue;
+        if (pdfs.any((f) => f.path == r.srcPath)) continue;
+        final f = File(r.srcPath);
+        if (f.existsSync()) pdfs.add(f);
+      }
+    }
+    if (fresh) {
       // نفس الملف من مكانين ما يتكررش في القايمة
       final seenKeys = <String>{};
       pdfs.retainWhere((f) {
@@ -27576,8 +27592,12 @@ class _MachinesPageState extends State<MachinesPage>
       final f = pdfs[i];
       final name = baseName(f.path);
       final size = f.lengthSync();
+      final isManualPick =
+          (manualPaths?.contains(f.path) ?? false) ||
+          (prevByKey['$name:$size']?.manualPick ?? false);
       if (reuseKeys.contains('$name:$size')) {
         final r = prevByKey['$name:$size']!;
+        r.manualPick = r.manualPick || isManualPick;
         r.srcPath = f.path;
         results.add(r);
         saveMState(results);
@@ -27596,6 +27616,7 @@ class _MachinesPageState extends State<MachinesPage>
       }
       final dec = prevDecisions['$name:$size'];
       final r = MResult(name)
+        ..manualPick = isManualPick
         ..srcPath = f.path
         ..size = size
         ..verdict = dec?.$1 ?? 0
@@ -28815,6 +28836,16 @@ class _MachinesPageState extends State<MachinesPage>
       setState(() => status = 'اتعلّم للعد. اضغط \"فحص إيصالات الدفع\".');
   }
 
+  // «بداء العد»: يبدأ عدّ الملف ده فعلًا دلوقتي، مش يعلّمه ويستنى فحص واتساب
+  Future<void> startCountOne(MResult r) async {
+    if (busy) return;
+    r.count = -1;
+    r.tries = 0;
+    r.cntNotes.clear();
+    saveMState(results);
+    await start(resumeOnly: true, count: true, onlyKeys: {r.key});
+  }
+
   List<String> missingMachines() {
     final ign = loadIgnoredMachines();
     final got = results
@@ -29206,6 +29237,8 @@ class _MachinesPageState extends State<MachinesPage>
                                             openPdf(r.openPath);
                                           } else if (v == 'share') {
                                             shareOne(r);
+                                          } else if (v == 'startCount') {
+                                            startCountOne(r);
                                           } else if (v == 'recount') {
                                             recount(r);
                                           } else if (v == 'recountSlow') {
@@ -29248,6 +29281,11 @@ class _MachinesPageState extends State<MachinesPage>
                                             value: 'assign',
                                             enabled: !busy,
                                             child: const Text('تحديد الماكينة'),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'startCount',
+                                            enabled: !busy,
+                                            child: const Text('بداء العد'),
                                           ),
                                           PopupMenuItem(
                                             value: 'recount',
