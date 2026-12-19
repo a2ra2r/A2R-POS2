@@ -11430,6 +11430,82 @@ class ReceiptItem {
           weakId);
 }
 
+
+// ───────────── مراجعة ملف الخروج (إعادة قراءة مستقلة لملف الباتشات اللي خرج) ─────────────
+// المراجعة ما بتغيّرش النتيجة الأولى ولا الملفات: بتقارن بس، وأي فرق بيظهر للمراجعة.
+class OutputReviewRow {
+  final int orderNum;
+  final double? firstAmount;
+  final double? reviewAmount;
+  final int? firstTxn;
+  final int? reviewTxn;
+  final String note;
+  const OutputReviewRow({
+    required this.orderNum,
+    this.firstAmount,
+    this.reviewAmount,
+    this.firstTxn,
+    this.reviewTxn,
+    this.note = '',
+  });
+  bool get isDiff =>
+      note.isNotEmpty ||
+      firstAmount == null ||
+      reviewAmount == null ||
+      (firstAmount! - reviewAmount!).abs() >= 0.005 ||
+      (firstTxn != null && reviewTxn != null && firstTxn != reviewTxn);
+}
+
+({Map<int, double> amounts, Map<int, int?> txns, int unreadable})
+aggregateOutputReviewPages(
+  List<({int? orderNum, double amount, int? txn})> pages,
+) {
+  final amounts = <int, double>{};
+  final txns = <int, int?>{};
+  var unreadable = 0;
+  for (final page in pages) {
+    final n = page.orderNum;
+    if (n == null || page.amount <= 0) {
+      unreadable++;
+      continue;
+    }
+    amounts[n] = round2((amounts[n] ?? 0) + page.amount);
+    if (!txns.containsKey(n)) {
+      txns[n] = page.txn;
+    } else if (txns[n] == null || page.txn == null) {
+      txns[n] = null; // عدد معاملات ناقص في صفحة = مش معروف، مش صفر
+    } else {
+      txns[n] = txns[n]! + page.txn!;
+    }
+  }
+  return (amounts: amounts, txns: txns, unreadable: unreadable);
+}
+
+List<OutputReviewRow> compareOutputReviewTotals({
+  required Map<int, double> firstAmounts,
+  required Map<int, double> reviewAmounts,
+  Map<int, int?> firstTxns = const {},
+  Map<int, int?> reviewTxns = const {},
+  Map<int, String> notes = const {},
+}) {
+  final nums = <int>{
+    ...firstAmounts.keys,
+    ...reviewAmounts.keys,
+    ...notes.keys,
+  }.toList()..sort();
+  return [
+    for (final n in nums)
+      OutputReviewRow(
+        orderNum: n,
+        firstAmount: firstAmounts[n],
+        reviewAmount: reviewAmounts[n],
+        firstTxn: firstTxns[n],
+        reviewTxn: reviewTxns[n],
+        note: notes[n] ?? '',
+      ),
+  ];
+}
+
 // ───────────────────── نتايج قايمة التقفيل (بتفضل محفوظة حتى لو قفلت التطبيق) ─────────────────────
 final String closingStatePath = '$baseDir/.app_closing.json';
 
@@ -15319,6 +15395,228 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return;
     }
     await Share.shareXFiles(files, text: 'تقرير إيصالات الإسكندرية');
+  }
+
+  // مراجعة ملف الخروج: إعادة قراءة PDF الباتشات اللي خرج من الأول، من غير كاش القراءة الأولى.
+  // كل صفحة بتتقرا مرتين (زي ما هي + محسّنة) ولازم القراءتين يتفقوا في الماكينة والمبلغ؛
+  // الاختلاف أو الصفحة غير المقروءة بيظهروا للمراجعة بس، من غير تغيير النتيجة الأولى أو الملفات.
+  Future<void> reviewOutputFile() async {
+    if (busy) return;
+    final pdf = latestOutput('.pdf');
+    if (pdf == null || !File(pdf).existsSync()) {
+      setState(
+        () => status =
+            '⚠️ مفيش ملف خروج PDF لسه. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
+      );
+      return;
+    }
+    final dateCounts = <String, int>{};
+    for (final r in processedItems) {
+      if (r.date != null && !r.notToday) {
+        dateCounts[r.date!] = (dateCounts[r.date!] ?? 0) + 1;
+      }
+    }
+    final reportDate = dateCounts.isEmpty
+        ? null
+        : dateCounts.entries.reduce((a, b) => a.value > b.value ? a : b).key;
+    final firstItems = processedItems
+        .where(
+          (r) =>
+              r.counts &&
+              r.amount > 0 &&
+              r.orderNum != null &&
+              (reportDate == null || r.date == null || r.date == reportDate),
+        )
+        .toList();
+    if (firstItems.isEmpty) {
+      setState(
+        () => status =
+            '⚠️ مفيش نتيجة أولى للمقارنة. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
+      );
+      return;
+    }
+    final first = aggregateOutputReviewPages([
+      for (final r in firstItems)
+        (orderNum: r.orderNum, amount: r.amount, txn: r.txn),
+    ]);
+    final sw = Stopwatch()..start();
+    setState(() {
+      busy = true;
+      stopReq = false;
+      progress = 0;
+      status = 'جاري مراجعة ملف الخروج: ${baseName(pdf)}...';
+    });
+    final rec = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final pages = await extractPdfPages(File(pdf));
+      if (pages.isEmpty) {
+        throw StateError('مش قادر أفتح صفحات ملف الخروج ${baseName(pdf)}');
+      }
+      final reviewPages = <({int? orderNum, double amount, int? txn})>[];
+      final notes = <int, String>{};
+      final unreadablePages = <int>[];
+      int? orderOf(Analysis a) =>
+          a.tid != null ? terminals[a.tid]?.orderNum : null;
+      for (var i = 0; i < pages.length; i++) {
+        if (stopReq) break;
+        if (mounted) {
+          setState(() {
+            progress = (i + 1) / pages.length;
+            status =
+                'مراجعة ملف الخروج: صفحة ${i + 1} من ${pages.length} (قراءتين لكل صفحة)...';
+          });
+        }
+        try {
+          final rawRes = await _ocr(rec, pages[i].path);
+          final raw = analyzeLines(toLines(rawRes));
+          final enhPath = '$tmpDir/output_review_enh.jpg';
+          await enhanceImageAsync(pages[i].path, enhPath);
+          final enhRes = await _ocr(rec, enhPath);
+          final enh = analyzeLines(toLines(enhRes));
+          final rawOrder = orderOf(raw);
+          final enhOrder = orderOf(enh);
+          final rawOk = rawOrder != null && raw.val > 0;
+          final enhOk = enhOrder != null && enh.val > 0;
+          if (rawOk &&
+              enhOk &&
+              rawOrder == enhOrder &&
+              (raw.val - enh.val).abs() < 0.005) {
+            reviewPages.add((
+              orderNum: rawOrder,
+              amount: round2(raw.val),
+              txn: raw.txn ?? enh.txn,
+            ));
+            if (raw.txn != null && enh.txn != null && raw.txn != enh.txn) {
+              notes[rawOrder] =
+                  'عدد المعاملات اختلف بين قراءتي المراجعة (${raw.txn} و ${enh.txn})';
+            }
+          } else if (rawOk != enhOk) {
+            final a = rawOk ? raw : enh;
+            final n = rawOk ? rawOrder : enhOrder;
+            reviewPages.add((orderNum: n, amount: round2(a.val), txn: a.txn));
+            notes[n!] = 'صفحة ${i + 1} اتقرت قراءة واحدة بس في المراجعة';
+          } else {
+            unreadablePages.add(i + 1);
+            final n = rawOrder ?? enhOrder;
+            if (n != null) {
+              notes[n] =
+                  'صفحة ${i + 1}: قراءتا المراجعة اختلفتا '
+                  '(${raw.val.toStringAsFixed(2)} و ${enh.val.toStringAsFixed(2)})';
+            }
+            _dbg(
+              'OUTPUT_REVIEW_DIFF page=${i + 1} rawTid=${raw.tid} raw=${raw.val} '
+              'enhTid=${enh.tid} enh=${enh.val}',
+            );
+          }
+        } catch (e) {
+          unreadablePages.add(i + 1);
+          _dbg('OUTPUT_REVIEW_PAGE_FAIL page=${i + 1} $e');
+        }
+      }
+      if (stopReq) {
+        if (mounted) {
+          setState(() => status = 'اتوقفت مراجعة ملف الخروج. النتيجة الأولى زي ما هي.');
+        }
+        return;
+      }
+      final review = aggregateOutputReviewPages(reviewPages);
+      final rows = compareOutputReviewTotals(
+        firstAmounts: first.amounts,
+        reviewAmounts: review.amounts,
+        firstTxns: first.txns,
+        reviewTxns: review.txns,
+        notes: notes,
+      );
+      final diffs = rows.where((r) => r.isDiff).toList();
+      final matched = rows.where((r) => !r.isDiff).length;
+      final firstTotal = round2(
+        first.amounts.values.fold(0.0, (a, b) => a + b),
+      );
+      final reviewTotal = round2(
+        review.amounts.values.fold(0.0, (a, b) => a + b),
+      );
+      final bad = diffs.isNotEmpty || unreadablePages.isNotEmpty;
+      final summary = bad
+          ? '⚠️ مراجعة ملف الخروج: $matched ماكينة متفقة، '
+                '${diffs.length} ماكينة للمراجعة'
+                '${unreadablePages.isEmpty ? '' : '، وصفحات مش مقروءة: ${unreadablePages.join(' ، ')}'}.\n'
+                'إجمالي النتيجة الأولى ${firstTotal.toStringAsFixed(2)}، '
+                'وإجمالي المراجعة ${reviewTotal.toStringAsFixed(2)}.'
+          : '✅ مراجعة ملف الخروج تمام: ${rows.length} ماكينة متفقة، '
+                'الإجمالي ${firstTotal.toStringAsFixed(2)} في النتيجتين.';
+      if (mounted) setState(() => status = summary);
+      logScan(
+        tab: 'home',
+        title: bad ? '⚠️ مراجعة ملف الخروج فيها فروق' : '✅ مراجعة ملف الخروج تمام',
+        text:
+            '${baseName(pdf)} • ${pages.length} صفحة • $matched متفقة • '
+            '${diffs.length} للمراجعة • ⏱ ${fmtElapsed(sw.elapsed)}',
+        bad: bad,
+      );
+      if (!mounted) return;
+      String money(double? v) =>
+          v == null ? 'مش موجودة' : v.toStringAsFixed(2);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(bad ? '⚠️ فروق مراجعة ملف الخروج' : '✅ مراجعة ملف الخروج'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(summary),
+                  if (diffs.isNotEmpty) const SizedBox(height: 10),
+                  for (final r in diffs)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        '• ${machineLabel(r.orderNum)}: '
+                        'الأولى ${money(r.firstAmount)} / المراجعة ${money(r.reviewAmount)}'
+                        '${r.firstTxn != null || r.reviewTxn != null ? ' • معاملات ${r.firstTxn ?? '؟'} / ${r.reviewTxn ?? '؟'}' : ''}'
+                        '${r.note.isEmpty ? '' : '\n  ${r.note}'}',
+                      ),
+                    ),
+                  if (unreadablePages.isNotEmpty)
+                    Text('صفحات مش مقروءة في المراجعة: ${unreadablePages.join(' ، ')}'),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'المراجعة دي مقارنة بس: ما غيّرتش النتيجة الأولى ولا ملف الخروج.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('تمام'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => status =
+              '⚠️ مراجعة ملف الخروج وقفت: ${e.toString().split('\n').first}\nالنتيجة الأولى زي ما هي.',
+        );
+      }
+      _dbg('OUTPUT_REVIEW_FAIL $e');
+    } finally {
+      try {
+        await rec.close();
+      } catch (_) {}
+      if (mounted) {
+        setState(() {
+          busy = false;
+          stopReq = false;
+          progress = 0;
+        });
+      }
+    }
   }
 
   // أحدث ملف إخراج (إكسيل/PDF): من آخر معالجة، أو آخر ملف "الاسكندريه ..." في فولدر الإخراج
@@ -19274,6 +19572,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Icons.picture_as_pdf_outlined,
               'PDF',
               pdf == null ? null : () => openFile(pdf, 'application/pdf'),
+            ),
+            // مراجعة ملف الخروج بلاطة زي باقي الأزرار في نفس الشبكة،
+            // مش جنب «فحص التقفيل» اللي تحت.
+            _quickBtnBig(
+              Icons.fact_check_outlined,
+              _l(context, 'راجع ملف الخروج', 'Review output'),
+              busy || pdf == null ? null : reviewOutputFile,
             ),
           ]),
           const SizedBox(height: 6),
