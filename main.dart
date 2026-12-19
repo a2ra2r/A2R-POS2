@@ -6982,24 +6982,67 @@ double? mergeSecondRead(Analysis a, Analysis b) {
 }
 
 // بيحوّل صفحات ملف PDF لصور PNG (بيستخدم في حالة مفيش صور)
+// صفحة صفحة وبـ DPI آمن (الضلع الأطول ≤ ~2500 بكسل) زي باقي قراءات الـ PDF:
+// فك الملف كله مرة واحدة بـ 220 كان بيخلّي الذاكرة تخلص والتطبيق يخرج
+// وهو بيفحص ملف PDF صفحاته كبيرة/طويلة.
 Future<List<File>> extractPdfPages(File pdf) async {
   final out = <File>[];
   try {
     final bytes = await pdf.readAsBytes();
     final dir = Directory('$tmpDir/pdf')..createSync(recursive: true);
-    var i = 0;
     var h = 0;
     for (var j = 0; j < bytes.length; j += 997) {
       h = (h * 31 + bytes[j]) & 0x7fffffff;
     }
-    await for (final page in Printing.raster(bytes, dpi: 220)) {
-      i++;
-      final png = await page.toPng();
-      final f = File('${dir.path}/pdf${bytes.length}_${h}_p$i.png');
-      await f.writeAsBytes(png);
-      out.add(f);
+    var consecFail = 0;
+    for (var pi = 0; pi < 400; pi++) {
+      var got = false;
+      Object? lastErr;
+      // محاولتين: التانية بـ DPI أقل لو الأولى وقعت (ذاكرة/صفحة تقيلة)
+      for (var attempt = 0; attempt < 2 && !got; attempt++) {
+        try {
+          var dpi = await _safeDpi(bytes, pi, 220);
+          if (attempt == 1 && dpi > 110) dpi = dpi * 0.6;
+          await for (final page in Printing.raster(
+            bytes,
+            pages: [pi],
+            dpi: dpi,
+          )) {
+            final png = await page.toPng();
+            final f = File(
+              '${dir.path}/pdf${bytes.length}_${h}_p${pi + 1}.png',
+            );
+            await f.writeAsBytes(png, flush: true);
+            out.add(f);
+            got = true;
+          }
+          lastErr = null;
+        } catch (e) {
+          lastErr = e;
+          if (_pageEnd(e) || got) break;
+        }
+      }
+      if (got) {
+        consecFail = 0;
+        // نفسة صغيرة بين الصفحات علشان الذاكرة تلحق تفضى
+        await Future.delayed(const Duration(milliseconds: 5));
+        continue;
+      }
+      if (lastErr == null || _pageEnd(lastErr)) break; // نهاية الملف
+      _dbg(
+        'EXTRACT_PDF_FAIL ${baseName(pdf.path)} p${pi + 1}: '
+        '${lastErr.toString().split('\n').first}',
+      );
+      if (out.isEmpty) break; // أول صفحة وقعت: الملف كله مش قابل للفك
+      consecFail++;
+      if (consecFail >= 2) break;
     }
-  } catch (_) {}
+  } catch (e) {
+    _dbg(
+      'EXTRACT_PDF_FAIL ${baseName(pdf.path)}: '
+      '${e.toString().split('\n').first}',
+    );
+  }
   return out;
 }
 
