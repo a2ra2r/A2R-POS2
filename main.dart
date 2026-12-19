@@ -42,6 +42,8 @@ Future<void> main() async {
 // v116: بديل الصندوق الرمادي بتاع Flutter: كارت صغير محدود الارتفاع (جوه اللستة مايبقاش 100000 بكسل)
 String _lastItemErr = '';
 bool _pdfSrcOpenG = false; // v116: كارت «مصدر الـ PDF» في مراجعة الباتش مفتوح/مقفول (للجلسة بس)
+final Set<String> manualPdfPagePathsG = {}; // صفحات PDF اختارها أحمد يدوياً: باتشات، ومش بتتستبعد بتاريخ المحتوى
+final Set<String> manualPdfPageKeysG = {};
 Widget _safeErrorCard(FlutterErrorDetails d) {
   final m = d.exceptionAsString();
   if (m != _lastItemErr) {
@@ -6986,10 +6988,14 @@ Future<List<File>> extractPdfPages(File pdf) async {
     final bytes = await pdf.readAsBytes();
     final dir = Directory('$tmpDir/pdf')..createSync(recursive: true);
     var i = 0;
+    var h = 0;
+    for (var j = 0; j < bytes.length; j += 997) {
+      h = (h * 31 + bytes[j]) & 0x7fffffff;
+    }
     await for (final page in Printing.raster(bytes, dpi: 220)) {
       i++;
       final png = await page.toPng();
-      final f = File('${dir.path}/pdf${bytes.length}_p$i.png');
+      final f = File('${dir.path}/pdf${bytes.length}_${h}_p$i.png');
       await f.writeAsBytes(png);
       out.add(f);
     }
@@ -12021,6 +12027,12 @@ void keepAsExtraBatch(ReceiptItem it, List<ReceiptItem> all) {
 // بوابة المحتوى للباتش: تاريخه المقروء مش النهارده = مستبعد تلقائياً،
 // إلا لو انت أكدت تاريخه/علّمته صح قبل كده (dateFix).
 bool applyReceiptNotToday(ReceiptItem it) {
+  if (manualPdfPageKeysG.contains(it.key) ||
+      manualPdfPagePathsG.contains(it.path)) {
+    if (!it.notToday) return false;
+    it.notToday = false;
+    return true;
+  }
   final nt =
       it.notTodayKeepDay != todayStamp() && contentNotToday(it.date);
   if (nt == it.notToday) return false;
@@ -15031,18 +15043,40 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> pickManualImages() async {
     try {
+      final kind = await showModalBottomSheet<String>(
+        context: context,
+        builder: (c) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.picture_as_pdf_outlined),
+                title: const w.Text('ملف PDF فيه الباتشات'),
+                subtitle: const w.Text('يتفك صفحات ويتفحص، والإكسل والـ PDF الجديد بالترتيب الصح'),
+                onTap: () => Navigator.pop(c, 'pdf'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_photo_alternate_outlined),
+                title: const w.Text('صورة'),
+                onTap: () => Navigator.pop(c, 'image'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (kind == null || !mounted) return;
       final paths = await pickFilesViaChooser(
         context,
-        mime: 'image/*',
-        title: 'اختر تطبيق المعرض',
-        prefKey: 'defImage',
+        mime: kind == 'pdf' ? 'application/pdf' : 'image/*',
+        title: kind == 'pdf' ? 'اختر ملف PDF' : 'اختر تطبيق المعرض',
+        prefKey: kind == 'pdf' ? 'defPdf' : 'defImage',
       );
       if (paths == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: w.Text(
-                'منتقي الصور مش متاح في النسخة دي (الجزء الـ native ناقص).',
+                'المنتقي مش متاح في النسخة دي (الجزء الـ native ناقص).',
               ),
             ),
           );
@@ -17363,8 +17397,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     todo.sort((a, b) => baseName(a.path).compareTo(baseName(b.path)));
     sourceNote = '';
     if (manualPaths != null) {
-      todo.addAll(manualPaths.map((p) => File(p)));
-      sourceNote = '• المصدر: صور محددة يدوياً (${todo.length} صورة)';
+      var pdfPages = 0;
+      final pdfNames = <String>[];
+      for (final p in manualPaths) {
+        if (p.toLowerCase().endsWith('.pdf')) {
+          setState(() => status = 'بفك صفحات ملف PDF: ${baseName(p)}...');
+          final pages = await extractPdfPages(File(p));
+          if (pages.isEmpty) {
+            warnings.add('ملف PDF ما اتفكش أو مفيهوش صفحات: ${baseName(p)}');
+            continue;
+          }
+          for (final pg in pages) {
+            manualPdfPagePathsG.add(pg.path);
+            try {
+              manualPdfPageKeysG.add('${baseName(pg.path)}:${pg.lengthSync()}');
+            } catch (_) {}
+          }
+          todo.addAll(pages);
+          pdfPages += pages.length;
+          pdfNames.add(baseName(p));
+        } else {
+          todo.add(File(p));
+        }
+      }
+      sourceNote = pdfNames.isEmpty
+          ? '• المصدر: صور محددة يدوياً (${todo.length} صورة)'
+          : '• المصدر: ملف PDF ${pdfNames.take(3).join(' ، ')} ($pdfPages صفحة باتشات)${todo.length > pdfPages ? ' + ${todo.length - pdfPages} صورة' : ''}';
     }
 
     // فولدر اخترته بإيدك (مش واتساب): أي ملف PDF جواه بيتفحص، بأي اسم وبأي تاريخ
@@ -17555,7 +17613,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           int? rotDeg;
           final ckey = '${baseName(f.path)}:${f.lengthSync()}';
           final fxPre = fixes[ckey];
-          final kindPre = forceBatch
+          final kindPre = (forceBatch || manualPdfPagePathsG.contains(f.path))
               ? 'batch'
               : (forceSys ? 'sys' : kindOverrideOf(fixes, ckey));
           final ignPre = kindPre == 'batch'
