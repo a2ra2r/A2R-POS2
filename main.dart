@@ -121,10 +121,13 @@ bool _truncatedDay(String a, String main) {
       (pm[0].startsWith(pa[0]) || pm[0].endsWith(pa[0]));
 }
 
-// ───── قاعدة «النهارده بس» (أحمد 2026-12-14) ─────
-// البوابة الأولى: تاريخ التحميل/الملف لازم يكون النهارده، وإلا الملف ما يتفحصش أصلاً.
-// البوابة التانية: تاريخ المحتوى المقروء من الإيصال/الباتش/السيستم لو مش النهارده
-// يبقى الملف مستبعد تلقائياً حتى لو اتحمّل النهارده. التاريخ غير المقروء ما بيستبعدش.
+// ───── قاعدة الفترة (أحمد 2026-12-14، واتساب بالفترة 2026-12-20) ─────
+// البوابة الأولى: تاريخ التحميل/الملف لازم يكون جوه الفترة المختارة
+// (اليوم = النهارده بس وهو الافتراضي، يومين = النهارده وامبارح، وهكذا)،
+// سواء المصدر واتساب أو فولدر مختار، وإلا الملف ما يتفحصش أصلاً.
+// البوابة التانية: تاريخ المحتوى المقروء من الإيصال/الباتش/السيستم لو بره
+// الفترة يبقى الملف مستبعد تلقائياً حتى لو اتحمّل جوه الفترة.
+// التاريخ غير المقروء ما بيستبعدش.
 bool isTodayDate(DateTime d, DateTime now) =>
     d.year == now.year && d.month == now.month && d.day == now.day;
 
@@ -3720,12 +3723,19 @@ final ValueNotifier<int> sharedDays = ValueNotifier<int>(
   0,
 ); // الفترة (اليوم/يومين/...) واحدة للتابين
 bool customFolderScanG =
-    false; // فولدر باتشات مختار يدوياً: المحتوى يتحاسب بالفترة مش النهارده بس
+    false; // مصدر الباتشات الحالي فولدر مختار يدوياً ولا واتساب (للعرض/التشخيص)
 
+// تاريخ المحتوى بره الفترة المختارة؟ الفترة تسري على واتساب والفولدر
+// المختار زي بعض: «يومين» يعني محتوى امبارح يدخل ويتحسب.
 bool contentOutsideFolderPeriod(String? date) {
-  if (!customFolderScanG) return contentNotToday(date);
   if (sharedDays.value < 0) return false;
   if (!contentNotToday(date)) return false;
+  // قراءة ناقصة رقم من يوم جوه الفترة (9 بدل 19 امبارح) مش استبعاد
+  final n0 = DateTime.now();
+  for (var i = 1; i <= sharedDays.value; i++) {
+    final d0 = DateTime(n0.year, n0.month, n0.day).subtract(Duration(days: i));
+    if (_truncatedDay(date!.trim(), '${d0.day}.${d0.month}')) return false;
+  }
   final parts = date!.trim().split('.');
   final d = int.tryParse(parts[0]), m = int.tryParse(parts[1]);
   if (d == null || m == null) return false;
@@ -3734,11 +3744,9 @@ bool contentOutsideFolderPeriod(String? date) {
   if (dt.isAfter(now.add(const Duration(days: 1)))) {
     dt = DateTime(now.year - 1, m, d);
   }
-  final cutoff = DateTime(
-    now.year,
-    now.month,
-    now.day,
-  ).subtract(Duration(days: sharedDays.value));
+  final today = DateTime(now.year, now.month, now.day);
+  if (dt.isAfter(today)) return true; // تاريخ محتوى في المستقبل = قراءة غلط
+  final cutoff = today.subtract(Duration(days: sharedDays.value));
   return dt.isBefore(cutoff);
 }
 final ValueNotifier<int> homeBadge = ValueNotifier<int>(
@@ -11209,17 +11217,25 @@ String _normAr(String s) => s
     .replaceAll('ى', 'ي')
     .toLowerCase();
 
-// ملف PDF اسمه "الاسكندريه + تاريخ النهارده" (بيقبل 5.11 / 05.11 / 5-11 / 5_11)
-bool isTodayAlexPdf(String path) {
+// ملف PDF اسمه "الاسكندريه + تاريخ" جوه الفترة المختارة
+// (بيقبل 5.11 / 05.11 / 5-11 / 5_11). days: 0=النهارده، 1=يومين، -1=الكل.
+bool isTodayAlexPdf(String path, [int days = 0]) {
   final name = _normAr(baseName(path));
   if (!name.endsWith('.pdf')) return false;
   if (!name.contains('اسكندري')) return false;
+  if (days < 0) {
+    return RegExp(r'(?<!\d)\d{1,2}[._\- ]\d{1,2}(?!\d)').hasMatch(name);
+  }
   final n = DateTime.now();
-  final re = RegExp('(?<!\\d)0?${n.day}[._\\- ]0?${n.month}(?!\\d)');
-  return re.hasMatch(name);
+  for (var i = 0; i <= days; i++) {
+    final d = DateTime(n.year, n.month, n.day).subtract(Duration(days: i));
+    final re = RegExp('(?<!\\d)0?${d.day}[._\\- ]0?${d.month}(?!\\d)');
+    if (re.hasMatch(name)) return true;
+  }
+  return false;
 }
 
-List<File> findTodayAlexPdfs(List<String> dirs) {
+List<File> findTodayAlexPdfs(List<String> dirs, [int days = 0]) {
   final out = <File>[];
   final seen = <String>{};
   for (final d in dirs) {
@@ -11228,7 +11244,7 @@ List<File> findTodayAlexPdfs(List<String> dirs) {
       final dir = Directory(d);
       if (!dir.existsSync()) continue;
       for (final e in dir.listSync().whereType<File>()) {
-        if (isTodayAlexPdf(e.path) && seen.add(e.path)) out.add(e);
+        if (isTodayAlexPdf(e.path, days) && seen.add(e.path)) out.add(e);
       }
     } catch (_) {}
   }
@@ -13994,9 +14010,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int days = 0;
   String? customDir;
 
-  // واتساب: النهارده بس. فولدر مختار يدوياً: حسب الفترة المختارة.
+  // الفترة المختارة تسري على واتساب والفولدر المختار زي بعض.
   bool _inPeriodB(DateTime fd, DateTime now) {
-    if (customDir == null) return isTodayDate(fd, now);
     if (days < 0) return true;
     final cutoff = DateTime(
       now.year,
@@ -17513,7 +17528,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final todo = <File>[];
     for (final d in dirs) {
       try {
-        // فولدر مختار يدوياً: ملفاته وفولدراته الفرعية حسب الفترة. واتساب: النهارده بس.
+        // حسب الفترة المختارة في المصدرين؛ الفولدر المختار بفولدراته الفرعية كمان.
         for (final e
             in d
                 .listSync(recursive: customDir != null, followLinks: false)
@@ -17600,11 +17615,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     }
 
-    // مفيش صور؟ دوّر على PDF اسمه "الاسكندريه + تاريخ النهارده"
+    // مفيش صور؟ دوّر على PDF اسمه "الاسكندريه + تاريخ جوه الفترة"
     if (todo.isEmpty) {
       setState(
-        () => status =
-            'مفيش صور. بدوّر على ملف PDF اسمه "الاسكندريه ${todayToken()}"...',
+        () => status = days == 0
+            ? 'مفيش صور. بدوّر على ملف PDF اسمه "الاسكندريه ${todayToken()}"...'
+            : 'مفيش صور. بدوّر على ملف PDF اسمه "الاسكندريه" بتاريخ الفترة المختارة...',
       );
       final searchDirs = <String>[];
       if (customDir != null) searchDirs.add(customDir!);
@@ -17620,7 +17636,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       searchDirs.addAll([baseDir, '$root/Download', '$root/Documents']);
       final pdfs = findTodayAlexPdfs(
         searchDirs,
-      ).where(downloadedToday).toList(); // بوابة التحميل
+        days,
+      ).where((f) => _inPeriodB(fileDate(f), DateTime.now())).toList();
       if (pdfs.isNotEmpty) {
         final pages = await extractPdfPages(pdfs.first);
         if (pages.isNotEmpty) {
@@ -17639,7 +17656,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             : (dirs.isEmpty
                       ? 'تعذر العثور على مجلد صور الواتساب تلقائياً.'
                       : 'لا توجد صور في مجلد الواتساب بالفترة المحددة.') +
-                  '\nولا يوجد ملف PDF باسم "الاسكندريه ${todayToken()}".';
+                  (days == 0
+                      ? '\nولا يوجد ملف PDF باسم "الاسكندريه ${todayToken()}".'
+                      : '\nولا يوجد ملف PDF باسم "الاسكندريه" بتاريخ الفترة المختارة.');
       });
       return;
     }
@@ -23801,12 +23820,15 @@ class MResult {
   final TextEditingController ctl = TextEditingController();
   MResult(this.pdfName);
 
-  bool get excluded => verdict < 0;
+  // مستبعد: قرار «غلط» يدوي، أو استبعاد تلقائي لتاريخ المحتوى بره الفترة.
+  // التلقائي مش بيتحفظ كقرار يدوي، فتوسيع الفترة يرجّعه في الفحص اللي بعده.
+  bool get excluded => verdict < 0 || notToday;
   bool get pending => count < 0 && !excluded;
   bool seqBad =
       false; // العدد مختلف عن تسلسل الـ RRN بـ kSoftGap إيصالات أو أكتر
   bool get ok =>
-      verdict != 0 ||
+      excluded ||
+      verdict > 0 ||
       (!notVisa && idOk && cntOk && (!seqBad || _sysCntMatch(this)));
   // فرق بسيط (أقل من kSoftGap إيصالات، ناقص أو زيادة): الملف سليم ومش بيدخل المراجعة، بس عليه علامة تحذير ⚠️
   bool get softWarn {
@@ -26343,10 +26365,9 @@ class _MachinesPageState extends State<MachinesPage>
   String? pdfDir; // null = مستندات واتساب (تلقائي)
   int days = 0;
 
-  // واتساب التلقائي: النهارده بس زي ما هو. فولدر اختاره أحمد بإيده:
-  // ملفاته تتفحص حسب الفترة المختارة (اليوم/يومين/3 أيام/الكل).
+  // الفترة المختارة (اليوم/يومين/3 أيام/الكل) تسري على مستندات واتساب
+  // والفولدر المختار زي بعض.
   bool _inPeriod(DateTime fd, DateTime now) {
-    if (pdfDir == null) return isTodayDate(fd, now);
     if (days < 0) return true;
     final cutoff = DateTime(
       now.year,
@@ -26358,22 +26379,34 @@ class _MachinesPageState extends State<MachinesPage>
 
   DateTime _periodCutoff(DateTime now) {
     final today = DateTime(now.year, now.month, now.day);
-    if (pdfDir == null) return today;
     if (days < 0) return DateTime(2000);
     return today.subtract(Duration(days: days));
   }
 
   // تاريخ محتوى (يوم.شهر) بره الفترة المختارة؟
   bool _contentOutsidePeriod(String cd, DateTime now) {
-    if (pdfDir == null) return contentNotToday(cd);
     if (days < 0) return false;
     final parts = cd.split('.');
     final d = int.tryParse(parts[0]);
     final m = parts.length > 1 ? int.tryParse(parts[1]) : null;
-    if (d == null || m == null) return false;
+    if (d == null || m == null || d < 1 || d > 31 || m < 1 || m > 12) {
+      return false; // تاريخ غير مقروء/غير صالح ما بيستبعدش
+    }
+    // قراءة ناقصة رقم من يوم جوه الفترة مش استبعاد
+    for (var i = 0; i <= days; i++) {
+      final d0 = DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).subtract(Duration(days: i));
+      if (_truncatedDay(cd.trim(), '${d0.day}.${d0.month}')) return false;
+    }
     var dt = DateTime(now.year, m, d);
     if (dt.isAfter(now.add(const Duration(days: 1)))) {
       dt = DateTime(now.year - 1, m, d); // أول السنة: تاريخ من آخر اللي فاتت
+    }
+    if (dt.isAfter(DateTime(now.year, now.month, now.day))) {
+      return true; // تاريخ محتوى في المستقبل = قراءة غلط
     }
     return dt.isBefore(_periodCutoff(now));
   }
@@ -27073,7 +27106,7 @@ class _MachinesPageState extends State<MachinesPage>
         // مسح النسخة المتسمية بس (مش الأصلي أبداً)
         if (op != null && op != r.srcPath && op.startsWith(destDir))
           File(op).deleteSync();
-      } else if (nv >= 0 && wasExcluded && r.newName != null) {
+      } else if (nv >= 0 && wasExcluded && !r.notToday && r.newName != null) {
         final src = File(r.srcPath);
         if (op != null && op != r.srcPath && src.existsSync()) {
           if (File(op).existsSync()) {
@@ -27547,7 +27580,10 @@ class _MachinesPageState extends State<MachinesPage>
     final have = results.map((r) => r.key).toSet();
     final prevDecisions = <String, (int, String?, String)>{};
     for (final r in [...loadMState(), ...results]) {
-      prevDecisions[r.key] = (r.verdict, r.notTodayKeepDay, r.ctl.text);
+      // استبعاد تلقائي قديم اتحفظ كـ«غلط»: ما يورّثش القرار، الفترة الحالية
+      // هي اللي تحكم في الفحص ده (توسيعها يرجّع ملف امبارح).
+      final v = (r.notToday && r.verdict < 0) ? 0 : r.verdict;
+      prevDecisions[r.key] = (v, r.notTodayKeepDay, r.ctl.text);
     }
     final prevByKey = <String, MResult>{
       for (final r in results) r.key: r,
@@ -27588,7 +27624,7 @@ class _MachinesPageState extends State<MachinesPage>
             continue;
           }
           if (!_inPeriod(fd, now)) {
-            // بوابة الفترة: واتساب النهارده بس، والفولدر المختار حسب الفترة
+            // بوابة الفترة المختارة في المصدرين
             if (fd.isAfter(cutoff.subtract(const Duration(days: 14)))) {
               _dbg('SKIP(بره الفترة: $fd) $n');
             }
@@ -27978,7 +28014,14 @@ class _MachinesPageState extends State<MachinesPage>
       final od = oldPdfDay(text, _periodCutoff(now), now);
       if (od != null) cd = od;
     }
-    if (cd == null || !_contentOutsidePeriod(cd, now)) return;
+    if (cd == null || !_contentOutsidePeriod(cd, now)) {
+      // المحتوى جوه الفترة الحالية: شيل استبعاد تلقائي قديم لو موجود
+      if (cd != null && r.notToday) {
+        r.notToday = false;
+        r.idNotes.removeWhere((n) => n.contains('مش بتاع النهارده'));
+      }
+      return;
+    }
     final parts = cd.split('.');
     r.dayUsed = parts[0];
     r.monthUsed = parts[1];
@@ -27988,8 +28031,7 @@ class _MachinesPageState extends State<MachinesPage>
         File(op).deleteSync(); // النسخة المتسمية بس، الأصلي ما يتلمسش
       }
     } catch (_) {}
-    r.notToday = true;
-    r.verdict = -1;
+    r.notToday = true; // استبعاد تلقائي بس، مش قرار «غلط» يدوي
     r.idNotes.removeWhere((n) => n.contains('مش بتاع النهارده'));
     r.idNotes.add(
       '🚫 مستبعد — مش بتاع النهارده (تاريخه $cd). لو هو تبع النهارده اضغط «صح ✓»',
