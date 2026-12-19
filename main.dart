@@ -3719,6 +3719,28 @@ List<_NewDayItem> _newDayCandidates([DateTime? now]) {
 final ValueNotifier<int> sharedDays = ValueNotifier<int>(
   0,
 ); // الفترة (اليوم/يومين/...) واحدة للتابين
+bool customFolderScanG =
+    false; // فولدر باتشات مختار يدوياً: المحتوى يتحاسب بالفترة مش النهارده بس
+
+bool contentOutsideFolderPeriod(String? date) {
+  if (!customFolderScanG) return contentNotToday(date);
+  if (sharedDays.value < 0) return false;
+  if (!contentNotToday(date)) return false;
+  final parts = date!.trim().split('.');
+  final d = int.tryParse(parts[0]), m = int.tryParse(parts[1]);
+  if (d == null || m == null) return false;
+  final now = DateTime.now();
+  var dt = DateTime(now.year, m, d);
+  if (dt.isAfter(now.add(const Duration(days: 1)))) {
+    dt = DateTime(now.year - 1, m, d);
+  }
+  final cutoff = DateTime(
+    now.year,
+    now.month,
+    now.day,
+  ).subtract(Duration(days: sharedDays.value));
+  return dt.isBefore(cutoff);
+}
 final ValueNotifier<int> homeBadge = ValueNotifier<int>(
   0,
 ); // عدد اللي محتاج مراجعة في التقفيل
@@ -12110,7 +12132,8 @@ bool applyReceiptNotToday(ReceiptItem it) {
     return true;
   }
   final nt =
-      it.notTodayKeepDay != todayStamp() && contentNotToday(it.date);
+      it.notTodayKeepDay != todayStamp() &&
+      contentOutsideFolderPeriod(it.date);
   if (nt == it.notToday) return false;
   it.notToday = nt;
   if (nt) {
@@ -12125,7 +12148,7 @@ bool applySysNotToday(SysTotal s) {
   // v118: مطبوعة النهارده = بتاعة النهارده مهما اتقرا تاريخ تاني غلط في الصورة
   final nt = s.notTodayKeepDay != todayStamp() &&
       !s.printed.startsWith(todayStamp()) &&
-      contentNotToday(s.date);
+      contentOutsideFolderPeriod(s.date);
   if (nt == s.notToday) return false;
   s.notToday = nt;
   if (nt) s.review = null;
@@ -13970,6 +13993,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   AppLifecycleState _life = AppLifecycleState.resumed;
   int days = 0;
   String? customDir;
+
+  // واتساب: النهارده بس. فولدر مختار يدوياً: حسب الفترة المختارة.
+  bool _inPeriodB(DateTime fd, DateTime now) {
+    if (customDir == null) return isTodayDate(fd, now);
+    if (days < 0) return true;
+    final cutoff = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(Duration(days: days));
+    return !fd.isBefore(cutoff);
+  }
   String? customOut;
   bool busy = false;
   double progress = 0;
@@ -14092,6 +14127,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     wipeSignal.addListener(_onWipe);
     settingsResetSignal.addListener(_onSettingsReset);
     customDir = loadFolder();
+    customFolderScanG = customDir != null;
     customOut = loadOutDir();
     if (customOut != null && customOut!.isNotEmpty) outputDir = customOut!;
     _restoreClosing();
@@ -14124,6 +14160,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _onSettingsReset() {
     if (!mounted) return;
     if (autoScan) _setAuto(false);
+    customFolderScanG = false;
     setState(() {
       customDir = null;
       customOut = null;
@@ -14374,7 +14411,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final keyOf = <String, String>{};
     for (final d in dirs) {
       try {
-        for (final e in d.listSync().whereType<File>()) {
+        for (final e
+            in d
+                .listSync(recursive: customDir != null, followLinks: false)
+                .whereType<File>()) {
+          if (e.path.startsWith('$outputDir/')) continue;
           final lower = e.path.toLowerCase();
           if (!(lower.endsWith('.jpg') ||
               lower.endsWith('.jpeg') ||
@@ -14384,7 +14425,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           final b = baseName(e.path);
           if (b.startsWith('.') || b.startsWith('dup_')) continue;
-          if (!downloadedToday(e)) continue; // بوابة التحميل: قبل النهارده ما يتفحصش
+          if (!_inPeriodB(fileDate(e), DateTime.now()))
+            continue; // بوابة الفترة: قبل النهارده ما يتفحصش
           final k = quickKeyOf(e);
           if (k.endsWith(':0') || have.contains(k)) continue;
           keyOf[e.path] = k;
@@ -15086,7 +15128,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     if (res != null) {
       saveFolder(res);
+      customFolderScanG = true;
       setState(() => customDir = res);
+      // اختيار الفولدر = فحص ملفاته على طول
+      if (!busy) await runFullPipeline();
     }
   }
 
@@ -16043,6 +16088,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void useWhatsApp() {
     saveFolder(null);
+    customFolderScanG = false;
     setState(() => customDir = null);
   }
 
@@ -17458,6 +17504,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       status = 'جاري البحث عن مجلدات الصور...';
     });
 
+    customFolderScanG = customDir != null;
     final dirs = customDir != null
         ? [Directory(customDir!)]
         : findWhatsAppImageDirs();
@@ -17466,7 +17513,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final todo = <File>[];
     for (final d in dirs) {
       try {
-        for (final e in d.listSync().whereType<File>()) {
+        // فولدر مختار يدوياً: ملفاته وفولدراته الفرعية حسب الفترة. واتساب: النهارده بس.
+        for (final e
+            in d
+                .listSync(recursive: customDir != null, followLinks: false)
+                .whereType<File>()) {
+          if (e.path.startsWith('$outputDir/')) continue;
           final lower = e.path.toLowerCase();
           if (!(lower.endsWith('.jpg') ||
               lower.endsWith('.jpeg') ||
@@ -17477,7 +17529,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (baseName(e.path).startsWith('.') ||
               baseName(e.path).startsWith('dup_'))
             continue;
-          if (!downloadedToday(e)) continue; // بوابة التحميل
+          if (!_inPeriodB(fileDate(e), DateTime.now()))
+            continue; // بوابة الفترة
           todo.add(e);
         }
       } catch (_) {}
@@ -17517,11 +17570,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (manualPaths == null && customDir != null && customDir != outputDir) {
       final cpdfs = <File>[];
       try {
-        for (final e in Directory(customDir!).listSync().whereType<File>()) {
+        for (final e
+            in Directory(
+              customDir!,
+            ).listSync(recursive: true, followLinks: false).whereType<File>()) {
+          if (e.path.startsWith('$outputDir/')) continue;
           final n = baseName(e.path);
           if (!n.startsWith('.') &&
               n.toLowerCase().endsWith('.pdf') &&
-              downloadedToday(e))
+              _inPeriodB(fileDate(e), DateTime.now()))
             cpdfs.add(e);
         }
       } catch (_) {}
