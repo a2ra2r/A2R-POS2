@@ -1308,13 +1308,22 @@ Widget _statusPill(BuildContext context, String label, MaterialColor m) =>
     );
 
 // v115: نفس لوح الأزرار بس شبكة صفوف (3 في كل صف) بدل صف واحد زحمة
-Widget _actionGrid(List<Widget> kids, {int perRow = 3}) => Builder(
+// rowSizes: توزيع صريح للصفوف (مثلًا [3, 4]) عشان ما ينزلش زرار لوحده في صف.
+Widget _actionGrid(
+  List<Widget> kids, {
+  int perRow = 3,
+  List<int>? rowSizes,
+}) => Builder(
   builder: (c) {
     final cs = Theme.of(c).colorScheme;
     final rows = <Widget>[];
-    for (var i = 0; i < kids.length; i += perRow) {
-      final part = kids.sublist(i, math.min(i + perRow, kids.length));
-      while (part.length < perRow) {
+    final sizes = rowSizes ?? [for (var i = 0; i < kids.length; i += perRow) perRow];
+    var at = 0;
+    for (final size in sizes) {
+      if (at >= kids.length) break;
+      final part = kids.sublist(at, math.min(at + size, kids.length));
+      at += part.length;
+      while (part.length < size) {
         part.add(const Expanded(child: SizedBox.shrink()));
       }
       if (rows.isNotEmpty) rows.add(const SizedBox(height: 4));
@@ -19532,7 +19541,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _runAllCard(),
           _statusBox(status),
           const SizedBox(height: 6),
-          _actionGrid([
+          // صفين متناسقين: 3 إجراءات أساسية فوق، و4 مخرجات ومراجعة تحت،
+          // عشان «مراجعة الخروج» ما تنزلش لوحدها في صف تالت.
+          _actionGrid(rowSizes: const [3, 4], [
             _quickBtnBig(
               Icons.add_photo_alternate_outlined,
               'يدوي',
@@ -19573,11 +19584,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               'PDF',
               pdf == null ? null : () => openFile(pdf, 'application/pdf'),
             ),
-            // مراجعة ملف الخروج بلاطة زي باقي الأزرار في نفس الشبكة،
-            // مش جنب «فحص التقفيل» اللي تحت.
+            // مراجعة ملف الخروج بلاطة زي باقي الأزرار في صف المخرجات،
+            // مش جنب «فحص التقفيل» اللي تحت ومش لوحدها في صف.
             _quickBtnBig(
               Icons.fact_check_outlined,
-              _l(context, 'راجع ملف الخروج', 'Review output'),
+              _l(context, 'مراجعة الخروج', 'Review output'),
               busy || pdf == null ? null : reviewOutputFile,
             ),
           ]),
