@@ -818,9 +818,10 @@ Widget _statusBox(String text, {bool? autoValue, void Function(bool)? onAuto}) =
 
 // ───────── نقل/نسخ ملفات لفولدر بيختاره المستخدم من متصفح ملفات التليفون ─────────
 // بيرجّع خريطة (المسار القديم ← الجديد) للملفات اللي اتنقلت/اتنسخت، أو null لو اتلغى
+// مسار فولدرات النهارده: سنة/شهر/يوم (مثلاً 2026/12/21.12)
 String _todayFolderName() {
   final n = DateTime.now();
-  return '${n.day}.${n.month}';
+  return '${n.year}/${n.month}/${n.day}.${n.month}';
 }
 
 class _PresetDirReady implements Exception {
@@ -848,9 +849,9 @@ Future<Map<String, String>?> transferFilesViaPicker(
           title: const Text('نقل الملفات'),
           content: Text(
             presetDir != null && presetDir.isNotEmpty
-                ? '${existing.length} ملف هيروحوا لمسار النقل والنسخ المحدد في الإعدادات:\n$presetDir\nوهيتعمل فيه فولدر بتاريخ النهارده (${_todayFolderName()}) والملفات تتحط جواه.'
+                ? '${existing.length} ملف هيروحوا لمسار النقل والنسخ المحدد في الإعدادات:\n$presetDir\nوهيتعمل فيه فولدرات السنة والشهر واليوم (${_todayFolderName()}) والملفات تتحط جواها. لو الفولدرات موجودة هيضيف فيها.'
                       '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}'
-                : '${existing.length} ملف. اختار مكان من التليفون، وهيتعمل فيه فولدر بتاريخ النهارده (${_todayFolderName()}) والملفات تتحط جواه.'
+                : '${existing.length} ملف. اختار مكان من التليفون، وهيتعمل فيه فولدرات السنة والشهر واليوم (${_todayFolderName()}) والملفات تتحط جواها. لو الفولدرات موجودة هيضيف فيها.'
                       '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}',
           ),
           actions: [
@@ -934,7 +935,9 @@ Future<Map<String, String>?> transferFilesViaPicker(
     );
   }
   if (dir == null) return null;
-  // فولدر بتاريخ النهارده (مثلاً 14.11) جوا المكان اللي اخترته، والملفات بتتحط جواه
+  // فولدرات السنة والشهر واليوم (مثلاً 2026/12/21.12) جوا المكان اللي اخترته،
+  // والملفات بتتحط في فولدر اليوم. لو الفولدرات موجودة بنفس الاسم بيضيف فيها
+  // ومبيعملش غيرها.
   final folderName = _todayFolderName();
   try {
     final sub = Directory('$dir/$folderName');
