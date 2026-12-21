@@ -426,14 +426,19 @@ Widget _outputCard(
   required VoidCallback onPickOut,
   required VoidCallback onUseDefaultOut,
   required VoidCallback onOpenOut,
+  String? titleAr,
+  String? titleEn,
+  bool unset = false,
 }) {
   final cs = Theme.of(context).colorScheme;
   void outSheet() =>
-      _sheet(context, _l(context, 'فولدر الإخراج', 'Output folder'), [
+      _sheet(context, _l(context, titleAr ?? 'فولدر الإخراج', titleEn ?? 'Output folder'), [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: SelectableText(
-            outPath,
+            unset
+                ? _l(context, 'مش محدد — لما تدوس نقل أو نسخ هيسألك تختار المكان.', 'Not set — Move/Copy will ask you to pick a place.')
+                : outPath,
             textDirection: TextDirection.ltr,
             style: const TextStyle(fontSize: kFsSm),
           ),
@@ -441,7 +446,7 @@ Widget _outputCard(
         Builder(
           builder: (c) => ListTile(
             leading: const Icon(Icons.edit_location_alt_outlined),
-            title: Text(_l(c, 'تغيير الفولدر', 'Change folder')),
+            title: Text(_l(c, unset ? 'اختيار المسار' : 'تغيير الفولدر', unset ? 'Choose path' : 'Change folder')),
             onTap: () {
               Navigator.pop(c);
               onPickOut();
@@ -453,7 +458,7 @@ Widget _outputCard(
             builder: (c) => ListTile(
               leading: const Icon(Icons.settings_backup_restore),
               title: Text(
-                _l(c, 'رجوع للفولدر الافتراضي', 'Back to default folder'),
+                _l(c, titleAr == null ? 'رجوع للفولدر الافتراضي' : 'إلغاء التحديد (يسألني كل مرة)', titleAr == null ? 'Back to default folder' : 'Clear (ask me every time)'),
               ),
               onTap: () {
                 Navigator.pop(c);
@@ -488,14 +493,14 @@ Widget _outputCard(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _l(context, 'فولدر الإخراج', 'Output folder'),
+                    _l(context, titleAr ?? 'فولدر الإخراج', titleEn ?? 'Output folder'),
                     style: TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant),
                   ),
                   Row(
                     children: [
                       Flexible(
                         child: Text(
-                          baseName(outPath),
+                          unset ? _l(context, 'مش محدد — هيسألك', 'Not set — will ask') : baseName(outPath),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textDirection: TextDirection.ltr,
@@ -534,7 +539,7 @@ Widget _outputCard(
               tooltip: _l(context, 'فتح الفولدر', 'Open folder'),
               icon: const Icon(Icons.open_in_new, size: 18),
               visualDensity: VisualDensity.compact,
-              onPressed: busy ? null : onOpenOut,
+              onPressed: busy || unset ? null : onOpenOut,
             ),
             const SizedBox(width: 2),
             TextButton(
@@ -543,7 +548,7 @@ Widget _outputCard(
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              child: Text(_l(context, 'تغيير', 'Change')),
+              child: Text(_l(context, unset ? 'اختيار' : 'تغيير', unset ? 'Choose' : 'Change')),
             ),
           ],
         ),
@@ -818,11 +823,16 @@ String _todayFolderName() {
   return '${n.day}.${n.month}';
 }
 
+class _PresetDirReady implements Exception {
+  const _PresetDirReady();
+}
+
 Future<Map<String, String>?> transferFilesViaPicker(
   BuildContext context,
   List<String> paths, {
   String? forceMode,
   bool allowMove = true,
+  String? presetDir,
 }) async {
   final existing = paths.where((p) => File(p).existsSync()).toList();
   if (existing.isEmpty) {
@@ -837,8 +847,11 @@ Future<Map<String, String>?> transferFilesViaPicker(
         builder: (c) => AlertDialog(
           title: const Text('نقل الملفات'),
           content: Text(
-            '${existing.length} ملف. اختار مكان من التليفون، وهيتعمل فيه فولدر بتاريخ النهارده (${_todayFolderName()}) والملفات تتحط جواه.'
-            '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}',
+            presetDir != null && presetDir.isNotEmpty
+                ? '${existing.length} ملف هيروحوا لمسار النقل والنسخ المحدد في الإعدادات:\n$presetDir\nوهيتعمل فيه فولدر بتاريخ النهارده (${_todayFolderName()}) والملفات تتحط جواه.'
+                      '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}'
+                : '${existing.length} ملف. اختار مكان من التليفون، وهيتعمل فيه فولدر بتاريخ النهارده (${_todayFolderName()}) والملفات تتحط جواه.'
+                      '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}',
           ),
           actions: [
             TextButton(
@@ -864,8 +877,24 @@ Future<Map<String, String>?> transferFilesViaPicker(
   } catch (_) {}
   if (!context.mounted) return null;
   String? dir;
+  if (presetDir != null && presetDir.isNotEmpty) {
+    try {
+      Directory(presetDir).createSync(recursive: true);
+      final t = File('$presetDir/.write_test')..writeAsStringSync('x');
+      t.deleteSync();
+      dir = presetDir;
+    } catch (_) {
+      dir = null; // المسار المحدد مش قابل للكتابة: نسأل زي ما كان
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('مش قادر أكتب في مسار النقل والنسخ المحدد: $presetDir — اختار مكان تاني.')),
+        );
+      }
+    }
+  }
   var fallback = false;
   try {
+    if (dir != null) throw const _PresetDirReady();
     final handlers = _toHandlers(
       await _chan.invokeMethod<List<dynamic>>('folderPickHandlers'),
     );
@@ -895,7 +924,7 @@ Future<Map<String, String>?> transferFilesViaPicker(
       dir = r;
     }
   } catch (_) {
-    fallback = true;
+    fallback = dir == null;
   }
   if (fallback) {
     if (!context.mounted) return null;
@@ -3525,6 +3554,8 @@ Future<void> resetAllSettings(BuildContext context) async {
       'out',
       'pdfDir',
       'mOut',
+      'transferClosing',
+      'transferPay',
       'autoScan',
       'autoScanM',
       'fastCount',
@@ -7297,6 +7328,17 @@ String? loadOutDir() => _readCfg()['out'] as String?;
 void saveOutDir(String? f) {
   final m = _readCfg();
   m['out'] = f;
+  _writeCfg(m);
+}
+
+// مسار النقل والنسخ المحدد في الإعدادات: التقفيل مسار وملفات الدفع مسار مختلف.
+// null = مش محدد، وساعتها النقل/النسخ يسأل عن المكان كل مرة زي ما كان.
+String? loadTransferDir(bool payment) =>
+    _readCfg()[payment ? 'transferPay' : 'transferClosing'] as String?;
+
+void saveTransferDir(bool payment, String? f) {
+  final m = _readCfg();
+  m[payment ? 'transferPay' : 'transferClosing'] = f;
   _writeCfg(m);
 }
 
@@ -14208,6 +14250,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return !fd.isBefore(cutoff);
   }
   String? customOut;
+  String? transferClosingDir;
   bool busy = false;
   double progress = 0;
   String status = 'اضغط "فحص التقفيل" للفحص والإكسيل والـPDF.';
@@ -14332,6 +14375,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     customFolderScanG = customDir != null;
     customOut = loadOutDir();
     if (customOut != null && customOut!.isNotEmpty) outputDir = customOut!;
+    transferClosingDir = loadTransferDir(false);
     _restoreClosing();
     if (autoScan) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _resumeAuto());
@@ -14366,6 +14410,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {
       customDir = null;
       customOut = null;
+      transferClosingDir = null;
       outputDir = defaultOutputDir;
       autoRotate = false;
       days = 0;
@@ -15467,6 +15512,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> pickTransferClosing() async {
+    final perm = await Permission.manageExternalStorage.request();
+    if (!perm.isGranted) {
+      setState(() => status = 'لازم تسمح بالوصول لكل الملفات الأول.');
+      return;
+    }
+    if (!mounted) return;
+    final res = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FolderPicker(start: transferClosingDir ?? root),
+      ),
+    );
+    if (res != null) {
+      try {
+        Directory(res).createSync(recursive: true);
+        final t = File('$res/.write_test')..writeAsStringSync('x');
+        t.deleteSync();
+      } catch (_) {
+        setState(() => status = 'مش قادر أكتب في الفولدر ده: $res');
+        return;
+      }
+      saveTransferDir(false, res);
+      setState(() => transferClosingDir = res);
+    }
+  }
+
   Future<void> openFolder(String path) async {
     try {
       Directory(path).createSync(recursive: true);
@@ -16523,7 +16595,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (latestOutput('.pdf') != null) latestOutput('.pdf')!,
       ...extraPdfPaths,
     ];
-    final moved = await transferFilesViaPicker(context, paths.toSet().toList());
+    final moved = await transferFilesViaPicker(context, paths.toSet().toList(), presetDir: transferClosingDir);
     if (moved == null || !mounted) return;
     setState(() {
       if (moved[standardXlsxPath] != null)
@@ -19745,6 +19817,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       onPickOut: pickOutFolder,
                       onUseDefaultOut: useDefaultOut,
                       onOpenOut: () => openFolder(outputDir),
+                    ),
+                    _outputCard(
+                      context,
+                      busy: busy,
+                      titleAr: 'مسار نقل ونسخ التقفيل',
+                      titleEn: 'Closing move/copy path',
+                      outPath: transferClosingDir ?? '',
+                      outIsDefault: false,
+                      unset: transferClosingDir == null,
+                      onPickOut: pickTransferClosing,
+                      onUseDefaultOut: () {
+                        saveTransferDir(false, null);
+                        setState(() => transferClosingDir = null);
+                      },
+                      onOpenOut: () => openFolder(transferClosingDir!),
                     ),
                     _switchRow(
                       'فحص الصور المقلوبة (أبطأ)',
@@ -26864,6 +26951,7 @@ class _MachinesPageState extends State<MachinesPage>
   final List<MResult> results = [];
   AppLifecycleState _life = AppLifecycleState.resumed;
   String destDir = loadMOut();
+  String? transferPayDir = loadTransferDir(true);
   String _curLabel = ''; // اسم الملف اللي بيتعد دلوقتي (للتقدّم صفحة صفحة)
   bool autoScan = false;
   Timer? _autoTimer;
@@ -27296,6 +27384,7 @@ class _MachinesPageState extends State<MachinesPage>
     setState(() {
       pdfDir = null;
       destDir = defaultMDest;
+      transferPayDir = null;
       days = 0;
     });
   }
@@ -27435,6 +27524,33 @@ class _MachinesPageState extends State<MachinesPage>
     setState(() => destDir = defaultMDest);
   }
 
+  Future<void> pickTransferPay() async {
+    final perm = await Permission.manageExternalStorage.request();
+    if (!perm.isGranted) {
+      setState(() => status = 'لازم تسمح بالوصول لكل الملفات الأول.');
+      return;
+    }
+    if (!mounted) return;
+    final res = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FolderPicker(start: transferPayDir ?? root),
+      ),
+    );
+    if (res != null) {
+      try {
+        Directory(res).createSync(recursive: true);
+        final t = File('$res/.write_test')..writeAsStringSync('x');
+        t.deleteSync();
+      } catch (_) {
+        setState(() => status = 'مش قادر أكتب في الفولدر ده: $res');
+        return;
+      }
+      saveTransferDir(true, res);
+      setState(() => transferPayDir = res);
+    }
+  }
+
   Future<void> openDest() async {
     try {
       Directory(destDir).createSync(recursive: true);
@@ -27446,6 +27562,22 @@ class _MachinesPageState extends State<MachinesPage>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('مقدرتش أفتح الفولدر. المسار اتنسخ: $destDir')),
+    );
+  }
+
+  Future<void> openTransferPay() async {
+    final dir = transferPayDir;
+    if (dir == null) return;
+    try {
+      Directory(dir).createSync(recursive: true);
+    } catch (_) {}
+    try {
+      if (await chooseAndOpenFolder(context, dir)) return;
+    } catch (_) {}
+    await Clipboard.setData(ClipboardData(text: dir));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('مقدرتش أفتح الفولدر. المسار اتنسخ: $dir')),
     );
   }
 
@@ -27471,6 +27603,7 @@ class _MachinesPageState extends State<MachinesPage>
       context,
       items.values.toSet().toList(),
       allowMove: countDone,
+      presetDir: transferPayDir,
     );
     if (moved == null || moved.isEmpty || !mounted) return;
     items.forEach((r, p) {
@@ -29573,6 +29706,21 @@ class _MachinesPageState extends State<MachinesPage>
                 onPickOut: pickOut,
                 onUseDefaultOut: useDefaultOut,
                 onOpenOut: openDest,
+              ),
+              _outputCard(
+                context,
+                busy: busy,
+                titleAr: 'مسار نقل ونسخ ملفات الدفع',
+                titleEn: 'Payment move/copy path',
+                outPath: transferPayDir ?? '',
+                outIsDefault: false,
+                unset: transferPayDir == null,
+                onPickOut: pickTransferPay,
+                onUseDefaultOut: () {
+                  saveTransferDir(true, null);
+                  setState(() => transferPayDir = null);
+                },
+                onOpenOut: openTransferPay,
               ),
             ],
           ),
