@@ -5792,10 +5792,14 @@ Widget _quickBtnG(
   // نفس زجاج كارت الإجمالي (تدرّج وحدّ) من غير ظل لكل بلاطة، وحجم متناسق معاه
   final tileDeco = !en
       ? BoxDecoration(
-          color: Colors.transparent,
+          color: dark
+              ? Colors.white.withAlpha(8)
+              : Colors.white.withAlpha(90),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: dark ? Colors.white.withAlpha(12) : cs.outlineVariant.withAlpha(80),
+            color: dark
+                ? Colors.white.withAlpha(18)
+                : cs.outlineVariant.withAlpha(110),
           ),
         )
       : _glassSurface(context, radius: 14, accent: primary, shadow: false);
@@ -8597,9 +8601,19 @@ BoxDecoration _glassSurface(
   if (accent) {
     return BoxDecoration(
       borderRadius: BorderRadius.circular(radius),
-      color: cs.primary.withAlpha(dark ? 54 : 36),
+      gradient: LinearGradient(
+        begin: AlignmentDirectional.topStart,
+        end: AlignmentDirectional.bottomEnd,
+        colors: [
+          cs.primary.withAlpha(dark ? 66 : 42),
+          Color.alphaBlend(
+            cs.tertiary.withAlpha(dark ? 32 : 22),
+            cs.primary.withAlpha(dark ? 42 : 26),
+          ),
+        ],
+      ),
       border: Border.all(
-        color: cs.primary.withAlpha(dark ? 115 : 85),
+        color: cs.primary.withAlpha(dark ? 132 : 102),
         width: 1,
       ),
     );
@@ -8610,21 +8624,21 @@ BoxDecoration _glassSurface(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: [
-        baseCard.withAlpha(dark ? 150 : 192),
-        baseCard.withAlpha(dark ? 120 : 168),
+        baseCard.withAlpha(dark ? 158 : 204),
+        baseCard.withAlpha(dark ? 128 : 178),
       ],
     ),
     border: Border.all(
       color: dark
-          ? Colors.white.withAlpha(30)
-          : Colors.white.withAlpha(228),
+          ? Colors.white.withAlpha(36)
+          : Colors.white.withAlpha(236),
       width: 1,
     ),
     boxShadow: shadow ? [
       BoxShadow(
         color: dark
-            ? Colors.black.withAlpha(64)
-            : cs.onSurface.withAlpha(14),
+            ? Colors.black.withAlpha(70)
+            : cs.onSurface.withAlpha(15),
         blurRadius: 16,
         offset: const Offset(0, 6),
       ),
@@ -8639,10 +8653,10 @@ Widget _glassBackdrop({required BuildContext context, required Widget child}) {
     decoration: BoxDecoration(
       color: cs.surface,
       gradient: RadialGradient(
-        center: const Alignment(-0.85, -0.9),
+        center: const Alignment(-0.82, -0.88),
         radius: 1.15,
         colors: [
-          cs.primary.withAlpha(dark ? 58 : 48),
+          cs.primary.withAlpha(dark ? 78 : 62),
           cs.surface.withAlpha(0),
         ],
       ),
@@ -8650,10 +8664,10 @@ Widget _glassBackdrop({required BuildContext context, required Widget child}) {
     child: DecoratedBox(
       decoration: BoxDecoration(
         gradient: RadialGradient(
-          center: const Alignment(0.95, 0.72),
-          radius: 1.1,
+          center: const Alignment(0.92, 0.72),
+          radius: 1.12,
           colors: [
-            cs.tertiary.withAlpha(dark ? 48 : 38),
+            cs.tertiary.withAlpha(dark ? 64 : 50),
             Colors.transparent,
           ],
         ),
@@ -8872,8 +8886,26 @@ ThemeData _buildTheme(Brightness b) {
       ),
     ),
     chipTheme: ChipThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: const StadiumBorder(),
       side: BorderSide(color: glassBorder),
+      backgroundColor: dark
+          ? Colors.white.withAlpha(16)
+          : Colors.white.withAlpha(188),
+      selectedColor: cs.primary,
+      secondarySelectedColor: cs.primary,
+      disabledColor: dark
+          ? Colors.white.withAlpha(8)
+          : Colors.white.withAlpha(90),
+      labelStyle: TextStyle(
+        color: cs.onSurface,
+        fontWeight: FontWeight.w700,
+      ),
+      secondaryLabelStyle: TextStyle(
+        color: cs.onPrimary,
+        fontWeight: FontWeight.w800,
+      ),
+      checkmarkColor: cs.onPrimary,
+      iconTheme: IconThemeData(size: 15, color: cs.onSurface),
     ),
     dividerTheme: DividerThemeData(
       color: dark ? Colors.white.withAlpha(22) : cs.outlineVariant.withAlpha(150),
@@ -19107,6 +19139,7 @@ Widget _statCard(
 
 // فلتر مضغوط (شيبس صغيرة على نفس سطر "عرض"). شيب المراجعة رمادي لو مفيش مراجعة
 Widget _filterRowCompact(
+  BuildContext context,
   bool reviewOnly,
   int all,
   int review,
@@ -19135,7 +19168,20 @@ Widget _filterRowCompact(
       ),
       const SizedBox(width: 6),
       ChoiceChip(
-        label: Text('مراجعة ($review)', style: fs),
+        // المعطلة (مفيش مراجعة) باهتة ومش عريضة عشان ما تبانش شغالة
+        label: Text(
+          'مراجعة ($review)',
+          style: review == 0
+              ? TextStyle(
+                  fontSize: kFsSm,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withAlpha(90),
+                  fontWeight: FontWeight.w400,
+                )
+              : fs,
+        ),
         visualDensity: tight,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         selected: reviewOnly && !trashSelected,
@@ -19145,7 +19191,13 @@ Widget _filterRowCompact(
       if (trash != null) ...[
         const SizedBox(width: 6),
         ChoiceChip(
-          avatar: const Icon(Icons.delete_outline, size: 15),
+          avatar: Icon(
+            Icons.delete_outline,
+            size: 15,
+            color: trashSelected
+                ? Theme.of(context).colorScheme.onPrimary
+                : Theme.of(context).colorScheme.onSurface,
+          ),
           label: Text('السلة ($trash)', style: fs),
           visualDensity: tight,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -22261,14 +22313,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : null;
     final reviewMsg = _sysReviewMsg(s);
     final card = Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      color: _isDark(context)
+          ? cs.surfaceContainerLow.withAlpha(156)
+          : Colors.white.withAlpha(200),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(
           color: numIssue
               ? _tintBorder(context, kErr)
-              : (bad ? kReviewTone : cs.outlineVariant),
-          width: bad ? 1.5 : 1.0,
+              : (bad
+                    ? kReviewTone
+                    : (_isDark(context)
+                          ? Colors.white.withAlpha(34)
+                          : Colors.white.withAlpha(235))),
+          width: bad ? 1.4 : 1.0,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -22443,6 +22502,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _filterRowCompact(
+              context,
               _sysReviewOnly,
               all.length,
               reviewCnt,
@@ -24479,24 +24539,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 : (item.missingBatchClosed
                       ? kReviewTone
                       : (_isDark(context)
-                            ? Colors.white.withAlpha(28)
-                            : Colors.white.withAlpha(220))),
+                            ? Colors.white.withAlpha(34)
+                            : Colors.white.withAlpha(235))),
             width: item.reprintSummary
-                ? 2.0
-                : (item.missingBatchClosed ? 1.5 : 1.0),
+                ? 1.8
+                : (item.missingBatchClosed ? 1.4 : 1.0),
           ),
         ),
         clipBehavior: Clip.antiAlias,
         color: item.reprintSummary
             ? _tintBg(context, kErr, soft: true)
-            : null,
+            : (_isDark(context)
+                  ? Theme.of(context).colorScheme.surfaceContainerLow.withAlpha(156)
+                  : Colors.white.withAlpha(200)),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 350),
           decoration: BoxDecoration(
             border: BorderDirectional(
               start: BorderSide(
                 color: _itemStatusColor(item),
-                width: 4,
+                width: 3,
               ),
             ),
           ),
@@ -24646,13 +24708,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       item,
       Card(
         key: ValueKey('cx_${item.path}'),
-        margin: const EdgeInsets.symmetric(vertical: 2),
+        margin: const EdgeInsets.symmetric(vertical: 2.5),
         clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: _isDark(context)
+                ? Colors.white.withAlpha(24)
+                : Colors.white.withAlpha(210),
+          ),
+        ),
         color: _tintBg(context, Colors.grey, strong: true),
         child: Container(
           decoration: const BoxDecoration(
             border: BorderDirectional(
-              start: BorderSide(color: Colors.grey, width: 4),
+              start: BorderSide(color: Colors.grey, width: 3),
             ),
           ),
           child: InkWell(
@@ -25164,6 +25234,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 _filterRowCompact(
+                  context,
                   reviewOnlyEff && !sysOnlyEff,
                   processedItems.length,
                   reviewCount,
@@ -35348,6 +35419,7 @@ class _MachinesPageState extends State<MachinesPage>
             ),
           const SizedBox(height: 4),
           _filterRowCompact(
+            context,
             reviewOnly,
             results.length,
             reviewN,
