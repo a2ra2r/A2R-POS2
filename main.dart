@@ -5615,8 +5615,7 @@ Widget _scanBar({
 );
 
 // قايمة ⋮ الموحّدة (المظهر، الخلفية، الصيانة، الإصدار)
-Widget _moreMenu(BuildContext context,
-    {required bool busy, VoidCallback? onAddBatch, VoidCallback? onAddSys}) {
+Widget _moreMenu(BuildContext context, {required bool busy}) {
   final ar = AppSettings.of(context).isAr;
   return _glassIconBox(
     context,
@@ -5625,11 +5624,7 @@ Widget _moreMenu(BuildContext context,
       padding: EdgeInsets.zero,
       iconSize: 20,
       onSelected: (v) {
-      if (v == 'addBatch') {
-        onAddBatch?.call();
-      } else if (v == 'addSys') {
-        onAddSys?.call();
-      } else if (v == 'appearance') {
+      if (v == 'appearance') {
         showAppearanceSheet(context);
       } else if (v == 'battery') {
         askBatteryExempt(force: true);
@@ -5644,8 +5639,6 @@ Widget _moreMenu(BuildContext context,
         Navigator.of(
           context,
         ).push(MaterialPageRoute(builder: (_) => const MachinesManagerPage()));
-      } else if (v == 'autolog') {
-        showAutoLog(context);
       } else if (v == 'wipe') {
         wipeEverything(context);
       } else if (v == 'update') {
@@ -5654,22 +5647,6 @@ Widget _moreMenu(BuildContext context,
     },
     // v115: كل عنصر بأيقونة من نفس الستايل، ومجموعات بفواصل، والمسح والريسيت تحت خالص بالأحمر
     itemBuilder: (_) => [
-      if (onAddBatch != null)
-        _menuItem(
-          context,
-          'addBatch',
-          Icons.add_photo_alternate_outlined,
-          ar ? 'ضيف صورة باتش من المعرض' : 'Add batch image from gallery',
-          enabled: !busy,
-        ),
-      if (onAddSys != null)
-        _menuItem(
-          context,
-          'addSys',
-          Icons.monitor_outlined,
-          ar ? 'ضيف صورة سيستم من المعرض' : 'Add system image from gallery',
-          enabled: !busy,
-        ),
       if (MediaQuery.sizeOf(context).width < 400)
         _menuItem(
           context,
@@ -5682,12 +5659,6 @@ Widget _moreMenu(BuildContext context,
         'reconcile',
         Icons.table_view_outlined,
         ar ? 'جدول المطابقة (3 في 1)' : '3-in-1 Reconciliation',
-      ),
-      _menuItem(
-        context,
-        'autolog',
-        Icons.history,
-        ar ? 'سجل الفحص' : 'Scan log',
       ),
       const PopupMenuDivider(),
       _menuItem(
@@ -20471,11 +20442,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 title: const w.Text('صورة'),
                 onTap: () => Navigator.pop(c, 'image'),
               ),
+              ListTile(
+                leading: const Icon(Icons.add_photo_alternate_outlined),
+                title: const w.Text('ضيف صورة باتش من المعرض'),
+                onTap: () => Navigator.pop(c, 'batch'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.monitor_outlined),
+                title: const w.Text('ضيف صورة سيستم من المعرض'),
+                onTap: () => Navigator.pop(c, 'sys'),
+              ),
             ],
           ),
         ),
       );
       if (kind == null || !mounted) return;
+      if (kind == 'batch') {
+        await pickBatchFromGallery();
+        return;
+      }
+      if (kind == 'sys') {
+        await pickSysFromGallery();
+        return;
+      }
       final paths = await pickFilesViaChooser(
         context,
         mime: kind == 'pdf' ? 'application/pdf' : 'image/*',
@@ -20500,7 +20489,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  // v118: «ضيف صورة باتش من المعرض» من قائمة ⋮: اختيار تطبيق المعرض،
+  // v118: «ضيف صورة باتش من المعرض» من زر «يدوي»: اختيار تطبيق المعرض،
   // والصورة تدخل فحص التقفيل كباتش وتتقرا زي الباقي
   Future<void> pickBatchFromGallery() async {
     try {
@@ -22492,7 +22481,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final vis = _sysVisible();
     final miss = _missingSystem();
     // وش السيستم نفس شاشة التقفيل بنفس الشكل والأزرار: لا زر زيادة ولا
-    // ناقص («ضيف صورة باتش من المعرض» اتشال من هنا ولسه في قائمة ⋮ فوق،
+    // ناقص («ضيف صورة باتش من المعرض» اتشال من هنا ومن قائمة ⋮ وبقى جوه زر «يدوي»،
     // وشيب «باتشات» و«الباقي صح» زي شيب «سيستم» و«الباقي صح» في التقفيل).
     return [
         const SizedBox(height: 4),
@@ -25178,10 +25167,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         actions: [
           const NotificationBellButton(),
           const HeaderButtons(),
-          _moreMenu(context,
-              busy: busy,
-              onAddBatch: pickBatchFromGallery,
-              onAddSys: pickSysFromGallery),
+          _moreMenu(context, busy: busy),
         ],
       ),
       // v115: الفحص من الشريط السفلي بس زي v114 (أحمد شال اللوحة اللي فوق)
