@@ -24266,7 +24266,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: w.Text(
               _l(
                 context,
-                '🗑️ احذفها (مش باتش)',
+                'حذف',
                 '🗑️ Delete (not a batch)',
               ),
             ),
@@ -28730,7 +28730,7 @@ class _ReviewPageState extends State<ReviewPage> {
                         ),
                       const PopupMenuItem(
                         value: 'trash',
-                        child: Text('🗑️ احذفها (مش باتش)'),
+                        child: Text('حذف'),
                       ),
                     ],
                   ),
