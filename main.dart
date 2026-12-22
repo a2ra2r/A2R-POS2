@@ -9551,6 +9551,19 @@ const MaterialColor kOk = Colors.green; // تمام
 const MaterialColor kErr = Colors.red; // غلط / عجز
 const MaterialColor kWarn = Colors.amber; // تنبيه
 const MaterialColor kInfo = Colors.blue; // معلومة
+// الزيادة سماوي أزرق (أحمد 2026-12-22): الأحمر للعجز بس، والأخضر للمطابق
+const MaterialColor kSurplus = MaterialColor(0xFF38BDF8, <int, Color>{
+  50: Color(0xFFE0F2FE),
+  100: Color(0xFFBAE6FD),
+  200: Color(0xFF7DD3FC),
+  300: Color(0xFF38BDF8),
+  400: Color(0xFF38BDF8),
+  500: Color(0xFF0EA5E9),
+  600: Color(0xFF0284C7),
+  700: Color(0xFF0369A1),
+  800: Color(0xFF075985),
+  900: Color(0xFF0B2E45),
+});
 
 // ───────────────────── الهيدر: اسم التطبيق + زراير اللغة والدارك ─────────────────────
 class AppTitle extends StatelessWidget {
@@ -22292,8 +22305,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ? _flagChip(context, 'الباتش: ${_fmtMoney(bt)} ✓ مطابق', kOk)
             : _flagChip(
                 context,
-                'الباتش: ${_fmtMoney(bt)} | الباتش ${d > 0 ? 'أكبر' : 'أقل'} من السيستم بـ ${_fmtMoney(d.abs())} ج.م',
-                kErr,
+                'الباتش: ${_fmtMoney(bt)} | الباتش ${d > 0 ? '↑ أكبر' : 'أقل'} من السيستم بـ ${_fmtMoney(d.abs())} ج.م',
+                d > 0 ? kSurplus : kErr,
               );
       }
     }
@@ -22726,7 +22739,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     child: _flagChip(
                       context,
                       sl.text,
-                      sl.ok ? kOk : kErr,
+                      sl.tone ?? (sl.ok ? kOk : kErr),
                     ),
                   ),
                   if (sl.imagePath != null) ...[
@@ -22771,11 +22784,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     return SysLine(
       '$head | ${_l(context, 'فرق', 'Gap')}: '
-      '${diff > 0 ? _l(context, 'زيادة', 'Extra') : _l(context, 'ناقص', 'Missing')} '
+      '${diff > 0 ? '↑ ${_l(context, 'زيادة', 'Extra')}' : _l(context, 'ناقص', 'Missing')} '
       '${diff.abs().toStringAsFixed(2)} ج.م',
       false,
       imagePath: img,
       sys: sys,
+      tone: diff > 0 ? kSurplus : kErr,
     );
   }
 
@@ -26575,9 +26589,10 @@ class _CardFlipState extends State<CardFlip>
 class SysLine {
   final String text;
   final bool ok;
+  final MaterialColor? tone; // لون الشارة (الزيادة سماوي، غير كده أخضر/أحمر)
   final String? imagePath; // صورة السيستم (لو موجودة بيتفتح عند الضغط)
   final SysTotal? sys; // كائن صورة السيستم لفتح شاشة المراجعة والتعديل
-  const SysLine(this.text, this.ok, {this.imagePath, this.sys});
+  const SysLine(this.text, this.ok, {this.imagePath, this.sys, this.tone});
 }
 
 class CropEditor extends StatefulWidget {
@@ -35905,8 +35920,8 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
                                   if (amtBad)
                                     _flagChip(
                                       context,
-                                      '💰 فرق مبلغ: ${amtDiff! > 0 ? '+' : ''}${amtDiff.toStringAsFixed(2)} ج.م',
-                                      kErr,
+                                      '💰 فرق مبلغ: ${amtDiff! > 0 ? '↑ +' : ''}${amtDiff.toStringAsFixed(2)} ج.م',
+                                      amtDiff > 0 ? kSurplus : kErr,
                                     ),
                                   if (cntBad)
                                     _flagChip(
