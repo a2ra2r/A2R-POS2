@@ -5813,15 +5813,15 @@ Widget _quickBtnG(
             onTap: onTap,
             child: SizedBox(
               width: double.infinity,
-              height: big ? 58 : 54,
+              height: big ? 48 : 46,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Container(
-                      width: 30,
-                      height: 30,
+                      width: 24,
+                      height: 24,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: primary
@@ -5837,7 +5837,7 @@ Widget _quickBtnG(
                                     : cs.outlineVariant.withAlpha(120)),
                         ),
                       ),
-                      child: Icon(icon, size: 17, color: fg),
+                      child: Icon(icon, size: 14, color: fg),
                     ),
                     const SizedBox(height: 3),
                     Flexible(
@@ -6785,6 +6785,7 @@ class SysTotal {
   int? manualTotal; // إجمالي العمليات اللي اتكتب يدوي من شاشة التعديل (بيتحفظ مع التصحيح)
   String? reviewedMsg; // نص المراجعة اللي اتأكد عليها بـ ✓ (بيتحفظ مع التصحيح)
   String? srcKey; // v106: مفتاح الصورة الأصلية (اسم:حجم) علشان «دي صورة باتش» من ⋮ الكارت
+  bool trashed = false; // حذف يدوي: في السلة، بره العد والمطابقة والمراجعة
 
   SysTotal(
     this.tid,
@@ -6819,6 +6820,7 @@ class SysTotal {
     if (stripTid != null) 'st': stripTid,
     if (paperTid != null) 'pt': paperTid,
     if (srcKey != null) 'sk': srcKey,
+    if (trashed) 'tr': true,
   };
 
   static SysTotal fromJson(Map m) => SysTotal(
@@ -6838,6 +6840,7 @@ class SysTotal {
     stripTid: m['st'] as String?,
     paperTid: m['pt'] as String?,
   )..srcKey = m['sk'] as String?
+    ..trashed = m['tr'] == true
     ..notToday = m['nt'] == true
     ..notTodayKeepDay = m['ntk'] is String ? m['ntk'] as String : null;
 }
@@ -17130,6 +17133,7 @@ void saveSysFix(SysTotal value) {
       if (value.reviewedMsg != null) 'rv': value.reviewedMsg,
       if (value.notTodayKeepDay != null) 'ntk': value.notTodayKeepDay,
       if (value.manualTotal != null) 'mt': value.manualTotal,
+      'tr': value.trashed,
     };
     m['sys:${value.file}'] = record;
     final path = _sysImagePath(value);
@@ -17158,6 +17162,7 @@ void applySysFix(SysTotal s) {
   if (fx['rv'] is String) s.reviewedMsg = fx['rv'] as String;
   if (fx['ntk'] is String) s.notTodayKeepDay = fx['ntk'] as String;
   if (fx['mt'] is num) s.manualTotal = (fx['mt'] as num).toInt();
+  if (fx['tr'] is bool) s.trashed = fx['tr'] as bool;
   if (fx['cnt'] == true) {
     final stx = (fx['tx'] as num?)?.toInt();
     final sta = (fx['ta'] as num?)?.toInt();
@@ -19187,6 +19192,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String status = 'اضغط "فحص التقفيل" للفحص والإكسيل والـPDF.';
   final List<ReceiptItem> processedItems = [];
   final List<SysTotal> sysReads = []; // صور السيستم اللي اتقرت
+  final List<SysTotal> trashedSys = []; // صور سيستم محذوفة يدويًا (السلة)
   String? standardXlsxPath;
   String? generatedPdfPath;
   List<String> extraPdfPaths = [];
@@ -19218,11 +19224,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool reviewHold =
       false; // الإكسيل/الـ PDF متوقفين لحد ما تخلّص مراجعة الإيصالات
 
+  // المحذوف يدويًا يتشال من صور السيستم المحسوبة ويروح السلة (يرجع بـ«رجّعه»)
+  void _splitTrashedSys() {
+    for (final s in sysReads.where((x) => x.trashed).toList()) {
+      sysReads.remove(s);
+      trashedSys.removeWhere((x) => x.file == s.file);
+      trashedSys.add(s);
+    }
+  }
+
+  void _trashSys(SysTotal s) {
+    s.trashed = true;
+    saveSysFix(s);
+    _splitTrashedSys();
+    _saveClosing(force: true);
+    setState(() {});
+  }
+
+  void _untrashSys(SysTotal s) {
+    s.trashed = false;
+    saveSysFix(s);
+    trashedSys.remove(s);
+    if (!sysReads.any((x) => x.file == s.file)) sysReads.add(s);
+    _saveClosing(force: true);
+    setState(() {});
+  }
+
   void _saveClosing({bool force = false}) {
     if (busy && !force) return;
     saveClosingState(
       items: processedItems,
-      sys: sysReads,
+      sys: [...sysReads, ...trashedSys],
       missing: missingTerminals,
       warnings: warnings,
       excludedPay: excludedPay,
@@ -19268,6 +19300,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (its.isEmpty && sys.isEmpty) return;
       processedItems.addAll(its);
       sysReads.addAll(sys);
+      _splitTrashedSys();
       missingTerminals = [
         for (final e in (m['missing'] as List? ?? const [])) (e as num).toInt(),
       ];
@@ -21504,6 +21537,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   Share.shareXFiles([XFile(imgPath)], text: nm);
                 }
                 if (v == 'asBatch') markSystemAsBatch(s);
+                if (v == 'trash') _trashSys(s);
+                if (v == 'untrash') _untrashSys(s);
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
@@ -21517,6 +21552,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     enabled: !busy,
                     child: const w.Text('دي صورة باتش'),
                   ),
+                PopupMenuItem(
+                  value: s.trashed ? 'untrash' : 'trash',
+                  enabled: !busy,
+                  child: w.Text(s.trashed ? 'رجّعها من السلة' : 'حذف'),
+                ),
               ],
             ),
           ],
@@ -22225,6 +22265,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   Share.shareXFiles([XFile(imgPath)], text: nm);
                 }
                 if (v == 'asBatch') markSystemAsBatch(s);
+                if (v == 'trash') _trashSys(s);
+                if (v == 'untrash') _untrashSys(s);
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
@@ -22238,6 +22280,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     enabled: !busy,
                     child: const w.Text('دي صورة باتش'),
                   ),
+                PopupMenuItem(
+                  value: s.trashed ? 'untrash' : 'trash',
+                  enabled: !busy,
+                  child: w.Text(s.trashed ? 'رجّعها من السلة' : 'حذف'),
+                ),
               ],
             ),
           ],
@@ -22306,16 +22353,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return vis;
   }
 
-  Widget _sysPageBody() {
+  List<Widget> _sysPageChildren() {
     final all = List<SysTotal>.from(sysReads);
     final reviewCnt = all.where(_sysAttention).length;
     final vis = _sysVisible();
     final miss = _missingSystem();
-    return ListView(
-      key: const PageStorageKey('pos2-sys-list'),
-      primary: false,
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-      children: [
+    return [
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: OutlinedButton.icon(
@@ -22375,8 +22418,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Center(child: w.Text('مفيش نتايج.')),
           ),
         for (final s in vis) _sysPageCard(s),
-      ],
-    );
+    ];
   }
 
   Widget _alertStrip() {
@@ -23858,6 +23900,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       sysReads.removeWhere((s) => s.notToday);
       processedItems.removeWhere((it) => it.notToday);
     }
+    _splitTrashedSys();
     for (final s in sysReads) {
       if (s.notToday) continue;
       if (s.tid == null) {
@@ -24414,6 +24457,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   _statusPill(context, 'تمام', kOk)
                 else
                   _statusPill(context, 'ناقص', kErr),
+                IconButton(
+                  tooltip: item.ign == 'trash' ? 'رجّعها من السلة' : 'حذف',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    item.ign == 'trash' ? Icons.undo : Icons.delete_outline,
+                    size: 19,
+                    color: _tone(context, kErr),
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () {
+                          if (item.ign == 'trash') {
+                            untrashReceipt(item);
+                          } else {
+                            trashReceipt(item);
+                          }
+                          _refresh();
+                        },
+                ),
                 menuBtn,
               ],
             ),
@@ -24747,7 +24811,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final reviewCount = receiptReviewCount + sysReviewCount;
     final reviewOnlyEff = reviewOnly && reviewCount > 0;
     final sysOnlyEff = sysOnly && sysReads.isNotEmpty;
-    final trashCount = processedItems.where((e) => e.ign == 'trash').length;
+    _splitTrashedSys();
+    final trashCount =
+        processedItems.where((e) => e.ign == 'trash').length +
+        trashedSys.length;
     final trashOnlyEff = trashOnly && trashCount > 0;
     final visItems = sysOnlyEff
         ? <ReceiptItem>[]
@@ -24763,44 +24830,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (missingTerminals.isNotEmpty)
         '${missingTerminals.length} ${_l(context, 'ناقص', 'missing')}',
     ];
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        toolbarHeight: 54,
-        titleSpacing: 12,
-        title: const AppTitle(),
-        actions: [
-          const NotificationBellButton(),
-          const HeaderButtons(),
-          _moreMenu(context,
-              busy: busy,
-              onAddBatch: pickBatchFromGallery,
-              onAddSys: pickSysFromGallery),
-        ],
-      ),
-      // v115: الفحص من الشريط السفلي بس زي v114 (أحمد شال اللوحة اللي فوق)
-      bottomNavigationBar: _scanBar(
-        busy: busy,
-        stopReq: stopReq,
-        onStop: () => setState(() {
-          chainAbort = true;
-          stopReq = true;
-        }),
-        thisLabel: 'فحص التقفيل',
-        onScanThis: () => runFullPipeline(),
-        progress: progress,
-        showScanAll: false,
-        reviewCount: reviewCount,
-        onRetryIssues: receiptReviewCount > 0 ? _rescanHomeIssues : null,
-      ),
-      // v115: نفس الصفحة بتتقلب (قلب كارت) بين الباتشات وصور السيستم، وكل وش محتفظ بمكانه في السكرول
-      body: CardFlip(
-        flipped: sysFlip,
-        back: _sysPageBody(),
-        front: ListView(
-        key: const PageStorageKey('pos2-closing-list'),
-        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-        children: [
+    // الجزء اللي فوق ثابت في الوشين: الإجمالي والحالة والأزرار زي ما هم، والمحتوى بس اللي بيتبدل
+    final topPart = <Widget>[
           _statsRow(),
           const SizedBox(height: 8),
           if (errParts.isNotEmpty)
@@ -24940,6 +24971,50 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
             ],
           ),
+    ];
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        toolbarHeight: 54,
+        titleSpacing: 12,
+        title: const AppTitle(),
+        actions: [
+          const NotificationBellButton(),
+          const HeaderButtons(),
+          _moreMenu(context,
+              busy: busy,
+              onAddBatch: pickBatchFromGallery,
+              onAddSys: pickSysFromGallery),
+        ],
+      ),
+      // v115: الفحص من الشريط السفلي بس زي v114 (أحمد شال اللوحة اللي فوق)
+      bottomNavigationBar: _scanBar(
+        busy: busy,
+        stopReq: stopReq,
+        onStop: () => setState(() {
+          chainAbort = true;
+          stopReq = true;
+        }),
+        thisLabel: 'فحص التقفيل',
+        onScanThis: () => runFullPipeline(),
+        progress: progress,
+        showScanAll: false,
+        reviewCount: reviewCount,
+        onRetryIssues: receiptReviewCount > 0 ? _rescanHomeIssues : null,
+      ),
+      // v115: نفس الصفحة بتتقلب (قلب كارت) بين الباتشات وصور السيستم، وكل وش محتفظ بمكانه في السكرول
+      body: CardFlip(
+        flipped: sysFlip,
+        back: ListView(
+          key: const PageStorageKey('pos2-sys-list'),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+          children: [...topPart, ..._sysPageChildren()],
+        ),
+        front: ListView(
+        key: const PageStorageKey('pos2-closing-list'),
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+        children: [
+          ...topPart,
           if (reportOpen)
             ClosingReportPage(
               embedded: true,
@@ -24970,8 +25045,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     sysOnly = false;
                   }),
                 ),
-                if (trashCount > 0)
-                  ChoiceChip(
+                ChoiceChip(
                     avatar: const Icon(Icons.delete_outline, size: 15),
                     label: Text(
                       'السلة ($trashCount)',
@@ -25061,6 +25135,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 'Tap "Scan closing" to read the batches and system images.',
               ),
             ),
+          if (trashOnlyEff)
+            for (final s in trashedSys) _sysCard(s),
           if (sysOnlyEff)
             for (final s in sysReads) _sysCard(s)
           else if (sysReviewCount > 0)
@@ -28717,6 +28793,25 @@ class _ReviewPageState extends State<ReviewPage> {
                         ? () => go(idx + 1)
                         : null,
                   ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'حذف',
+                    onPressed: _manualBusy
+                        ? null
+                        : () {
+                            trashReceipt(item);
+                            changed = true;
+                            _drafts.remove(item.path);
+                            done.add(item);
+                            if (widget.single) {
+                              Navigator.pop(context, true);
+                            } else if (idx < widget.items.length - 1) {
+                              go(idx + 1);
+                            } else {
+                              setState(() {});
+                            }
+                          },
+                  ),
                   PopupMenuButton<String>(
                     enabled: !_manualBusy,
                     onSelected: (v) {
@@ -29232,7 +29327,7 @@ String? _sysReviewMsg(SysTotal s) =>
         : null);
 
 bool _sysNeedsReview(SysTotal s) {
-  if (s.notToday) return false;
+  if (s.notToday || s.trashed) return false;
   if (s.tid == null || s.amount == null) return true;
   // أعداد متناقضة = مشكلة رقمية: علامة "راجعته" مبتشيلهاش
   if (s.manualTotal == null && s.txnAll != null && s.txn == null) return true;
