@@ -19110,8 +19110,11 @@ Widget _filterRowCompact(
   bool reviewOnly,
   int all,
   int review,
-  void Function(bool) onPick,
-) {
+  void Function(bool) onPick, {
+  int? trash,
+  bool trashSelected = false,
+  void Function(bool)? onTrash,
+}) {
   const tight = VisualDensity(horizontal: -3, vertical: -3);
   const fs = TextStyle(fontSize: kFsSm);
   return Row(
@@ -19127,7 +19130,7 @@ Widget _filterRowCompact(
         label: Text('الكل ($all)', style: fs),
         visualDensity: tight,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        selected: !reviewOnly,
+        selected: !reviewOnly && !trashSelected,
         onSelected: (_) => onPick(false),
       ),
       const SizedBox(width: 6),
@@ -19135,9 +19138,21 @@ Widget _filterRowCompact(
         label: Text('مراجعة ($review)', style: fs),
         visualDensity: tight,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        selected: reviewOnly,
+        selected: reviewOnly && !trashSelected,
         onSelected: review == 0 ? null : (_) => onPick(true),
       ),
+      // السلة جنب «مراجعة» بالظبط (طلب أحمد)، ظاهرة على طول بعدد المحذوف.
+      if (trash != null) ...[
+        const SizedBox(width: 6),
+        ChoiceChip(
+          avatar: const Icon(Icons.delete_outline, size: 15),
+          label: Text('السلة ($trash)', style: fs),
+          visualDensity: tight,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          selected: trashSelected,
+          onSelected: onTrash,
+        ),
+      ],
     ],
   );
 }
@@ -22409,6 +22424,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   List<Widget> _sysPageChildren() {
+    _splitTrashedSys();
+    final trashCount =
+        processedItems.where((e) => e.ign == 'trash').length +
+        trashedSys.length;
     final all = List<SysTotal>.from(sysReads);
     final reviewCnt = all.where(_sysAttention).length;
     final vis = _sysVisible();
@@ -22427,7 +22446,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _sysReviewOnly,
               all.length,
               reviewCnt,
-              (v) => setState(() => _sysReviewOnly = v),
+              (v) => setState(() {
+                _sysReviewOnly = v;
+                trashOnly = false;
+              }),
+              trash: trashCount,
+              trashSelected: trashOnly && trashCount > 0,
+              onTrash: (v) => setState(() {
+                trashOnly = v;
+                if (v) {
+                  // المحذوف بيبان في وش الباتشات، فبنقلب له على طول.
+                  _sysReviewOnly = false;
+                  reviewOnly = false;
+                  sysOnly = false;
+                  sysFlip = false;
+                }
+              }),
             ),
             if (processedItems.isNotEmpty)
               ChoiceChip(
@@ -25064,35 +25098,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
             ],
           ),
-          // السلة ظاهرة على طول في الجزء الثابت فوق (وش الباتشات ووش السيستم،
-          // وحتى لو مفيش عناصر لسه) عشان أحمد يلاقيها ويرجع المحذوف منها.
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: ChoiceChip(
-                avatar: const Icon(Icons.delete_outline, size: 15),
-                label: Text(
-                  'السلة ($trashCount)',
-                  style: const TextStyle(fontSize: kFsSm),
-                ),
-                visualDensity: const VisualDensity(
-                  horizontal: -3,
-                  vertical: -3,
-                ),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                selected: trashOnlyEff,
-                onSelected: (v) => setState(() {
-                  trashOnly = v;
-                  if (v) {
-                    reviewOnly = false;
-                    sysOnly = false;
-                    sysFlip = false;
-                  }
-                }),
-              ),
-            ),
-          ),
     ];
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -25150,9 +25155,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onOpenSys: editSysTotal,
               onDayReport: makeDayDiffReport,
             ),
-          if (processedItems.isNotEmpty || sysReads.isNotEmpty || trashCount > 0) ...[
-            const SizedBox(height: 4),
-            Wrap(
+          // سطر العرض ظاهر على طول عشان «السلة» جنب «مراجعة» ما تختفيش
+          // حتى لو لسه مفيش عناصر.
+          const SizedBox(height: 4),
+          Wrap(
               spacing: 6,
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -25165,6 +25171,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     reviewOnly = v;
                     trashOnly = false;
                     sysOnly = false;
+                  }),
+                  trash: trashCount,
+                  trashSelected: trashOnlyEff,
+                  onTrash: (v) => setState(() {
+                    trashOnly = v;
+                    if (v) {
+                      reviewOnly = false;
+                      sysOnly = false;
+                    }
                   }),
                 ),
                 if (sysReads.isNotEmpty)
@@ -25188,7 +25203,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     }),
                   ),
               ],
-            ),
+          ),
+          if (processedItems.isNotEmpty || sysReads.isNotEmpty || trashCount > 0) ...[
             _reviewTools(
               context,
               hint: reviewCount > 0
@@ -25226,7 +25242,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _sysStripRow(_alertStrip(), false),
           const SizedBox(height: 10),
           if (processedItems.isEmpty && busy) const _SkeletonList(),
-          if (processedItems.isEmpty && !busy)
+          if (processedItems.isEmpty && !busy && !trashOnlyEff)
             _emptyState(
               context,
               Icons.receipt_long,
