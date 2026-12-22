@@ -810,22 +810,37 @@ Widget _statusBox(String text, {bool? autoValue, void Function(bool)? onAuto}) =
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
+                // الكلمة والمفتاح في نص الكبسولة بالظبط على نفس الخط:
+                // نفس الارتفاع ومتوسطين عموديًا، وارتفاع سطر النص 1
+                // علشان ما تنزلش تحت المفتاح.
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text(
-                    _l(c, 'تلقائي', 'Auto'),
-                    style: const TextStyle(fontSize: kFsXs),
+                  SizedBox(
+                    height: 18,
+                    child: Center(
+                      child: w.Text(
+                        _l(c, 'تلقائي', 'Auto'),
+                        style: const TextStyle(fontSize: kFsXs, height: 1),
+                        textHeightBehavior: const TextHeightBehavior(
+                          applyHeightToFirstAscent: false,
+                          applyHeightToLastDescent: false,
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 2),
                   SizedBox(
                     width: 30,
                     height: 18,
-                    child: Transform.scale(
-                      scale: 0.62,
-                      child: Switch(
-                        value: autoValue,
-                        onChanged: onAuto,
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
+                    child: Center(
+                      child: Transform.scale(
+                        scale: 0.62,
+                        child: Switch(
+                          value: autoValue,
+                          onChanged: onAuto,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                        ),
                       ),
                     ),
                   ),
