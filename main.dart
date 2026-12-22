@@ -5813,14 +5813,33 @@ Widget _quickBtnG(
             onTap: onTap,
             child: SizedBox(
               width: double.infinity,
-              height: big ? 44 : 42,
+              height: big ? 58 : 54,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Row(
+                child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, size: 18, color: fg),
-                    const SizedBox(width: 5),
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: primary
+                            ? cs.primary.withAlpha(dark ? 46 : 30)
+                            : (dark
+                                  ? Colors.white.withAlpha(16)
+                                  : cs.primary.withAlpha(18)),
+                        border: Border.all(
+                          color: primary
+                              ? cs.primary.withAlpha(120)
+                              : (dark
+                                    ? Colors.white.withAlpha(34)
+                                    : cs.outlineVariant.withAlpha(120)),
+                        ),
+                      ),
+                      child: Icon(icon, size: 17, color: fg),
+                    ),
+                    const SizedBox(height: 3),
                     Flexible(
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
@@ -19177,6 +19196,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool autoRotate = false; // أبطأ: بيجرّب تدوير كل صورة مش إيصال
   String sourceNote = '';
   bool reviewOnly = false;
+  bool trashOnly = false; // السلة جوه زر المراجعة
   bool sysOnly = false;
   // v115: صور السيستم بقت وش التاني لنفس صفحة التقفيل (قلب كارت) بدل صفحة منفصلة
   bool sysFlip = false;
@@ -24727,8 +24747,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final reviewCount = receiptReviewCount + sysReviewCount;
     final reviewOnlyEff = reviewOnly && reviewCount > 0;
     final sysOnlyEff = sysOnly && sysReads.isNotEmpty;
+    final trashCount = processedItems.where((e) => e.ign == 'trash').length;
+    final trashOnlyEff = trashOnly && trashCount > 0;
     final visItems = sysOnlyEff
         ? <ReceiptItem>[]
+        : trashOnlyEff
+        ? processedItems.where((e) => e.ign == 'trash').toList()
         : _visibleItems(reviewOnlyEff);
     _syncBadge(homeBadge, reviewCount);
     _bellReconcileHome();
@@ -24942,9 +24966,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   reviewCount,
                   (v) => setState(() {
                     reviewOnly = v;
+                    trashOnly = false;
                     sysOnly = false;
                   }),
                 ),
+                if (trashCount > 0)
+                  ChoiceChip(
+                    avatar: const Icon(Icons.delete_outline, size: 15),
+                    label: Text(
+                      'السلة ($trashCount)',
+                      style: const TextStyle(fontSize: kFsSm),
+                    ),
+                    visualDensity: const VisualDensity(
+                      horizontal: -3,
+                      vertical: -3,
+                    ),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    selected: trashOnlyEff,
+                    onSelected: (v) => setState(() {
+                      trashOnly = v;
+                      if (v) {
+                        reviewOnly = false;
+                        sysOnly = false;
+                      }
+                    }),
+                  ),
                 if (sysReads.isNotEmpty)
                   ChoiceChip(
                     label: Text(
@@ -24959,7 +25005,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     selected: sysOnlyEff,
                     onSelected: (v) => setState(() {
                       sysOnly = v;
-                      if (v) reviewOnly = false;
+                      if (v) {
+                        reviewOnly = false;
+                        trashOnly = false;
+                      }
                     }),
                   ),
               ],
@@ -25027,39 +25076,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
           ..._receiptList(visItems),
-          if (processedItems.any((e) => e.ign == 'trash'))
-            Container(
-              margin: const EdgeInsets.only(top: 6),
-              clipBehavior: Clip.antiAlias,
-              decoration: _glassSurface(context, radius: 18),
-              child: Theme(
-                data: Theme.of(
-                  context,
-                ).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  key: const PageStorageKey<String>('pos2-trash'),
-                  dense: true,
-                  leading: const Icon(Icons.delete_outline, size: 19),
-                  title: w.Text(
-                    '🗑️ السلة (${processedItems.where((e) => e.ign == 'trash').length})',
-                    style: const TextStyle(
-                      fontSize: kFsMd,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  subtitle: const w.Text(
-                    'محذوفة بإيدك — مش بتظهر في إعادة الفحص، وترجع بـ«رجّعه»',
-                    style: TextStyle(fontSize: kFsXs),
-                  ),
-                  children: [
-                    for (final it in processedItems.where(
-                      (e) => e.ign == 'trash',
-                    ))
-                      _receiptCard(it),
-                  ],
-                ),
-              ),
-            ),
           const SizedBox(height: 64),
         ],
       ),
