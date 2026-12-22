@@ -17114,6 +17114,12 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
     if (dd is String) item.dupDecision = dd;
     final ig = fx['ign'];
     if (ig is String) item.ign = ig;
+    // المحذوف بإيدك يفضل في السلة: مش مستند متجاهل ومش محتاج مراجعة
+    if (item.ign == 'trash') {
+      item.ignoredDoc = false;
+      item.userExcluded = true;
+      item.ok = false;
+    }
     final fd = fx['date'];
     if (fd is String) {
       item.date = fd;
@@ -17229,6 +17235,8 @@ void trashReceipt(ReceiptItem it) {
 void untrashReceipt(ReceiptItem it) {
   it.ign = null;
   it.userExcluded = false;
+  // اللي كان مستند متجاهل يرجع مستند متجاهل زي ما كان قبل الحذف
+  if (it.how == 'portal' || it.how == 'none') it.ignoredDoc = true;
   it.ok = it.amount > 0 && it.row != null;
   saveFix(it);
 }
@@ -23421,7 +23429,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           var workPath = f.path;
           int? rotDeg;
           final ckey = '${baseName(f.path)}:${f.lengthSync()}';
-          final fxPre = fixes[ckey];
+          // قرار الحذف يتلاقى بالاسم والحجم أو بهوية محتوى الصورة لو الاسم اتغير
+          final fxPre =
+              fixes[ckey] ?? fixes['image:${sourceIdentity(f.path)}'];
           final kindPre = (forceBatch || manualPdfPagePathsG.contains(f.path))
               ? 'batch'
               : (forceSys ? 'sys' : kindOverrideOf(fixes, ckey));
@@ -23531,24 +23541,45 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     path: f.path,
                     key: ckey,
                     how: 'portal',
-                    ignoredDoc: true,
+                    ignoredDoc: ignPre != 'trash',
                   );
-                  igItem.ign = 'drop';
+                  // اللي دخل السلة بإيدك يفضل فيها بعد إعادة الفحص،
+                  // ما يرجعش مستند متجاهل في القايمة والمراجعة
+                  igItem.ign = ignPre == 'trash' ? 'trash' : 'drop';
+                  if (ignPre == 'trash') igItem.userExcluded = true;
                   ignoredAt[i] = igItem;
                   processedItems.add(igItem);
                 }
               } else if (kind == 'pay') {
                 excludedPay.add(baseName(f.path));
-                if (ignPre != 'drop' && ce['auto'] != true) {
+                if (ignPre == 'trash' ||
+                    (ignPre != 'drop' && ce['auto'] != true)) {
                   final igItem = ReceiptItem(
                     path: f.path,
                     key: ckey,
                     how: 'none',
-                    ignoredDoc: true,
+                    ignoredDoc: ignPre != 'trash',
                   );
+                  if (ignPre == 'trash') {
+                    igItem.ign = 'trash';
+                    igItem.userExcluded = true;
+                  }
                   ignoredAt[i] = igItem;
                   processedItems.add(igItem);
                 }
+              } else if ((kind == 'none' || kind == 'slip') &&
+                  ignPre == 'trash') {
+                // صورة مش مستند دخلت السلة: تفضل باينة في السلة بس
+                // علشان تقدر ترجعها، وما ترجعش للقايمة بعد الفحص
+                final igItem = ReceiptItem(
+                  path: f.path,
+                  key: ckey,
+                  how: 'none',
+                );
+                igItem.ign = 'trash';
+                igItem.userExcluded = true;
+                ignoredAt[i] = igItem;
+                processedItems.add(igItem);
               } else if (kind == 'receipt') {
                 final rot = ce['rot'];
                 final inRawC = f.path.startsWith('$rawImagesDir/');
@@ -23622,7 +23653,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           final msOcr1 = swF.elapsedMilliseconds;
           if (stopReq) break;
           final fkey = '${baseName(f.path)}:${f.lengthSync()}';
-          final fxm = fixes[fkey];
+          final fxm = fixes[fkey] ?? fixes['image:${sourceIdentity(f.path)}'];
           final kindOv = forceBatch
               ? 'batch'
               : (forceSys ? 'sys' : kindOverrideOf(fixes, fkey));
@@ -23951,26 +23982,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               path: f.path,
               key: fkey,
               how: 'portal',
-              ignoredDoc: true,
+              ignoredDoc: ign != 'trash',
             );
-            if (portalDoc) igItem.ign = 'drop'; // مؤكد: صغير رمادي، المشكوك يفضل كبير للمراجعة
+            if (ign == 'trash') {
+              igItem.ign = 'trash';
+              igItem.userExcluded = true;
+            } else if (portalDoc) {
+              igItem.ign = 'drop'; // مؤكد: صغير رمادي، المشكوك يفضل كبير للمراجعة
+            }
             ignoredAt[i] = igItem;
             processedItems.add(igItem);
           } else if (skipPay) {
             excludedPay.add(baseName(f.path));
             _cachePut(fkey, {'k': 'pay', 'auto': autoPay});
             if (autoPay) _dbg('AUTO_DROP_PAY ${baseName(f.path)}');
-            if (ign != 'drop' && !autoPay) {
+            if (ign == 'trash' || (ign != 'drop' && !autoPay)) {
               final igItem = ReceiptItem(
                 path: f.path,
                 key: fkey,
                 how: 'none',
-                ignoredDoc: true,
+                ignoredDoc: ign != 'trash',
               );
+              if (ign == 'trash') {
+                igItem.ign = 'trash';
+                igItem.userExcluded = true;
+              }
               ignoredAt[i] = igItem;
               processedItems.add(igItem);
             }
           } else {
+            if (ign == 'trash') {
+              final igItem = ReceiptItem(path: f.path, key: fkey, how: 'none');
+              igItem.ign = 'trash';
+              igItem.userExcluded = true;
+              ignoredAt[i] = igItem;
+              processedItems.add(igItem);
+            }
             _cachePut(fkey, {'k': 'none', 'ar': autoRotate, 'v117': true, 'v118': true, 'v119': true});
             try {
               File('$outputDir/ocr_debug.txt').writeAsStringSync(
