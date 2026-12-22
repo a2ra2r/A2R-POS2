@@ -24971,6 +24971,35 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
             ],
           ),
+          // السلة ظاهرة على طول في الجزء الثابت فوق (وش الباتشات ووش السيستم،
+          // وحتى لو مفيش عناصر لسه) عشان أحمد يلاقيها ويرجع المحذوف منها.
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ChoiceChip(
+                avatar: const Icon(Icons.delete_outline, size: 15),
+                label: Text(
+                  'السلة ($trashCount)',
+                  style: const TextStyle(fontSize: kFsSm),
+                ),
+                visualDensity: const VisualDensity(
+                  horizontal: -3,
+                  vertical: -3,
+                ),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                selected: trashOnlyEff,
+                onSelected: (v) => setState(() {
+                  trashOnly = v;
+                  if (v) {
+                    reviewOnly = false;
+                    sysOnly = false;
+                    sysFlip = false;
+                  }
+                }),
+              ),
+            ),
+          ),
     ];
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -25028,7 +25057,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onOpenSys: editSysTotal,
               onDayReport: makeDayDiffReport,
             ),
-          if (processedItems.isNotEmpty || sysReads.isNotEmpty) ...[
+          if (processedItems.isNotEmpty || sysReads.isNotEmpty || trashCount > 0) ...[
             const SizedBox(height: 4),
             Wrap(
               spacing: 6,
@@ -25045,26 +25074,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     sysOnly = false;
                   }),
                 ),
-                ChoiceChip(
-                    avatar: const Icon(Icons.delete_outline, size: 15),
-                    label: Text(
-                      'السلة ($trashCount)',
-                      style: const TextStyle(fontSize: kFsSm),
-                    ),
-                    visualDensity: const VisualDensity(
-                      horizontal: -3,
-                      vertical: -3,
-                    ),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    selected: trashOnlyEff,
-                    onSelected: (v) => setState(() {
-                      trashOnly = v;
-                      if (v) {
-                        reviewOnly = false;
-                        sysOnly = false;
-                      }
-                    }),
-                  ),
                 if (sysReads.isNotEmpty)
                   ChoiceChip(
                     label: Text(
