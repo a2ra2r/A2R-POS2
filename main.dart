@@ -793,22 +793,45 @@ Widget _statusBox(String text, {bool? autoValue, void Function(bool)? onAuto}) =
         Expanded(child: Text(text, style: const TextStyle(fontSize: kFsSm))),
         if (autoValue != null) ...[
           const SizedBox(width: 6),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                height: 24,
-                child: Switch(
-                  value: autoValue,
-                  onChanged: onAuto,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          // كبسولة صغيرة: الكلمة والمفتاح جنب بعض (تصور ١ - الأقرب للشكل،
+          // وأحمد طلب الزر يتصغر عن التصورات). دوسة على الكبسولة كلها تبدّل.
+          InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: onAuto == null ? null : () => onAuto(!autoValue),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: autoValue
+                      ? Theme.of(c).colorScheme.primary
+                      : Theme.of(c).colorScheme.outlineVariant,
                 ),
               ),
-              Text(
-                _l(c, 'تلقائي', 'Auto'),
-                style: const TextStyle(fontSize: kFsXs),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _l(c, 'تلقائي', 'Auto'),
+                    style: const TextStyle(fontSize: kFsXs),
+                  ),
+                  const SizedBox(width: 2),
+                  SizedBox(
+                    width: 30,
+                    height: 18,
+                    child: Transform.scale(
+                      scale: 0.62,
+                      child: Switch(
+                        value: autoValue,
+                        onChanged: onAuto,
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ],
       ],
@@ -14435,7 +14458,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       reviewHold = false;
       sourceNote = '';
       deleteClosingState();
-      status = 'تم مسح كل حاجة. اضغط "فحص التقفيل" لبدء يوم جديد.';
+      status = 'يوم جديد - جاهز للفحص';
     });
   }
 
@@ -19911,7 +19934,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onSort: (v) => setState(() => _sort = v),
             ),
           ],
-          _sysStripRow(_alertStrip(), false),
+          // مفتاح قلب السيستم ما يظهرش لوحده تايه: بس لو فيه تنبيهات أو صور سيستم
+          if (missingTerminals.isNotEmpty ||
+              warnings.isNotEmpty ||
+              sysReads.isNotEmpty)
+            _sysStripRow(_alertStrip(), false),
           const SizedBox(height: 10),
           if (processedItems.isEmpty && busy) const _SkeletonList(),
           if (processedItems.isEmpty && !busy)
@@ -27402,7 +27429,7 @@ class _MachinesPageState extends State<MachinesPage>
       progressValue = 0;
       namingDone = false;
       reviewOnly = false;
-      status = 'تم مسح كل حاجة. اضغط "فحص إيصالات الدفع" لبدء يوم جديد.';
+      status = 'يوم جديد - جاهز للفحص';
     });
   }
 
