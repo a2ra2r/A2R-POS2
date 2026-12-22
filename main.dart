@@ -20638,14 +20638,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // الاختلاف أو الصفحة غير المقروءة بيظهروا للمراجعة بس، من غير تغيير النتيجة الأولى أو الملفات.
   Future<void> reviewOutputFile() async {
     if (busy) return;
-    final pdf = latestOutput('.pdf');
-    if (pdf == null || !File(pdf).existsSync()) {
-      setState(
-        () => status =
-            '⚠️ مفيش ملف خروج PDF لسه. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
-      );
-      return;
-    }
     final dateCounts = <String, int>{};
     for (final r in processedItems) {
       if (r.date != null && !r.notToday) {
@@ -20655,6 +20647,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final reportDate = dateCounts.isEmpty
         ? null
         : dateCounts.entries.reduce((a, b) => a.value > b.value ? a : b).key;
+    // ملف خروج تاريخ النتيجة نفسه أولًا: أحدث PDF في الفولدر ممكن يكون ملف
+    // تاريخ تاني (بيتبني بعد الرئيسي) أو ملف قديم، فالمراجعة كانت بتقرا
+    // صفحة واحدة وكل الماكينات تطلع «مش موجودة» في المراجعة.
+    final datedPdf = reportDate == null
+        ? null
+        : '$outputDir/الاسكندريه $reportDate.pdf';
+    final pdf = (datedPdf != null && File(datedPdf).existsSync())
+        ? datedPdf
+        : latestOutput('.pdf');
+    if (pdf == null || !File(pdf).existsSync()) {
+      setState(
+        () => status =
+            '⚠️ مفيش ملف خروج PDF لسه. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
+      );
+      return;
+    }
     final firstItems = processedItems
         .where(
           (r) =>
@@ -20772,14 +20780,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         review.amounts.values.fold(0.0, (a, b) => a + b),
       );
       final bad = diffs.isNotEmpty || unreadablePages.isNotEmpty;
-      final summary = bad
-          ? '⚠️ مراجعة ملف الخروج: $matched ماكينة متفقة، '
-                '${diffs.length} ماكينة للمراجعة'
-                '${unreadablePages.isEmpty ? '' : '، وصفحات مش مقروءة: ${unreadablePages.join(' ، ')}'}.\n'
-                'إجمالي النتيجة الأولى ${firstTotal.toStringAsFixed(2)}، '
-                'وإجمالي المراجعة ${reviewTotal.toStringAsFixed(2)}.'
-          : '✅ مراجعة ملف الخروج تمام: ${rows.length} ماكينة متفقة، '
-                'الإجمالي ${firstTotal.toStringAsFixed(2)} في النتيجتين.';
+      final summary =
+          'ملف الخروج: ${baseName(pdf)} • ${pages.length} صفحة'
+          '${pages.length < firstItems.length ? ' (أقل من ${firstItems.length} باتش في النتيجة الأولى — الملف ده مش ملف النتيجة دي أو ناقص)' : ''}\n' +
+          (bad
+              ? '⚠️ مراجعة ملف الخروج: $matched ماكينة متفقة، '
+                    '${diffs.length} ماكينة للمراجعة'
+                    '${unreadablePages.isEmpty ? '' : '، وصفحات مش مقروءة: ${unreadablePages.join(' ، ')}'}.\n'
+                    'إجمالي النتيجة الأولى ${firstTotal.toStringAsFixed(2)}، '
+                    'وإجمالي المراجعة ${reviewTotal.toStringAsFixed(2)}.'
+              : '✅ مراجعة ملف الخروج تمام: ${rows.length} ماكينة متفقة، '
+                    'الإجمالي ${firstTotal.toStringAsFixed(2)} في النتيجتين.');
       if (mounted) setState(() => status = summary);
       logScan(
         tab: 'home',
