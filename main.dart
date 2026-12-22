@@ -5781,8 +5781,7 @@ Widget _quickBtnG(
   String label,
   VoidCallback? onTap, {
   bool primary = false,
-  bool big = false, // v115: بلاطة أكبر للشبكة 3×2 في صفحة التقفيل
-  int warnCount = 0, // تنبيه هادي لو لسه فيه مراجعة/ناقص قبل النقل أو الإرسال
+  bool big = false,
 }) {
   final cs = Theme.of(context).colorScheme;
   final dark = _isDark(context);
@@ -5790,101 +5789,59 @@ Widget _quickBtnG(
   final fg = !en
       ? Theme.of(context).disabledColor
       : (primary ? cs.primary : cs.onSurface);
+  // نفس زجاج كارت الإجمالي (تدرّج وحدّ) من غير ظل لكل بلاطة، وحجم متناسق معاه
   final tileDeco = !en
       ? BoxDecoration(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: dark ? Colors.white.withAlpha(12) : cs.outlineVariant.withAlpha(80),
           ),
         )
-      : (primary
-            ? BoxDecoration(
-                color: cs.primary.withAlpha(dark ? 52 : 34),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: cs.primary.withAlpha(dark ? 115 : 85)),
-              )
-            : BoxDecoration(
-                color: dark
-                    ? Colors.white.withAlpha(16)
-                    : Colors.white.withAlpha(175),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: dark
-                      ? Colors.white.withAlpha(24)
-                      : Colors.white.withAlpha(220),
-                ),
-              ));
-  final warnCol = _tone(context, kWarn);
+      : _glassSurface(context, radius: 14, accent: primary, shadow: false);
   return Expanded(
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2.5),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
-            clipBehavior: Clip.antiAlias,
-            child: Ink(
-              decoration: tileDeco,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: onTap,
-                child: SizedBox(
-                  width: double.infinity,
-                  height: big ? 62 : 52,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(icon, size: big ? 24 : 20, color: fg),
-                        SizedBox(height: big ? 4 : 3),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: big ? kFsMd - 1 : kFsXs,
-                              fontWeight: big ? FontWeight.w700 : FontWeight.w600,
-                              color: fg,
-                            ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: tileDeco,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: SizedBox(
+              width: double.infinity,
+              height: big ? 44 : 42,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 18, color: fg),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: kFsSm,
+                            height: 1,
+                            fontWeight: FontWeight.w700,
+                            color: fg,
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
           ),
-          if (warnCount > 0 && en)
-            PositionedDirectional(
-              top: -3,
-              end: -2,
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: warnCol,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: cs.surface, width: 1.5),
-                  ),
-                  child: w.Text(
-                    warnCount > 9 ? '9+' : '$warnCount',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      height: 1.1,
-                      fontWeight: FontWeight.w800,
-                      color: dark ? const Color(0xFF1A1405) : Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     ),
   );
@@ -8578,6 +8535,7 @@ BoxDecoration _glassSurface(
   bool hero = false,
   bool accent = false,
   Color? tint,
+  bool shadow = true,
 }) {
   final cs = Theme.of(context).colorScheme;
   final dark = _isDark(context);
@@ -8603,7 +8561,7 @@ BoxDecoration _glassSurface(
         color: cs.primary.withAlpha(dark ? 110 : 80),
         width: 1,
       ),
-      boxShadow: [
+      boxShadow: shadow ? [
         BoxShadow(
           color: dark
               ? Colors.black.withAlpha(72)
@@ -8611,7 +8569,7 @@ BoxDecoration _glassSurface(
           blurRadius: 20,
           offset: const Offset(0, 8),
         ),
-      ],
+      ] : const [],
     );
   }
   if (accent) {
@@ -8640,7 +8598,7 @@ BoxDecoration _glassSurface(
           : Colors.white.withAlpha(228),
       width: 1,
     ),
-    boxShadow: [
+    boxShadow: shadow ? [
       BoxShadow(
         color: dark
             ? Colors.black.withAlpha(64)
@@ -8648,7 +8606,7 @@ BoxDecoration _glassSurface(
         blurRadius: 16,
         offset: const Offset(0, 6),
       ),
-    ],
+    ] : const [],
   );
 }
 
@@ -17217,6 +17175,24 @@ void keepIgnored(ReceiptItem it) {
   saveFix(it);
 }
 
+// حذف صورة مش باتش (صورة ماكينة مثلًا): تروح السلة، قرارها محفوظ فإعادة
+// الفحص ما تطلّعهاش تاني في القايمة ولا المراجعة، والصورة الأصلية ما بتتمسحش.
+void trashReceipt(ReceiptItem it) {
+  it.ign = 'trash';
+  it.userExcluded = true;
+  it.ignoredDoc = false;
+  it.dupSuspect = false;
+  it.ok = false;
+  saveFix(it);
+}
+
+void untrashReceipt(ReceiptItem it) {
+  it.ign = null;
+  it.userExcluded = false;
+  it.ok = it.amount > 0 && it.row != null;
+  saveFix(it);
+}
+
 // احتساب إيصال (مشكوك أو مستبعد) كباتش إضافي للماكينة
 void keepAsExtraBatch(ReceiptItem it, List<ReceiptItem> all) {
   var k = 2;
@@ -19214,6 +19190,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool stopReq = false;
   bool autoScan = false;
   bool settingsOpen = false;
+  bool reportOpen = false; // التقرير بيفتح جوه نفس الشاشة مش صفحة تانية
   Timer? _autoTimer;
   Set<String> _quickPend =
       <String>{}; // ملفات جديدة لسه حجمها بيتغير (التنزيل ما خلصش)
@@ -20299,7 +20276,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     String label,
     VoidCallback? onTap, {
     bool primary = false,
-    int warnCount = 0,
   }) => _quickBtnG(
     context,
     icon,
@@ -20307,7 +20283,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     onTap,
     primary: primary,
     big: true,
-    warnCount: warnCount,
   );
 
   Future<void> pickFolder() async {
@@ -21908,23 +21883,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   // تقرير التقفيل: مبالغ السيستم + الماكينات الناقصة + كل الملاحظات + الإيصالات اللي محتاجة مراجعة
+  // التقرير يتبدّل جوه نفس الشاشة وبنفس حجمها، وباقي الواجهة زي ما هي
   Future<void> openClosingReport() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ClosingReportPage(
-          items: processedItems,
-          sysReads: sysReads,
-          missing: missingTerminals,
-          warnings: List<String>.from(warnings),
-          subtitleOf: subtitleOf,
-          onOpen: editReceipt,
-          onOpenSys: editSysTotal,
-          onDayReport: makeDayDiffReport,
-        ),
-      ),
-    );
-    if (mounted) setState(() {});
+    setState(() {
+      reportOpen = !reportOpen;
+      if (reportOpen) sysFlip = false;
+    });
   }
 
   // فرق مبلغ السيستم عن مجموع باتشات نفس الماكينة (null = مفيش صورة سيستم). مقياس بس
@@ -21947,7 +21911,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // شريط تنبيهات صغير (ناقص / ملاحظات): التفاصيل في زر التقرير
   List<ReceiptItem> _visibleItems(bool reviewOnlyEff) {
     var l = processedItems
-        .where((e) => !reviewOnlyEff || e.needsReview)
+        .where((e) => e.ign != 'trash' && (!reviewOnlyEff || e.needsReview))
         .toList();
     final q = _q.trim().toLowerCase();
     if (q.isNotEmpty) {
@@ -24197,7 +24161,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onPressed: busy
             ? null
             : () async {
-                if (item.notToday) {
+                if (item.ign == 'trash') {
+                  untrashReceipt(item);
+                  await rebuildFiles();
+                } else if (item.notToday) {
                   keepNotToday(item);
                   await rebuildFiles();
                 } else if (item.ign == 'drop') {
@@ -24226,6 +24193,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           rescanSingleReceipt(item);
         } else if (v == 'asSys') {
           markReceiptAsSystem(item);
+        } else if (v == 'trash') {
+          trashReceipt(item);
+          _refresh();
+        } else if (v == 'untrash') {
+          untrashReceipt(item);
+          _refresh();
         }
       },
       itemBuilder: (_) => [
@@ -24278,6 +24251,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ),
         ),
+        if (item.ign == 'trash')
+          PopupMenuItem(
+            value: 'untrash',
+            enabled: !busy,
+            child: w.Text(
+              _l(context, 'رجّعها من السلة', 'Restore from trash'),
+            ),
+          )
+        else
+          PopupMenuItem(
+            value: 'trash',
+            enabled: !busy,
+            child: w.Text(
+              _l(
+                context,
+                '🗑️ احذفها (مش باتش)',
+                '🗑️ Delete (not a batch)',
+              ),
+            ),
+          ),
       ],
     );
     // v115: الإيصال المستبعد بيصغر لكارت صغير زي المستبعد في «إيصالات الدفع»
@@ -24428,7 +24421,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : (item.orderNum != null
               ? machineLabel(item.orderNum, item.unitName)
               : (item.unitName ?? 'وحدة غير معروفة'));
-    final why = item.notToday
+    final why = item.ign == 'trash'
+        ? '🗑️ في السلة — محذوفة بإيدك (مش باتش)'
+        : item.notToday
         ? '🚫 مستبعد — مش بتاع النهارده${item.date != null ? ' (تاريخه ${item.date})' : ''}'
         : doc
         ? 'مستند متجاهل'
@@ -24730,7 +24725,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .where((e) => e.needsReview)
         .length;
     final reviewCount = receiptReviewCount + sysReviewCount;
-    final openWarn = reviewCount + missingTerminals.length;
     final reviewOnlyEff = reviewOnly && reviewCount > 0;
     final sysOnlyEff = sysOnly && sysReads.isNotEmpty;
     final visItems = sysOnlyEff
@@ -24817,14 +24811,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   _l(context, 'نقل', 'Move'),
                   busy ? null : transferOutputs,
                   primary: true,
-                  warnCount: openWarn,
                 ),
                 _quickBtnBig(
                   Icons.chat_outlined,
                   'إرسال الكل',
                   busy ? null : sendToWhatsApp,
                   primary: true,
-                  warnCount: openWarn,
                 ),
                 _quickBtnBig(
                   Icons.insights,
@@ -24832,6 +24824,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   processedItems.isEmpty && sysReads.isEmpty
                       ? null
                       : openClosingReport,
+                  primary: reportOpen,
                 ),
                 _quickBtnBig(
                   Icons.table_chart_outlined,
@@ -24923,6 +24916,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
             ],
           ),
+          if (reportOpen)
+            ClosingReportPage(
+              embedded: true,
+              onClose: () => setState(() => reportOpen = false),
+              items: processedItems,
+              sysReads: sysReads,
+              missing: missingTerminals,
+              warnings: List<String>.from(warnings),
+              subtitleOf: subtitleOf,
+              onOpen: editReceipt,
+              onOpenSys: editSysTotal,
+              onDayReport: makeDayDiffReport,
+            ),
           if (processedItems.isNotEmpty || sysReads.isNotEmpty) ...[
             const SizedBox(height: 4),
             Wrap(
@@ -25021,6 +25027,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
           ..._receiptList(visItems),
+          if (processedItems.any((e) => e.ign == 'trash'))
+            Container(
+              margin: const EdgeInsets.only(top: 6),
+              clipBehavior: Clip.antiAlias,
+              decoration: _glassSurface(context, radius: 18),
+              child: Theme(
+                data: Theme.of(
+                  context,
+                ).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  key: const PageStorageKey<String>('pos2-trash'),
+                  dense: true,
+                  leading: const Icon(Icons.delete_outline, size: 19),
+                  title: w.Text(
+                    '🗑️ السلة (${processedItems.where((e) => e.ign == 'trash').length})',
+                    style: const TextStyle(
+                      fontSize: kFsMd,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: const w.Text(
+                    'محذوفة بإيدك — مش بتظهر في إعادة الفحص، وترجع بـ«رجّعه»',
+                    style: TextStyle(fontSize: kFsXs),
+                  ),
+                  children: [
+                    for (final it in processedItems.where(
+                      (e) => e.ign == 'trash',
+                    ))
+                      _receiptCard(it),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: 64),
         ],
       ),
@@ -28662,23 +28701,39 @@ class _ReviewPageState extends State<ReviewPage> {
                         ? () => go(idx + 1)
                         : null,
                   ),
-                  if (widget.onAsSystem != null)
-                    PopupMenuButton<String>(
-                      enabled: !_manualBusy,
-                      onSelected: (v) {
-                        if (v == 'asSys') {
-                          final it0 = item;
-                          Navigator.pop(context, changed);
-                          widget.onAsSystem!(it0);
+                  PopupMenuButton<String>(
+                    enabled: !_manualBusy,
+                    onSelected: (v) {
+                      if (v == 'asSys' && widget.onAsSystem != null) {
+                        final it0 = item;
+                        Navigator.pop(context, changed);
+                        widget.onAsSystem!(it0);
+                      } else if (v == 'trash') {
+                        trashReceipt(item);
+                        changed = true;
+                        _drafts.remove(item.path);
+                        done.add(item);
+                        if (widget.single) {
+                          Navigator.pop(context, true);
+                        } else if (idx < widget.items.length - 1) {
+                          go(idx + 1);
+                        } else {
+                          setState(() {});
                         }
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (widget.onAsSystem != null)
+                        const PopupMenuItem(
                           value: 'asSys',
                           child: Text('دي صورة سيستم'),
                         ),
-                      ],
-                    ),
+                      const PopupMenuItem(
+                        value: 'trash',
+                        child: Text('🗑️ احذفها (مش باتش)'),
+                      ),
+                    ],
+                  ),
                 ],
         ),
         body: SafeArea(
@@ -31317,11 +31372,15 @@ class MachinesReportPage extends StatefulWidget {
   final List<MResult> results;
   final List<String> missing;
   final Future<void> Function(MResult) openReport;
+  final bool embedded;
+  final VoidCallback? onClose;
   const MachinesReportPage({
     super.key,
     required this.results,
     required this.missing,
     required this.openReport,
+    this.embedded = false,
+    this.onClose,
   });
 
   @override
@@ -31405,15 +31464,7 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
       ),
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 54,
-        title: w.Text(
-          _l(context, 'تقرير إيصالات الدفع', 'Payment receipts report'),
-        ),
-        actions: const [HeaderButtons()],
-      ),
-      body: ListView(
+    final body = ListView(
         padding: const EdgeInsets.all(8),
         children: [
           Wrap(
@@ -31594,7 +31645,47 @@ class _MachinesReportPageState extends State<MachinesReportPage> {
             ),
           const SizedBox(height: 16),
         ],
+    );
+    if (widget.embedded) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        clipBehavior: Clip.antiAlias,
+        decoration: _glassSurface(context, radius: 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                const SizedBox(width: 10),
+                Expanded(
+                  child: w.Text(
+                    _l(context, 'تقرير إيصالات الدفع', 'Payment receipts report'),
+                    style: const TextStyle(
+                      fontSize: kFsMd,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 19),
+                  onPressed: widget.onClose,
+                ),
+              ],
+            ),
+            SizedBox(height: 460, child: body),
+          ],
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 54,
+        title: w.Text(
+          _l(context, 'تقرير إيصالات الدفع', 'Payment receipts report'),
+        ),
+        actions: const [HeaderButtons()],
       ),
+      body: body,
     );
   }
 }
@@ -31608,6 +31699,8 @@ class ClosingReportPage extends StatefulWidget {
   final Future<void> Function(ReceiptItem) onOpen;
   final Future<void> Function(SysTotal)? onOpenSys;
   final Future<void> Function()? onDayReport; // v110
+  final bool embedded; // جوه شاشة التقفيل نفسها بدل صفحة منفصلة
+  final VoidCallback? onClose;
   const ClosingReportPage({
     super.key,
     required this.items,
@@ -31618,6 +31711,8 @@ class ClosingReportPage extends StatefulWidget {
     required this.onOpen,
     this.onOpenSys,
     this.onDayReport,
+    this.embedded = false,
+    this.onClose,
   });
 
   @override
@@ -31776,25 +31871,17 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
           ),
         );
 
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          toolbarHeight: 54,
-          title: w.Text(_l(context, 'تقرير التقفيل', 'Closing report')),
-          actions: const [HeaderButtons()],
-          bottom: TabBar(
-            tabs: [
-              Tab(text: _l(context, 'ملخص', 'Summary')),
-              Tab(
-                text:
-                    '${_l(context, 'مراجعة', 'Review')} (${review.length + widget.warnings.length})',
-              ),
-              Tab(text: _l(context, 'مطابقة 3×1', '3-in-1')),
-            ],
-          ),
+    final tabBar = TabBar(
+      tabs: [
+        Tab(text: _l(context, 'ملخص', 'Summary')),
+        Tab(
+          text:
+              '${_l(context, 'مراجعة', 'Review')} (${review.length + widget.warnings.length})',
         ),
-        body: TabBarView(
+        Tab(text: _l(context, 'مطابقة 3×1', '3-in-1')),
+      ],
+    );
+    final tabView = TabBarView(
           children: [
             ListView(
               padding: const EdgeInsets.all(8),
@@ -31956,7 +32043,52 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
             ),
             const _ReconcileBody(),
           ],
+    );
+    if (widget.embedded) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        clipBehavior: Clip.antiAlias,
+        decoration: _glassSurface(context, radius: 18),
+        child: DefaultTabController(
+          length: 3,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: w.Text(
+                      _l(context, 'تقرير التقفيل', 'Closing report'),
+                      style: const TextStyle(
+                        fontSize: kFsMd,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 19),
+                    onPressed: widget.onClose,
+                  ),
+                ],
+              ),
+              tabBar,
+              SizedBox(height: 460, child: tabView),
+            ],
+          ),
         ),
+      );
+    }
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight: 54,
+          title: w.Text(_l(context, 'تقرير التقفيل', 'Closing report')),
+          actions: const [HeaderButtons()],
+          bottom: tabBar,
+        ),
+        body: tabView,
       ),
     );
   }
@@ -32029,6 +32161,7 @@ class _MachinesPageState extends State<MachinesPage>
   bool busy = false;
   bool stopReq = false;
   bool settingsOpen = false;
+  bool reportOpen = false;
   double progressValue = 0;
   String status =
       'اضغط "فحص إيصالات الدفع" لفحص إيصالات الدفع من مستندات واتساب.';
@@ -34684,17 +34817,7 @@ class _MachinesPageState extends State<MachinesPage>
   }
 
   Future<void> openOverview() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MachinesReportPage(
-          results: results,
-          missing: missingMachines(),
-          openReport: openReport,
-        ),
-      ),
-    );
-    if (mounted) setState(() {});
+    setState(() => reportOpen = !reportOpen);
   }
 
   @override
@@ -34814,7 +34937,6 @@ class _MachinesPageState extends State<MachinesPage>
     AppSettings.of(context);
     final missing = results.isEmpty ? <String>[] : missingMachines();
     final reviewN = results.where((r) => !r.ok).length;
-    final openWarn = reviewN + missing.length;
     final pendCount = results.where((r) => r.pending).length;
     final named = results.where((r) => r.newName != null && !r.excluded).length;
     final totalRc = results.fold<int>(
@@ -34970,7 +35092,6 @@ class _MachinesPageState extends State<MachinesPage>
                   ? null
                   : transferGood,
               primary: true,
-              warnCount: openWarn,
             ),
             _quickBtnG(
               context,
@@ -34978,7 +35099,6 @@ class _MachinesPageState extends State<MachinesPage>
               'إرسال الكل ($named)',
               (busy && !namingDone) || named == 0 ? null : shareAll,
               primary: true,
-              warnCount: openWarn,
             ),
             _actionDivider(),
             _quickBtnG(
@@ -34986,8 +35106,17 @@ class _MachinesPageState extends State<MachinesPage>
               Icons.insights,
               _l(context, 'التقرير', 'Report'),
               results.isEmpty ? null : openOverview,
+              primary: reportOpen,
             ),
           ]),
+          if (reportOpen)
+            MachinesReportPage(
+              embedded: true,
+              onClose: () => setState(() => reportOpen = false),
+              results: results,
+              missing: missingMachines(),
+              openReport: openReport,
+            ),
           const SizedBox(height: 4),
           _filterRowCompact(
             reviewOnly,
