@@ -22096,6 +22096,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {});
   }
 
+  // «الباقي صح» في وش السيستم زي وش التقفيل بالظبط: يعلّم كل صور
+  // السيستم اللي محتاجة مراجعة صح مرة واحدة، واللي ناقصه ترمنل/مبلغ يتساب.
+  Future<void> _markRestOkSys() async {
+    final list = sysReads.where(_sysAttention).toList();
+    if (list.isEmpty) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('الباقي صح'),
+        content: Text('هتعلّم ${list.length} صورة سيستم على إنهم صح؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('لا'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تمام'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    var skipped = 0;
+    for (final s in list) {
+      if (s.notToday) {
+        s.notToday = false;
+        s.notTodayKeepDay = todayStamp();
+        saveSysFix(s);
+      } else if (s.tid == null || s.amount == null) {
+        skipped++;
+      } else {
+        final m = _sysReviewMsg(s);
+        if (m == null) {
+          skipped++;
+        } else {
+          s.reviewedMsg = m;
+          saveSysFix(s);
+        }
+      }
+    }
+    _publishClosing(processedItems, sysReads);
+    _saveClosing(force: true);
+    if (mounted) setState(() {});
+    if (skipped > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: w.Text(
+            '$skipped صورة سيستم ناقصها مبلغ أو ترمنل، كمّلهم من التعديل.',
+          ),
+        ),
+      );
+    }
+  }
+
   // مجموع الباتشات المحسوبة لماكينة معينة (null لو مفيش)
   double? _batchTotalFor(int? n) {
     if (n == null) return null;
@@ -22358,21 +22413,51 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final reviewCnt = all.where(_sysAttention).length;
     final vis = _sysVisible();
     final miss = _missingSystem();
+    // وش السيستم نفس شاشة التقفيل بنفس الشكل والأزرار: لا زر زيادة ولا
+    // ناقص («ضيف صورة باتش من المعرض» اتشال من هنا ولسه في قائمة ⋮ فوق،
+    // وشيب «باتشات» و«الباقي صح» زي شيب «سيستم» و«الباقي صح» في التقفيل).
     return [
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            onPressed: busy ? null : pickBatchFromGallery,
-            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-            label: const w.Text('ضيف صورة باتش من المعرض'),
-          ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _filterRowCompact(
+              _sysReviewOnly,
+              all.length,
+              reviewCnt,
+              (v) => setState(() => _sysReviewOnly = v),
+            ),
+            if (processedItems.isNotEmpty)
+              ChoiceChip(
+                label: Text(
+                  'باتشات (${processedItems.length})',
+                  style: const TextStyle(fontSize: kFsSm),
+                ),
+                visualDensity: const VisualDensity(
+                  horizontal: -3,
+                  vertical: -3,
+                ),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                selected: false,
+                onSelected: (_) => setState(() => sysFlip = false),
+              ),
+          ],
         ),
-        const SizedBox(height: 6),
-        _filterRowCompact(
-          _sysReviewOnly,
-          all.length,
-          reviewCnt,
-          (v) => setState(() => _sysReviewOnly = v),
+        _reviewTools(
+          context,
+          hint: reviewCnt > 0
+              ? _l(
+                  context,
+                  '💡 اسحب صورة السيستم: صح ✓ في ناحية وغلط ✗ في الناحية التانية',
+                  '💡 Swipe a system image: OK ✓ one way, wrong ✗ the other',
+                )
+              : '',
+          count: reviewCnt,
+          reviewOnly: _sysReviewOnly,
+          busy: busy,
+          onRestOk: _markRestOkSys,
         ),
         _listTools(
           context,
@@ -22407,10 +22492,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           true,
         ),
         const SizedBox(height: 10),
-        if (all.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: w.Text('مفيش صور سيستم لسه. اضغط "فحص التقفيل".')),
+        if (all.isEmpty && busy) const _SkeletonList(),
+        if (all.isEmpty && !busy)
+          _emptyState(
+            context,
+            Icons.desktop_windows_outlined,
+            _l(context, 'مفيش صور سيستم لسه', 'No system images yet'),
+            _l(
+              context,
+              'اضغط "فحص التقفيل" علشان نقرا الباتشات وصور السيستم.',
+              'Tap "Scan closing" to read the batches and system images.',
+            ),
           )
         else if (vis.isEmpty)
           const Padding(
@@ -22418,6 +22510,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Center(child: w.Text('مفيش نتايج.')),
           ),
         for (final s in vis) _sysPageCard(s),
+        const SizedBox(height: 64),
     ];
   }
 
