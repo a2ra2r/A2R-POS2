@@ -5114,12 +5114,6 @@ Widget _countMethodsPanel({
             },
           ),
           chk(
-            'فحص الكروت مع الفحص العادي',
-            'بعد الفحص العادي يعمل فحص الكروت لكل ملفات إيصالات الدفع ويعمل إكسل لكل ملف (أبطأ)',
-            payCardsWithScan,
-            setPayCardsWithScan,
-          ),
-          chk(
             'إعادة فحص الصفحات المشكوك فيها',
             'إزالة الخط الأحمر + عدّ المستطيلات (بتشتغل بس لما الطرق تختلف)',
             redFixCount,
@@ -5695,8 +5689,10 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
           resetDefaultHandlers(context);
         } else if (v == 'resetSettings') {
           resetAllSettings(context);
-        } else if (v == 'payCards') {
-          pcRunPayCardsCheck(context);
+        } else if (v == 'payCardsWithScan') {
+          // علامة على الاختيار = فحص الكروت يتعمل ضمن الفحص العادي،
+          // وشيل العلامة = ما يتعملش. الفحص اليدوي من «يدوي».
+          setPayCardsWithScan(!payCardsWithScan);
         } else if (v == 'reconcile') {
           Navigator.of(context)
               .push(MaterialPageRoute(builder: (_) => const ReconcilePage()));
@@ -5725,12 +5721,27 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
           Icons.table_view_outlined,
           ar ? 'جدول المطابقة (3 في 1)' : '3-in-1 Reconciliation',
         ),
-        _menuItem(
-          context,
-          'payCards',
-          Icons.credit_card,
-          ar ? 'فحص إيصالات الدفع (كروت)' : 'Payment receipts cards check',
+        CheckedPopupMenuItem<String>(
+          value: 'payCardsWithScan',
+          checked: payCardsWithScan,
           enabled: !busy,
+          child: Row(
+            children: [
+              Icon(
+                Icons.credit_card,
+                size: 20,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: w.Text(
+                  ar
+                      ? 'فحص الكروت مع الفحص العادي'
+                      : 'Cards check with normal scan',
+                ),
+              ),
+            ],
+          ),
         ),
         const PopupMenuDivider(),
         _menuItem(
@@ -12301,7 +12312,7 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   return (out, all);
 }
 
-// من ⋮: اختيار فوري — ملفات إيصالات أيام مختلفة كل واحد إكسل،
+// من «يدوي»: اختيار فوري — ملفات إيصالات أيام مختلفة كل واحد إكسل،
 // وملفين إكسل كروت أو أكتر يطلع تقرير الكروت المكررة بين الأيام.
 Future<void> pcRunPayCardsCheck(BuildContext context) async {
   final paths = await pickFilesViaChooser(
@@ -22901,6 +22912,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 title: const w.Text('ضيف صورة سيستم من المعرض'),
                 onTap: () => Navigator.pop(c, 'sys'),
               ),
+              ListTile(
+                leading: const Icon(Icons.credit_card),
+                title: const w.Text('فحص إيصالات الدفع (كروت)'),
+                subtitle: const w.Text(
+                  'اختار ملفات إيصالات أيام مختلفة (كل ملف إكسل) أو ملفين إكسل كروت لتقرير المكرر',
+                ),
+                onTap: () => Navigator.pop(c, 'paycards'),
+              ),
             ],
           ),
         ),
@@ -22912,6 +22931,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       if (kind == 'sys') {
         await pickSysFromGallery();
+        return;
+      }
+      if (kind == 'paycards') {
+        await pcRunPayCardsCheck(context);
         return;
       }
       final paths = await pickFilesViaChooser(
