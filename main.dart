@@ -32531,17 +32531,20 @@ class MResult {
       false; // اتصنّف بقاعدة الفيزا الحالية (الكاش القديم يتعاد)
   bool manualPick =
       false; // اختاره أحمد يدوياً: يفضل في الفحص وما يضيعش لما فحص واتساب يشتغل
+  bool trashed =
+      false; // حذف يدوي: في السلة، بره العد والإرسال والمراجعة (زي التقفيل)
   String? visaReason;
   final TextEditingController ctl = TextEditingController();
   MResult(this.pdfName);
 
   // مستبعد: قرار «غلط» يدوي، أو استبعاد تلقائي لتاريخ المحتوى بره الفترة.
   // التلقائي مش بيتحفظ كقرار يدوي، فتوسيع الفترة يرجّعه في الفحص اللي بعده.
-  bool get excluded => verdict < 0 || notToday;
+  bool get excluded => trashed || verdict < 0 || notToday;
   bool get pending => count < 0 && !excluded;
   bool seqBad =
       false; // العدد مختلف عن تسلسل الـ RRN بـ kSoftGap إيصالات أو أكتر
   bool get ok =>
+      trashed ||
       excluded ||
       verdict > 0 ||
       (!notVisa && idOk && cntOk && (!seqBad || _sysCntMatch(this)));
@@ -32580,6 +32583,7 @@ class MResult {
     'nv': notVisa,
     'vc': visaClassified,
     if (manualPick) 'mp': true,
+    if (trashed) 'tr': true,
     if (visaReason != null) 'vr': visaReason,
     'dayUsed': dayUsed,
     'monthUsed': monthUsed,
@@ -32617,6 +32621,7 @@ class MResult {
     r.notVisa = j['nv'] == true;
     r.visaClassified = j['vc'] == true;
     r.manualPick = j['mp'] == true;
+    r.trashed = j['tr'] == true;
     r.visaReason = j['vr'] is String ? j['vr'] as String : null;
     r.dayUsed = j['dayUsed'] as String?;
     r.monthUsed = j['monthUsed'] as String?;
@@ -35215,6 +35220,7 @@ class _MachinesPageState extends State<MachinesPage>
 
   bool skipDone = true;
   bool reviewOnly = false;
+  bool trashOnly = false; // السلة جنب «مراجعة» زي التقفيل بالظبط
   String _q = '';
   int _sort = 0;
   final TextEditingController _searchCtl = TextEditingController();
@@ -35501,7 +35507,13 @@ class _MachinesPageState extends State<MachinesPage>
 
   // نفس زرار "فحص إيصالات الدفع": تسمية + عدّ كل الإيصالات (والتلقائي بيفحص الجديد بس)
   List<MResult> _visibleResults() {
-    var l = results.where((r) => !reviewOnly || !r.ok).toList();
+    final trashN = results.where((r) => r.trashed).length;
+    final trashEff = trashOnly && trashN > 0;
+    var l = results
+        .where(
+          (r) => trashEff ? r.trashed : (!r.trashed && (!reviewOnly || !r.ok)),
+        )
+        .toList();
     final q = _q.trim().toLowerCase();
     if (q.isNotEmpty) {
       l = l
@@ -35678,6 +35690,7 @@ class _MachinesPageState extends State<MachinesPage>
       progressValue = 0;
       namingDone = false;
       reviewOnly = false;
+      trashOnly = false;
       status = 'يوم جديد - جاهز للفحص';
     });
   }
@@ -35928,6 +35941,45 @@ class _MachinesPageState extends State<MachinesPage>
       return;
     }
     await Share.shareXFiles(files, text: 'إيصالات الدفع (${files.length} ملف)');
+  }
+
+  // حذف ملف دفع يدويًا: يروح السلة وبره العد والإرسال والنقل وفحص الكروت
+  // والمراجعة، وقراره محفوظ فإعادة الفحص ما ترجّعوش. الأصلي ما يتلمسش،
+  // النسخة المتسمية بس بتتمسح و«رجّعها من السلة» بترجعها.
+  void _trashPay(MResult r) {
+    r.trashed = true;
+    try {
+      final op = r.openPath;
+      if (op != null && op != r.srcPath && op.startsWith(destDir)) {
+        File(op).deleteSync();
+        r.openPath = r.srcPath;
+      }
+    } catch (_) {}
+    saveMState(results);
+    setState(() {});
+  }
+
+  void _untrashPay(MResult r) {
+    r.trashed = false;
+    try {
+      final src = File(r.srcPath);
+      if (r.newName != null && src.existsSync()) {
+        final dst = File('$destDir/${r.newName}.pdf');
+        if (dst.path != r.srcPath) {
+          if (dst.existsSync()) {
+            r.openPath = r.srcPath; // فيه ملف تاني واخد الاسم ده
+          } else {
+            Directory(destDir).createSync(recursive: true);
+            src.copySync(dst.path);
+            r.openPath = dst.path;
+          }
+        }
+      }
+    } catch (_) {}
+    saveMState(results);
+    setState(() {
+      if (!results.any((x) => x.trashed)) trashOnly = false;
+    });
   }
 
   // صح = يفضل مع ملفات اليوم، غلط = يتشال من الإرسال والعد والفولدر. الضغط تاني بيلغي الاختيار
@@ -36499,12 +36551,12 @@ class _MachinesPageState extends State<MachinesPage>
     // استخدامهم ككاش، وقرارات صح/غلط بتترجع زي ما هي.
     final fresh = manualPaths == null;
     final have = results.map((r) => r.key).toSet();
-    final prevDecisions = <String, (int, String?, String)>{};
+    final prevDecisions = <String, (int, String?, String, bool)>{};
     for (final r in [...loadMState(), ...results]) {
       // استبعاد تلقائي قديم اتحفظ كـ«غلط»: ما يورّثش القرار، الفترة الحالية
       // هي اللي تحكم في الفحص ده (توسيعها يرجّع ملف امبارح).
       final v = (r.notToday && r.verdict < 0) ? 0 : r.verdict;
-      prevDecisions[r.key] = (v, r.notTodayKeepDay, r.ctl.text);
+      prevDecisions[r.key] = (v, r.notTodayKeepDay, r.ctl.text, r.trashed);
     }
     final prevByKey = <String, MResult>{for (final r in results) r.key: r};
     _dbg('DIRS: ${dirs.map((d) => d.path).join(' | ')}');
@@ -36682,6 +36734,7 @@ class _MachinesPageState extends State<MachinesPage>
         ..srcPath = f.path
         ..size = size
         ..verdict = dec?.$1 ?? 0
+        ..trashed = dec?.$4 ?? false
         ..notTodayKeepDay = dec?.$2;
       if (dec != null && dec.$3.isNotEmpty) r.ctl.text = dec.$3;
       setState(() => status = 'تعريف الملفات ${i + 1} / ${pdfs.length}: $name');
@@ -36699,8 +36752,8 @@ class _MachinesPageState extends State<MachinesPage>
         );
       }
       r.openPath ??= f.path;
-      if (r.verdict < 0 && !r.notToday) {
-        // قرار «غلط» محفوظ: النسخة المتسمية تتمسح زي ما بيحصل وقت القرار
+      if ((r.verdict < 0 || r.trashed) && !r.notToday) {
+        // قرار «غلط»/حذف محفوظ: النسخة المتسمية تتمسح زي ما بيحصل وقت القرار
         try {
           final op = r.openPath;
           if (op != null && op != r.srcPath && op.startsWith(destDir)) {
@@ -38402,9 +38455,18 @@ class _MachinesPageState extends State<MachinesPage>
           _filterRowCompact(
             context,
             reviewOnly,
-            results.length,
+            results.where((r) => !r.trashed).length,
             reviewN,
-            (v) => setState(() => reviewOnly = v),
+            (v) => setState(() {
+              reviewOnly = v;
+              trashOnly = false;
+            }),
+            trash: results.where((r) => r.trashed).length,
+            trashSelected: trashOnly && results.any((r) => r.trashed),
+            onTrash: (v) => setState(() {
+              trashOnly = v;
+              if (v) reviewOnly = false;
+            }),
           ),
           _reviewTools(
             context,
@@ -38487,6 +38549,7 @@ class _MachinesPageState extends State<MachinesPage>
                 return Dismissible(
                   key: ObjectKey(r),
                   confirmDismiss: (dir) async {
+                    if (r.trashed) return false; // في السلة: الرجوع من ⋮ بس
                     HapticFeedback.lightImpact();
                     setVerdict(
                       r,
@@ -38597,6 +38660,10 @@ class _MachinesPageState extends State<MachinesPage>
                                           assignMachine(r);
                                         } else if (v == 'clear') {
                                           setVerdict(r, 0, toggle: false);
+                                        } else if (v == 'trash') {
+                                          _trashPay(r);
+                                        } else if (v == 'untrash') {
+                                          _untrashPay(r);
                                         }
                                       },
                                       itemBuilder: (_) => [
@@ -38608,29 +38675,29 @@ class _MachinesPageState extends State<MachinesPage>
                                         ),
                                         PopupMenuItem(
                                           value: 'assign',
-                                          enabled: !busy,
+                                          enabled: !busy && !r.trashed,
                                           child: const Text('تحديد الماكينة'),
                                         ),
                                         PopupMenuItem(
                                           value: 'startCount',
-                                          enabled: !busy,
+                                          enabled: !busy && !r.trashed,
                                           child: const Text('بداء العد'),
                                         ),
                                         PopupMenuItem(
                                           value: 'recount',
-                                          enabled: !busy,
+                                          enabled: !busy && !r.trashed,
                                           child: const Text('إعادة العد'),
                                         ),
                                         PopupMenuItem(
                                           value: 'recountSlow',
-                                          enabled: !busy,
+                                          enabled: !busy && !r.trashed,
                                           child: const Text(
                                             'عدّ بالطريقة البطيئة',
                                           ),
                                         ),
                                         PopupMenuItem(
                                           value: 'payCardsOne',
-                                          enabled: !busy,
+                                          enabled: !busy && !r.trashed,
                                           child: w.Text(
                                             _l(
                                               context,
@@ -38644,6 +38711,17 @@ class _MachinesPageState extends State<MachinesPage>
                                             value: 'clear',
                                             child: Text('إلغاء علامة صح/غلط'),
                                           ),
+                                        PopupMenuItem(
+                                          value: r.trashed
+                                              ? 'untrash'
+                                              : 'trash',
+                                          enabled: !busy,
+                                          child: Text(
+                                            r.trashed
+                                                ? 'رجّعها من السلة'
+                                                : 'حذف',
+                                          ),
+                                        ),
                                       ],
                                     ),
                                   ],
