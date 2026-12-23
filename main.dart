@@ -11173,13 +11173,19 @@ void _pcMergeMissing(PcReceipt r, PcReceipt? o) {
 bool _pcIncomplete(PcReceipt r) =>
     r.card.isEmpty || r.amount == null || r.receiptNo.isEmpty;
 
+class PcStopped implements Exception {
+  const PcStopped();
+}
+
 Future<List<PcReceipt>> pcReadPage(
   List<int> bytes,
   int pageNo,
   String tmpPath,
   Future<List<PcLine>> Function(String path) ocr, {
   void Function(String)? onProgress,
+  bool Function()? shouldStop,
 }) async {
+  if (shouldStop?.call() == true) throw const PcStopped();
   await File(tmpPath).writeAsBytes(bytes, flush: true);
   final full = await ocr(tmpPath);
   final anchors =
@@ -11201,6 +11207,10 @@ Future<List<PcReceipt>> pcReadPage(
   final out = <PcReceipt>[];
   for (var row = 0; row < 3; row++) {
     for (var col = 0; col < 5; col++) {
+      if (shouldStop?.call() == true) {
+        page.dispose();
+        throw const PcStopped();
+      }
       final x0 = (w * col / 5 - w * 0.012).clamp(0.0, w);
       final x1 = (w * (col + 1) / 5 + w * 0.012).clamp(0.0, w);
       final y0 = (h * rowBounds[row] - h * 0.008).clamp(0.0, h);
@@ -11412,6 +11422,7 @@ Future<void> _pcOpenXlsx(BuildContext context, String path) async {
 Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   String path, {
   void Function(String)? onProgress,
+  bool Function()? shouldStop,
 }) async {
   final name = baseName(path);
   final rec = TextRecognizer(script: TextRecognitionScript.latin);
@@ -11439,17 +11450,18 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
       final bytes = await File(path).readAsBytes();
       var page = 0;
       await for (final pg in Printing.raster(bytes, dpi: 300)) {
+        if (shouldStop?.call() == true) throw const PcStopped();
         page++;
         onProgress?.call('بقرا صفحة $page من $name…');
         final png = await pg.toPng();
         all.addAll(
-          await pcReadPage(png, page, tmp, ocr, onProgress: onProgress),
+          await pcReadPage(png, page, tmp, ocr, onProgress: onProgress, shouldStop: shouldStop),
         );
       }
     } else {
       onProgress?.call('بقرا $name…');
       final bytes = await File(path).readAsBytes();
-      all.addAll(await pcReadPage(bytes, 1, tmp, ocr, onProgress: onProgress));
+      all.addAll(await pcReadPage(bytes, 1, tmp, ocr, onProgress: onProgress, shouldStop: shouldStop));
     }
   } finally {
     await rec.close();
@@ -36391,6 +36403,139 @@ class _MachinesPageState extends State<MachinesPage>
     await start(resumeOnly: true, count: true, onlyKeys: {r.key});
   }
 
+  // «فحص الكروت» من ٣ نقط كارت ملف الدفع: بيشتغل زي باقي العد — حالة وتقدّم
+  // في الشاشة، خدمة خلفية وإشعار في الآخر، وزر الإيقاف بيوقفه، من غير نافذة
+  // تقفل الشاشة. بيعيد عمل الإكسل من الملف نفسه حتى لو فيه إكسل قديم.
+  Future<void> startPayCardsOne(MResult r) async {
+    if (busy) return;
+    final path = (r.srcPath.isNotEmpty && File(r.srcPath).existsSync())
+        ? r.srcPath
+        : (r.openPath ?? '');
+    if (path.isEmpty || !File(path).existsSync()) {
+      setState(() => status = 'الملف الأصلي مش موجود عشان أفحص الكروت.');
+      return;
+    }
+    await waitQuickIdle(); // لو الفحص الخفيف شغال نستناه يخلص زي العد
+    if (busy) return;
+    final granted =
+        (await Permission.manageExternalStorage.request()).isGranted;
+    if (!granted) {
+      setState(() => status = 'لازم تسمح بالوصول لكل الملفات الأول.');
+      return;
+    }
+    try {
+      await Permission.notification.request();
+    } catch (_) {}
+    try {
+      await _chan.invokeMethod('startKeepAlive', {
+        'title': 'A2R POS',
+        'text': 'جاري فحص الكروت...',
+      });
+    } catch (_) {}
+    try {
+      await _chan.invokeMethod('keepScreenOn', {'on': true});
+    } catch (_) {}
+    final label = r.newName ?? r.pdfName;
+    setState(() {
+      busy = true;
+      stopReq = false;
+      progressValue = 0;
+      status = 'جاري فحص الكروت: $label…';
+    });
+    logScan(tab: 'mach', title: '▶ بدأ فحص الكروت', text: label, kind: 'manual');
+    final sw = Stopwatch()..start();
+    String? doneText;
+    var stopped = false;
+    String? crashed;
+    try {
+      final (out, list) = await pcMakeExcelForFile(
+        path,
+        shouldStop: () => stopReq,
+        onProgress: (s) {
+          if (!mounted) return;
+          final m = RegExp(r'صفحة (\d+) — إيصال (\d+)').firstMatch(s);
+          setState(() {
+            status = 'فحص الكروت: $s';
+            if (m != null && r.count > 0) {
+              final done =
+                  (int.parse(m.group(1)!) - 1) * 15 + int.parse(m.group(2)!);
+              progressValue = (done / r.count).clamp(0.0, 0.98);
+            }
+          });
+        },
+      );
+      final problems = list.where((x) => x.category.isNotEmpty).length;
+      final dup = list.where((x) => x.dupExact).length;
+      final unk = list.where((x) => x.unknown).length;
+      doneText =
+          'تم فحص الكروت: ${list.length} إيصال'
+          '${problems > 0 ? '، $problems مشكلة' : '، مفيش مشاكل'}'
+          '${dup > 0 ? '، $dup مكرر بالظبط' : ''}'
+          '${unk > 0 ? '، $unk مش معروف' : ''}'
+          ' — الإكسل جاهز في «افتح الإكسل».';
+      _dbg('PAYCARDS done ${baseName(out)} ${list.length}');
+    } on PcStopped {
+      stopped = true;
+    } catch (e) {
+      crashed = e.toString().split('\n').first;
+      _dbg('PAYCARDS_ERROR $e');
+    } finally {
+      sw.stop();
+      if (autoScan) {
+        await _watchService(true);
+      } else if (!chainRunning) {
+        await stopKeepAliveSafe();
+      }
+      if (!chainRunning) {
+        try {
+          await _chan.invokeMethod('keepScreenOn', {'on': false});
+        } catch (_) {}
+      }
+    }
+    final finalText = stopped
+        ? 'اتوقف فحص الكروت. الإكسل القديم زي ما هو.'
+        : crashed != null
+        ? 'حصل خطأ في فحص الكروت ($crashed).'
+        : doneText!;
+    logScan(
+      tab: 'mach',
+      title: stopped
+          ? '⏹ اتوقف فحص الكروت'
+          : crashed != null
+          ? '⚠️ فحص الكروت'
+          : '✅ انتهى فحص الكروت',
+      text: '$label\n$finalText\n⏱ ${fmtElapsed(sw.elapsed)}',
+      bad: crashed != null,
+      kind: 'manual',
+    );
+    try {
+      await _chan.invokeMethod('notify', {
+        'title': tr('A2R POS - فحص الكروت'),
+        'text': tr('$finalText • ⏱ ${fmtElapsed(sw.elapsed)}'),
+      });
+    } catch (_) {}
+    if (!mounted) {
+      busy = false;
+      return;
+    }
+    setState(() {
+      busy = false;
+      progressValue = 0;
+      status = '$finalText\n⏱ الوقت المستغرق: ${fmtElapsed(sw.elapsed)}';
+    });
+    if (!stopped && crashed == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: w.Text(finalText),
+          action: SnackBarAction(
+            label: 'افتح الإكسل',
+            onPressed: () => pcOpenExcelForCard(context, path, r.pdfName),
+          ),
+        ),
+      );
+    }
+  }
+
   List<String> missingMachines() {
     final ign = loadIgnoredMachines();
     final got = results
@@ -36930,6 +37075,8 @@ class _MachinesPageState extends State<MachinesPage>
                                             recount(r);
                                           } else if (v == 'recountSlow') {
                                             recount(r, slow: true);
+                                          } else if (v == 'payCardsOne') {
+                                            startPayCardsOne(r);
                                           } else if (v == 'assign') {
                                             assignMachine(r);
                                           } else if (v == 'clear') {
@@ -36984,6 +37131,17 @@ class _MachinesPageState extends State<MachinesPage>
                                             enabled: !busy,
                                             child: const Text(
                                               'عدّ بالطريقة البطيئة',
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'payCardsOne',
+                                            enabled: !busy,
+                                            child: w.Text(
+                                              _l(
+                                                context,
+                                                'فحص الكروت',
+                                                'Cards check',
+                                              ),
                                             ),
                                           ),
                                           if (r.verdict != 0)
