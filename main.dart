@@ -11419,7 +11419,11 @@ String _pcCol(int n) {
   return s;
 }
 
-// بيرجع ملفات الـ zip (اسم -> محتوى) وكل تطبيق يضغطها بطريقته
+// بيرجع ملفات الـ zip (اسم -> محتوى) وكل تطبيق يضغطها بطريقته.
+// الصيغة قياسية وخفيفة علشان تفتح بسرعة على الموبايل (أحمد قال
+// الملف بيقعد كتير على ما يفتح): نصوص مشتركة sharedStrings بدل
+// inlineStr في كل خلية، وdimension لأبعاد كل شيت، وتجميد أول صف،
+// وخط عريض أسود (الأبيض للعناوين الغامقة بس).
 Map<String, String> pcXlsxFiles(
   Map<String, List<List<PcCell>>> sheets, {
   Map<String, List<double>> widths = const {},
@@ -11439,14 +11443,14 @@ Map<String, String> pcXlsxFiles(
     'D9D2E9',
     'DDEBF7',
   ];
-  // xf: 0 عادي، وبعده لكل لون: عادي/عريض، وفلوس من غير لون/برتقالي/غامق
   final xfs = <String>[
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
   ];
   int xfFor(PcCell c) {
     final fi = fills.indexOf(c.fill);
     final fillId = fi <= 0 ? 0 : fi + 1;
-    final fontId = c.bold || c.fill == '1F4E78' ? 1 : 0;
+    // 1 = عريض أبيض للعناوين الغامقة بس، 2 = عريض أسود لباقي العريض
+    final fontId = c.fill == '1F4E78' ? 1 : (c.bold ? 2 : 0);
     final key =
         '<xf numFmtId="${c.money ? 164 : 0}" fontId="$fontId" fillId="$fillId" borderId="0" xfId="0"'
         '${c.money ? ' applyNumberFormat="1"' : ''} applyFont="1" applyFill="1"/>';
@@ -11458,12 +11462,32 @@ Map<String, String> pcXlsxFiles(
     return i;
   }
 
+  // النصوص المشتركة: كل نص مرة واحدة والخلية تشاور عليه برقمه
+  final shared = <String>[];
+  final sharedIdx = <String, int>{};
+  var sharedCount = 0;
+  int sIdx(String v) {
+    sharedCount++;
+    return sharedIdx.putIfAbsent(v, () {
+      shared.add(v);
+      return shared.length - 1;
+    });
+  }
+
   final sheetXml = <String>[];
   for (final e in sheets.entries) {
+    final rowsN = e.value.length;
+    final colsN = e.value.fold<int>(0, (a, r) => r.length > a ? r.length : a);
+    final dim = 'A1:${_pcCol(colsN == 0 ? 1 : colsN)}${rowsN == 0 ? 1 : rowsN}';
     final sb = StringBuffer(
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-      '<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews>',
+      '<dimension ref="$dim"/>'
+      '<sheetViews><sheetView workbookViewId="0" rightToLeft="1">'
+      '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+      '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>'
+      '</sheetView></sheetViews>'
+      '<sheetFormatPr defaultRowHeight="15"/>',
     );
     final ws = widths[e.key];
     if (ws != null) {
@@ -11491,9 +11515,7 @@ Map<String, String> pcXlsxFiles(
         if (v is num) {
           sb.write('<c r="$ref" s="$s"><v>$v</v></c>');
         } else {
-          sb.write(
-            '<c r="$ref" s="$s" t="inlineStr"><is><t xml:space="preserve">${_pcEsc('$v')}</t></is></c>',
-          );
+          sb.write('<c r="$ref" s="$s" t="s"><v>${sIdx('$v')}</v></c>');
         }
       }
       sb.write('</row>');
@@ -11507,7 +11529,10 @@ Map<String, String> pcXlsxFiles(
           : e.value.length;
       if (lastRow > 1) sb.write('<autoFilter ref="A1:$lastCol$lastRow"/>');
     }
-    sb.write('</worksheet>');
+    sb.write(
+      '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
+      '</worksheet>',
+    );
     sheetXml.add(sb.toString());
   }
   final names = sheets.keys.toList();
@@ -11515,9 +11540,10 @@ Map<String, String> pcXlsxFiles(
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>'
-      '<fonts count="2">'
+      '<fonts count="3">'
       '<font><sz val="11"/><name val="Calibri"/></font>'
       '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+      '<font><b/><sz val="11"/><name val="Calibri"/></font>'
       '</fonts>'
       '<fills count="${fills.length + 1}">'
       '<fill><patternFill patternType="none"/></fill>'
@@ -11527,7 +11553,14 @@ Map<String, String> pcXlsxFiles(
       '<borders count="1"><border/></borders>'
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
       '<cellXfs count="${xfs.length}">${xfs.join()}</cellXfs>'
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
       '</styleSheet>';
+  final sharedXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+      'count="$sharedCount" uniqueCount="${shared.length}">'
+      '${[for (final t in shared) '<si><t xml:space="preserve">${_pcEsc(t)}</t></si>'].join()}'
+      '</sst>';
   return {
     '[Content_Types].xml':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -11536,6 +11569,7 @@ Map<String, String> pcXlsxFiles(
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
         '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
         '${[for (var i = 1; i <= names.length; i++) '<Override PartName="/xl/worksheets/sheet$i.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'].join()}'
         '</Types>',
     '_rels/.rels':
@@ -11546,16 +11580,20 @@ Map<String, String> pcXlsxFiles(
     'xl/workbook.xml':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="12000" windowHeight="8000"/></bookViews>'
+        '<sheets>'
         '${[for (var i = 1; i <= names.length; i++) '<sheet name="${_pcEsc(names[i - 1])}" sheetId="$i" r:id="rId$i"/>'].join()}'
-        '</sheets></workbook>',
+        '</sheets><calcPr calcId="124519"/></workbook>',
     'xl/_rels/workbook.xml.rels':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '${[for (var i = 1; i <= names.length; i++) '<Relationship Id="rId$i" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$i.xml"/>'].join()}'
         '<Relationship Id="rId${names.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '<Relationship Id="rId${names.length + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
         '</Relationships>',
     'xl/styles.xml': styles,
+    'xl/sharedStrings.xml': sharedXml,
     for (var i = 0; i < names.length; i++)
       'xl/worksheets/sheet${i + 1}.xml': sheetXml[i],
   };
