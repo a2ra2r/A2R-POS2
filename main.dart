@@ -5632,6 +5632,8 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
         resetDefaultHandlers(context);
       } else if (v == 'resetSettings') {
         resetAllSettings(context);
+      } else if (v == 'payCards') {
+        pcRunPayCardsCheck(context);
       } else if (v == 'reconcile') {
         Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => const ReconcilePage()));
@@ -5659,6 +5661,13 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
         'reconcile',
         Icons.table_view_outlined,
         ar ? 'جدول المطابقة (3 في 1)' : '3-in-1 Reconciliation',
+      ),
+      _menuItem(
+        context,
+        'payCards',
+        Icons.credit_card,
+        ar ? 'فحص إيصالات الدفع (كروت)' : 'Payment receipts cards check',
+        enabled: !busy,
       ),
       const PopupMenuDivider(),
       _menuItem(
@@ -10425,6 +10434,994 @@ List<int> mxBuildXlsx(Map<String, List<List<String>>> sheets) {
     add('xl/worksheets/sheet${i + 1}.xml', sb.toString());
   }
   return ZipEncoder().encode(arc) ?? <int>[];
+}
+
+// ───────── فحص إيصالات الدفع بالكروت (مشترك POS2 / A2R AI) ─────────
+// ملف إيصالات (PDF/صورة، صفحة 5×3) -> إكسل مرتب: رقم الكارت زي ما هو
+// مطبوع (أول 6 وآخر 4 وبينهم نجوم) + المبلغ + رقم الإيصال + الوقت.
+// المكرر بلون برتقالي، نفس الكارت المتكرر برتقالي، المش معروف برتقالي
+// غامق، وملاحظات التسلسل/الوقت المش في مكانه أصفر في عمود الملاحظات.
+// وملفين إكسل أو أكتر من النوع ده -> تقرير بالكروت المكررة بين الأيام.
+// خط الإيد (تليفون/تسلسل) قراءته ضعيفة: اللي يتلقط يتحط في عمود لوحده
+// ملون «مش أكيد» ومش بيتبني عليه حكم؛ التسلسل بيتراجع برقم الإيصال
+// المطبوع وترتيب الصفحة.
+
+class PcLine {
+  final String text;
+  final double cx, cy, l, r, t, b;
+  const PcLine(this.text, this.cx, this.cy, this.l, this.r, this.t, this.b);
+}
+
+class PcReceipt {
+  int seq = 0; // ترتيب الصفحة (صف صف)
+  int page = 1;
+  String place = ''; // صف N - عمود M
+  String brand = '';
+  String card = ''; // زي ما هو مطبوع: 507803******8438
+  double? amount;
+  String receiptNo = '';
+  String date = '';
+  String time = '';
+  String rrn = '';
+  String handwritten = ''; // رقم مكتوب بخط الإيد (مش أكيد)
+  String status = 'تمام';
+  final List<String> notes = [];
+  bool dupExact = false; // نفس الإيصال بالظبط اتكرر
+  bool sameCard = false; // نفس الكارت ظهر أكتر من مرة
+  bool unknown = false; // رقم كارت أو مبلغ مش معروف
+  bool seqNote = false; // ملاحظة تسلسل/وقت مش في مكانه
+}
+
+String pcNormDigits(String s) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  const fa = '۰۱۲۳۴۵۶۷۸۹';
+  var o = s;
+  for (var i = 0; i < 10; i++) {
+    o = o.replaceAll(ar[i], '$i').replaceAll(fa[i], '$i');
+  }
+  return o;
+}
+
+final RegExp _pcCardRe = RegExp(r'(\d{6})[\s\*xX•·#]{3,}(\d{4})(?!\d)');
+final RegExp _pcAmtRe = RegExp(r'(?<![\dA-Za-z.,])(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})(?!\d)');
+
+double? _pcAmtIn(String t) {
+  final m = _pcAmtRe.firstMatch(t);
+  if (m == null) return null;
+  return double.tryParse('${m.group(1)!.replaceAll(',', '')}.${m.group(2)}');
+}
+
+// تجميع مراكز في مجموعات (أعمدة/صفوف) بفجوة أكبر من tol
+List<double> _pcClusters(List<double> vals, double tol) {
+  if (vals.isEmpty) return const [];
+  final v = [...vals]..sort();
+  final out = <double>[];
+  var sum = v.first, n = 1;
+  for (var i = 1; i < v.length; i++) {
+    if (v[i] - v[i - 1] > tol) {
+      out.add(sum / n);
+      sum = v[i];
+      n = 1;
+    } else {
+      sum += v[i];
+      n++;
+    }
+  }
+  out.add(sum / n);
+  return out;
+}
+
+int _pcBand(double v, List<double> centers) {
+  var best = 0;
+  var bd = double.infinity;
+  for (var i = 0; i < centers.length; i++) {
+    final d = (v - centers[i]).abs();
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+// استخراج إيصالات صفحة واحدة من سطور OCR بمواضعها
+List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
+  if (lines.isEmpty) return const [];
+  var w = 0.0, h = 0.0;
+  for (final l in lines) {
+    if (l.r > w) w = l.r;
+    if (l.b > h) h = l.b;
+  }
+  if (w <= 0 || h <= 0) return const [];
+  // مراسي: سطور رقم الكارت (مكانها ثابت جوه كل إيصال)
+  final anchors = <PcLine>[
+    for (final l in lines)
+      if (_pcCardRe.hasMatch(pcNormDigits(l.text))) l,
+  ];
+  List<double> colC, rowC;
+  if (anchors.length >= 2) {
+    colC = _pcClusters([for (final a in anchors) a.cx], w * 0.09);
+    rowC = _pcClusters([for (final a in anchors) a.cy], h * 0.09);
+  } else {
+    // مفيش أرقام كروت مقروءة: شبكة 5×3 تحت شريط العنوان
+    colC = [for (var i = 0; i < 5; i++) w * (i + 0.5) / 5];
+    rowC = [for (var i = 0; i < 3; i++) h * (0.145 + (i + 0.5) * 0.285)];
+  }
+  if (colC.isEmpty || rowC.isEmpty) return const [];
+  // كل سطر يروح لخليته (عمود/صف أقرب مركز كارت، مع إزاحة رأسية لأن
+  // سطر الكارت فوق نص الإيصال: بنقارن بمركز الخلية المتوقع)
+  final cells = <String, List<PcLine>>{};
+  for (final l in lines) {
+    final c = _pcBand(l.cx, colC);
+    // أقرب صف بحدود منتصف المسافة بين مراكز سطور الكارت
+    var r = 0;
+    for (var i = 1; i < rowC.length; i++) {
+      if (l.cy > (rowC[i - 1] + rowC[i]) / 2) r = i;
+    }
+    // سطور فوق أول صف بكتير (شريط العنوان) بره
+    if (rowC.length > 1 && l.cy < rowC.first - (rowC[1] - rowC[0]) * 0.62) {
+      continue;
+    }
+    cells.putIfAbsent('$r:$c', () => []).add(l);
+  }
+  final out = <PcReceipt>[];
+  final keys = cells.keys.toList()
+    ..sort((a, b) {
+      final pa = a.split(':'), pb = b.split(':');
+      final ra = int.parse(pa[0]), rb = int.parse(pb[0]);
+      return ra != rb ? ra - rb : int.parse(pa[1]) - int.parse(pb[1]);
+    });
+  for (final k in keys) {
+    final cell = cells[k]!..sort((a, b) => a.cy.compareTo(b.cy));
+    final parts = k.split(':');
+    final rec = _pcParseCell(cell);
+    if (rec == null) continue;
+    rec.page = pageNo;
+    rec.place = 'صف ${int.parse(parts[0]) + 1} - عمود ${int.parse(parts[1]) + 1}';
+    out.add(rec);
+  }
+  return out;
+}
+
+PcReceipt? _pcParseCell(List<PcLine> cell) {
+  final texts = [for (final l in cell) pcNormDigits(l.text)];
+  final all = texts.join('\n');
+  final up = all.toUpperCase();
+  final markers = RegExp(
+    r'TERMINAL|RRN|AMOUNT|RECEIPT|APPROVED|MERCHANT|BATCH|MEZZA|MEEZA|VISA|MASTER',
+  ).allMatches(up).length;
+  final cardM = _pcCardRe.firstMatch(all);
+  if (markers < 2 && cardM == null) return null; // مش إيصال (عنوان/فراغ)
+  final r = PcReceipt();
+  final brandM = RegExp(r'MEZZA|MEEZA|MASTERCARD|MASTER|VISA').firstMatch(up);
+  if (brandM != null) {
+    r.brand = brandM.group(0) == 'MEEZA' ? 'MEZZA' : brandM.group(0)!;
+  }
+  if (cardM != null) {
+    r.card = '${cardM.group(1)}******${cardM.group(2)}';
+  }
+  // المبلغ: سطر AMOUNT أولًا، بعده سطر فيه EGP، بعده أكبر مبلغ عشري
+  for (final t in texts) {
+    if (t.toUpperCase().contains('AMOUNT')) {
+      r.amount = _pcAmtIn(t) ?? r.amount;
+      if (r.amount != null) break;
+    }
+  }
+  if (r.amount == null) {
+    for (final t in texts) {
+      if (t.toUpperCase().contains('EGP')) {
+        r.amount = _pcAmtIn(t);
+        if (r.amount != null) break;
+      }
+    }
+  }
+  if (r.amount == null) {
+    double? best;
+    for (final t in texts) {
+      for (final m in _pcAmtRe.allMatches(t)) {
+        final v = double.tryParse(
+          '${m.group(1)!.replaceAll(',', '')}.${m.group(2)}',
+        );
+        if (v != null && v > 0 && (best == null || v > best)) best = v;
+      }
+    }
+    r.amount = best;
+  }
+  final recM = RegExp(
+    r'RECEIPT\s*#?\s*:?\s*(\d{3,7})',
+    caseSensitive: false,
+  ).firstMatch(all);
+  if (recM != null) r.receiptNo = recM.group(1)!.padLeft(6, '0');
+  final rrnM = RegExp(r'RRN\D{0,3}(\d{10,12})', caseSensitive: false)
+      .firstMatch(all.replaceAll(' ', ''));
+  if (rrnM != null) r.rrn = rrnM.group(1)!;
+  final dateM = RegExp(r'(20\d{2})[-/](\d{1,2})[-/](\d{1,2})').firstMatch(all) ??
+      () {
+        final m = RegExp(r'(\d{1,2})[-/](\d{1,2})[-/](20\d{2})').firstMatch(all);
+        return m;
+      }();
+  if (dateM != null) {
+    if (dateM.group(1)!.length == 4) {
+      r.date =
+          '${dateM.group(1)}-${dateM.group(2)!.padLeft(2, '0')}-${dateM.group(3)!.padLeft(2, '0')}';
+    } else {
+      r.date =
+          '${dateM.group(3)}-${dateM.group(2)!.padLeft(2, '0')}-${dateM.group(1)!.padLeft(2, '0')}';
+    }
+  }
+  final timeM = RegExp(r'TIME\D{0,3}(\d{1,2})[:.](\d{2})', caseSensitive: false)
+      .firstMatch(all);
+  if (timeM != null) {
+    r.time = '${timeM.group(1)!.padLeft(2, '0')}:${timeM.group(2)}';
+  }
+  // رقم مكتوب بخط الإيد: 11 رقم بيبدأ 01 ومش جزء من المطبوع
+  for (final t in texts) {
+    final digits = t.replaceAll(RegExp(r'[\s\-]'), '');
+    final m = RegExp(r'(?<!\d)(01\d{9})(?!\d)').firstMatch(digits);
+    if (m != null && t.trim().length <= 14) {
+      r.handwritten = m.group(1)!;
+      break;
+    }
+  }
+  return r;
+}
+
+// ترتيب + حكم: مكرر / نفس الكارت / مش معروف / تسلسل مش في مكانه
+void pcJudge(List<PcReceipt> list) {
+  for (var i = 0; i < list.length; i++) {
+    list[i].seq = i + 1;
+  }
+  // مكرر بالظبط: نفس رقم الإيصال (أو RRN) ونفس الكارت والمبلغ
+  final seen = <String, PcReceipt>{};
+  for (final r in list) {
+    final id = r.receiptNo.isNotEmpty ? r.receiptNo : r.rrn;
+    if (id.isEmpty || r.card.isEmpty) continue;
+    final key = '$id|${r.card}|${r.amount}';
+    final prev = seen[key];
+    if (prev != null) {
+      r.dupExact = true;
+      r.notes.add(
+        'مكرر: نفس إيصال تسلسل ${prev.seq} بالظبط (نفس رقم الإيصال والكارت والمبلغ)',
+      );
+      prev.notes.add('الإيصال ده اتكرر تاني في تسلسل ${r.seq}');
+    } else {
+      seen[key] = r;
+    }
+  }
+  // نفس الكارت ظهر أكتر من مرة (مش مكرر بالظبط)
+  final byCard = <String, List<PcReceipt>>{};
+  for (final r in list) {
+    if (r.card.isNotEmpty) byCard.putIfAbsent(r.card, () => []).add(r);
+  }
+  byCard.forEach((card, rs) {
+    if (rs.length < 2) return;
+    for (final r in rs) {
+      if (r.dupExact) continue;
+      final others = rs.where((x) => x != r && !x.dupExact).toList();
+      if (others.isEmpty) continue;
+      r.sameCard = true;
+      r.notes.add(
+        'نفس الكارت ظهر تاني في تسلسل ${others.map((x) => x.seq).join(' و')}'
+        '${others.any((x) => x.amount != r.amount) ? ' بمبلغ مختلف' : ''}',
+      );
+    }
+  });
+  // مش معروف + تسلسل/وقت مش في مكانه
+  int? prevNo;
+  String prevTime = '';
+  for (final r in list) {
+    if (r.card.isEmpty || r.amount == null) {
+      r.unknown = true;
+      r.notes.add(
+        r.card.isEmpty && r.amount == null
+            ? 'رقم الكارت والمبلغ مش معروفين — راجع من الصورة'
+            : r.card.isEmpty
+            ? 'رقم الكارت مش معروف — راجع من الصورة'
+            : 'المبلغ مش معروف — راجع من الصورة',
+      );
+    }
+    final no = int.tryParse(r.receiptNo);
+    if (no != null && prevNo != null && !r.dupExact && no != prevNo + 1) {
+      r.seqNote = true;
+      r.notes.add(
+        'رقم الإيصال مش في مكانه: اللي قبله ${prevNo.toString().padLeft(6, '0')}',
+      );
+    }
+    if (no != null && !r.dupExact && (prevNo == null || no > prevNo)) {
+      prevNo = no;
+    }
+    if (!r.dupExact &&
+        r.time.isNotEmpty &&
+        prevTime.isNotEmpty &&
+        r.time.compareTo(prevTime) < 0) {
+      r.seqNote = true;
+      r.notes.add('الوقت قبل اللي قبله');
+    }
+    if (r.time.isNotEmpty) prevTime = r.time;
+    r.status = r.dupExact
+        ? 'مكرر'
+        : r.unknown
+        ? 'مش معروف'
+        : r.sameCard
+        ? 'نفس الكارت ظهر أكتر من مرة'
+        : 'تمام';
+  }
+}
+
+String pcMajorityDate(List<PcReceipt> list) {
+  final c = <String, int>{};
+  for (final r in list) {
+    if (r.date.isNotEmpty) c[r.date] = (c[r.date] ?? 0) + 1;
+  }
+  if (c.isEmpty) return '';
+  return (c.entries.toList()..sort((a, b) => b.value - a.value)).first.key;
+}
+
+// ───────── إكسل ملوّن (من غير مكتبة) ─────────
+// خلية: قيمة + لون تعبئة + عريض + صيغة رقم
+class PcCell {
+  final Object? v;
+  final String fill; // '' أو FCE4D6 برتقالي / F8CBAD غامق / FFF2CC أصفر / 1F4E78 عنوان
+  final bool bold;
+  final bool money;
+  const PcCell(this.v, {this.fill = '', this.bold = false, this.money = false});
+}
+
+String _pcEsc(String s) => s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+
+String _pcCol(int n) {
+  var s = '';
+  while (n > 0) {
+    s = String.fromCharCode(65 + (n - 1) % 26) + s;
+    n = (n - 1) ~/ 26;
+  }
+  return s;
+}
+
+// بيرجع ملفات الـ zip (اسم -> محتوى) وكل تطبيق يضغطها بطريقته
+Map<String, String> pcXlsxFiles(
+  Map<String, List<List<PcCell>>> sheets, {
+  Map<String, List<double>> widths = const {},
+}) {
+  const fills = ['', 'FCE4D6', 'F8CBAD', 'FFF2CC', '1F4E78'];
+  // xf: 0 عادي، وبعده لكل لون: عادي/عريض، وفلوس من غير لون/برتقالي/غامق
+  final xfs = <String>['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
+  int xfFor(PcCell c) {
+    final fi = fills.indexOf(c.fill);
+    final fillId = fi <= 0 ? 0 : fi + 1;
+    final fontId = c.bold || c.fill == '1F4E78' ? 1 : 0;
+    final key =
+        '<xf numFmtId="${c.money ? 164 : 0}" fontId="$fontId" fillId="$fillId" borderId="0" xfId="0"'
+        '${c.money ? ' applyNumberFormat="1"' : ''} applyFont="1" applyFill="1"/>';
+    var i = xfs.indexOf(key);
+    if (i < 0) {
+      xfs.add(key);
+      i = xfs.length - 1;
+    }
+    return i;
+  }
+
+  final sheetXml = <String>[];
+  for (final e in sheets.entries) {
+    final sb = StringBuffer(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      '<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews>',
+    );
+    final ws = widths[e.key];
+    if (ws != null) {
+      sb.write('<cols>');
+      for (var i = 0; i < ws.length; i++) {
+        sb.write('<col min="${i + 1}" max="${i + 1}" width="${ws[i]}" customWidth="1"/>');
+      }
+      sb.write('</cols>');
+    }
+    sb.write('<sheetData>');
+    for (var r = 0; r < e.value.length; r++) {
+      sb.write('<row r="${r + 1}">');
+      final row = e.value[r];
+      for (var c = 0; c < row.length; c++) {
+        final cell = row[c];
+        final ref = '${_pcCol(c + 1)}${r + 1}';
+        final s = xfFor(cell);
+        final v = cell.v;
+        if (v == null || (v is String && v.isEmpty)) {
+          if (s > 0) sb.write('<c r="$ref" s="$s"/>');
+          continue;
+        }
+        if (v is num) {
+          sb.write('<c r="$ref" s="$s"><v>$v</v></c>');
+        } else {
+          sb.write(
+            '<c r="$ref" s="$s" t="inlineStr"><is><t xml:space="preserve">${_pcEsc('$v')}</t></is></c>',
+          );
+        }
+      }
+      sb.write('</row>');
+    }
+    sb.write('</sheetData></worksheet>');
+    sheetXml.add(sb.toString());
+  }
+  final names = sheets.keys.toList();
+  final styles =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>'
+      '<fonts count="2">'
+      '<font><sz val="11"/><name val="Calibri"/></font>'
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+      '</fonts>'
+      '<fills count="${fills.length + 1}">'
+      '<fill><patternFill patternType="none"/></fill>'
+      '<fill><patternFill patternType="gray125"/></fill>'
+      '${[for (var i = 1; i < fills.length; i++) '<fill><patternFill patternType="solid"><fgColor rgb="FF${fills[i]}"/><bgColor rgb="FF${fills[i]}"/></patternFill></fill>'].join()}'
+      '</fills>'
+      '<borders count="1"><border/></borders>'
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+      '<cellXfs count="${xfs.length}">${xfs.join()}</cellXfs>'
+      '</styleSheet>';
+  return {
+    '[Content_Types].xml':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '${[for (var i = 1; i <= names.length; i++) '<Override PartName="/xl/worksheets/sheet$i.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'].join()}'
+        '</Types>',
+    '_rels/.rels':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>',
+    'xl/workbook.xml':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+        '${[for (var i = 1; i <= names.length; i++) '<sheet name="${_pcEsc(names[i - 1])}" sheetId="$i" r:id="rId$i"/>'].join()}'
+        '</sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '${[for (var i = 1; i <= names.length; i++) '<Relationship Id="rId$i" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$i.xml"/>'].join()}'
+        '<Relationship Id="rId${names.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>',
+    'xl/styles.xml': styles,
+    for (var i = 0; i < names.length; i++)
+      'xl/worksheets/sheet${i + 1}.xml': sheetXml[i],
+  };
+}
+
+const _pcHead = '1F4E78';
+const _pcOrange = 'FCE4D6';
+const _pcDark = 'F8CBAD';
+const _pcYellow = 'FFF2CC';
+
+Map<String, List<List<PcCell>>> pcReceiptsSheets(
+  List<PcReceipt> list, {
+  required String srcName,
+}) {
+  final date = pcMajorityDate(list);
+  PcCell h(String s) => PcCell(s, fill: _pcHead, bold: true);
+  final rows = <List<PcCell>>[
+    [
+      h('التسلسل (ترتيب الصفحة)'),
+      h('الصفحة'),
+      h('المكان في الصفحة'),
+      h('نوع الكارت'),
+      h('رقم الكارت زي ما هو مكتوب'),
+      h('المبلغ'),
+      h('رقم الإيصال RECEIPT #'),
+      h('التاريخ'),
+      h('الوقت'),
+      h('رقم مكتوب بخط الإيد (مش أكيد)'),
+      h('الحالة'),
+      h('ملاحظات'),
+    ],
+  ];
+  for (final r in list) {
+    final rowFill = r.dupExact || r.sameCard ? _pcOrange : '';
+    rows.add([
+      PcCell(r.seq, fill: rowFill),
+      PcCell(r.page, fill: rowFill),
+      PcCell(r.place, fill: rowFill),
+      PcCell(r.brand, fill: rowFill),
+      PcCell(r.card.isEmpty ? 'مش معروف' : r.card,
+          fill: r.card.isEmpty ? _pcDark : rowFill),
+      PcCell(r.amount ?? 'مش معروف',
+          fill: r.amount == null ? _pcDark : rowFill, money: r.amount != null),
+      PcCell(r.receiptNo, fill: rowFill),
+      PcCell(r.date, fill: rowFill),
+      PcCell(r.time, fill: rowFill),
+      PcCell(r.handwritten, fill: r.handwritten.isEmpty ? rowFill : _pcYellow),
+      PcCell(r.status, fill: r.unknown ? _pcDark : rowFill),
+      PcCell(r.notes.join(' — '),
+          fill: r.seqNote ? _pcYellow : rowFill),
+    ]);
+  }
+  final total = list.fold<double>(0, (a, r) => a + (r.amount ?? 0));
+  final totalNoDup = list
+      .where((r) => !r.dupExact)
+      .fold<double>(0, (a, r) => a + (r.amount ?? 0));
+  PcCell k(String s) => PcCell(s, bold: true);
+  final summary = <List<PcCell>>[
+    [PcCell('ملخص ملف إيصالات الدفع${date.isEmpty ? '' : ' — $date'}', bold: true)],
+    [k('الملف'), PcCell(srcName)],
+    [k('التاريخ'), PcCell(date)],
+    [k('عدد صور الإيصالات في الملف'), PcCell(list.length)],
+    [k('إجمالي كل الصور بالمكرر'), PcCell(total, money: true)],
+    [k('إجمالي الإيصالات من غير المكرر'), PcCell(totalNoDup, money: true)],
+    [k('مكرر بالظبط'), PcCell(list.where((r) => r.dupExact).length)],
+    [k('نفس الكارت ظهر أكتر من مرة'), PcCell(list.where((r) => r.sameCard).length)],
+    [k('مش معروف (رقم/مبلغ)'), PcCell(list.where((r) => r.unknown).length)],
+    [
+      k('ألوان الإكسل'),
+      const PcCell(
+        'برتقالي = مكرر أو نفس الكارت ظهر أكتر من مرة — برتقالي غامق = مش معروف ومحتاج مراجعة من الصورة — أصفر في الملاحظات = تسلسل/وقت مش في مكانه أو رقم بخط الإيد مش أكيد',
+      ),
+    ],
+    [
+      k('خط الإيد'),
+      const PcCell(
+        'التسلسل ورقم التليفون المكتوبين بخط الإيد (عربي أو إنجليزي) قراءتهم أضعف من المطبوع، فاللي يتلقط يتحط ملون «مش أكيد» ومش بيتبني عليه حكم. التسلسل بيتراجع برقم الإيصال المطبوع وترتيب الصفحة.',
+      ),
+    ],
+  ];
+  return {'الإيصالات': rows, 'الملخص': summary};
+}
+
+const pcWidths = <String, List<double>>{
+  'الإيصالات': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 52],
+  'الملخص': [34, 90],
+  'الكروت المكررة': [24, 14, 16, 12, 12, 10, 34, 30],
+};
+
+// ───────── تقرير الكروت المكررة بين ملفات إكسل (أيام مختلفة) ─────────
+class PcCardRow {
+  final String file; // اسم الملف/اليوم
+  final String card;
+  final double? amount;
+  final String receiptNo;
+  final String date;
+  final String time;
+  final String seq;
+  const PcCardRow(
+    this.file,
+    this.card,
+    this.amount,
+    this.receiptNo,
+    this.date,
+    this.time,
+    this.seq,
+  );
+}
+
+// صفوف إكسل (نصوص) -> سطور كروت لو ده إكسل إيصالات دفع من النوع ده
+List<PcCardRow>? pcCardRowsOf(List<List<String>> rows, String fileLabel) {
+  var headIdx = -1;
+  var cCard = -1, cAmt = -1, cRec = -1, cDate = -1, cTime = -1, cSeq = -1;
+  for (var i = 0; i < rows.length && i < 5; i++) {
+    final row = rows[i];
+    for (var c = 0; c < row.length; c++) {
+      final v = row[c];
+      if (v.contains('رقم الكارت')) cCard = c;
+      if (v.trim() == 'المبلغ') cAmt = c;
+      if (v.contains('رقم الإيصال')) cRec = c;
+      if (v.trim() == 'التاريخ') cDate = c;
+      if (v.trim() == 'الوقت') cTime = c;
+      if (v.contains('التسلسل')) cSeq = c;
+    }
+    if (cCard >= 0) {
+      headIdx = i;
+      break;
+    }
+  }
+  if (headIdx < 0) return null;
+  String at(List<String> r, int c) => c >= 0 && c < r.length ? r[c].trim() : '';
+  final out = <PcCardRow>[];
+  for (var i = headIdx + 1; i < rows.length; i++) {
+    final r = rows[i];
+    final card = at(r, cCard);
+    if (!_pcCardRe.hasMatch(card)) continue;
+    out.add(
+      PcCardRow(
+        fileLabel,
+        card,
+        double.tryParse(at(r, cAmt).replaceAll(',', '')),
+        at(r, cRec),
+        at(r, cDate),
+        at(r, cTime),
+        at(r, cSeq),
+      ),
+    );
+  }
+  return out;
+}
+
+// كروت ظهرت في أكتر من ملف/يوم
+Map<String, List<List<PcCell>>> pcDupReportSheets(
+  List<List<PcCardRow>> perFile,
+) {
+  final byCard = <String, List<PcCardRow>>{};
+  for (final rows in perFile) {
+    for (final r in rows) {
+      byCard.putIfAbsent(r.card, () => []).add(r);
+    }
+  }
+  final dupCards = byCard.entries
+      .where((e) => e.value.map((r) => r.file).toSet().length > 1)
+      .toList()
+    ..sort((a, b) => a.key.compareTo(b.key));
+  PcCell h(String s) => PcCell(s, fill: _pcHead, bold: true);
+  final rows = <List<PcCell>>[
+    [
+      h('رقم الكارت زي ما هو مكتوب'),
+      h('المبلغ'),
+      h('رقم الإيصال'),
+      h('التاريخ'),
+      h('الوقت'),
+      h('التسلسل'),
+      h('الملف / اليوم'),
+      h('ملاحظات'),
+    ],
+  ];
+  var exactDups = 0;
+  for (final e in dupCards) {
+    final rs = [...e.value]
+      ..sort((a, b) => '${a.date} ${a.time}'.compareTo('${b.date} ${b.time}'));
+    final seenRec = <String>{};
+    for (final r in rs) {
+      final exact = r.receiptNo.isNotEmpty && !seenRec.add(r.receiptNo);
+      if (exact) exactDups++;
+      rows.add([
+        PcCell(r.card, fill: _pcOrange),
+        PcCell(r.amount ?? '', fill: _pcOrange, money: r.amount != null),
+        PcCell(r.receiptNo, fill: _pcOrange),
+        PcCell(r.date, fill: _pcOrange),
+        PcCell(r.time, fill: _pcOrange),
+        PcCell(r.seq, fill: _pcOrange),
+        PcCell(r.file, fill: _pcOrange),
+        PcCell(
+          exact
+              ? 'مكرر بالظبط: نفس رقم الإيصال ظهر في يوم تاني'
+              : 'نفس الكارت ظهر في ${rs.map((x) => x.file).toSet().length} ملف/يوم',
+          fill: _pcOrange,
+        ),
+      ]);
+    }
+  }
+  final summary = <List<PcCell>>[
+    [const PcCell('تقرير الكروت المكررة بين الأيام', bold: true)],
+    [const PcCell('عدد الملفات', bold: true), PcCell(perFile.length)],
+    [
+      const PcCell('كروت ظهرت في أكتر من يوم', bold: true),
+      PcCell(dupCards.length),
+    ],
+    [const PcCell('منها مكرر بالظبط (نفس رقم الإيصال)', bold: true), PcCell(exactDups)],
+    [
+      const PcCell('ملحوظة', bold: true),
+      const PcCell(
+        'نفس الكارت في يومين مش غلطة أكيدة (ممكن نفس الشخص دفع مرتين)، ده تنبيه للمراجعة. المكرر بالظبط بنفس رقم الإيصال هو اللي يستاهل وقفة.',
+      ),
+    ],
+  ];
+  return {'الكروت المكررة': rows, 'الملخص': summary};
+}
+
+
+// ───────── ربط فحص الكروت بـ POS2 ─────────
+String pcExcelPathFor(String srcName) {
+  final stem = srcName.replaceAll(RegExp(r'\.[^.]+$'), '');
+  return '$outputDir/ايصلات الدفع - $stem.xlsx';
+}
+
+List<int> _pcZip(Map<String, String> files) {
+  final arc = Archive();
+  files.forEach((name, content) {
+    final b = utf8.encode(content);
+    arc.addFile(ArchiveFile(name, b.length, b));
+  });
+  return ZipEncoder().encode(arc) ?? <int>[];
+}
+
+Future<void> _pcOpenXlsx(BuildContext context, String path) async {
+  try {
+    final ok = await _chan.invokeMethod<bool>('openFile', {
+      'path': path,
+      'mime':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    if (ok == true) return;
+  } catch (_) {}
+  try {
+    await Share.shareXFiles([XFile(path)], text: baseName(path));
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: w.Text('مفيش برنامج يفتح الإكسل ده.')),
+      );
+    }
+  }
+}
+
+// ملف إيصالات واحد (PDF/صورة) -> إكسل الكروت. بيرجع (مسار الإكسل، الإيصالات)
+Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
+  String path, {
+  void Function(String)? onProgress,
+}) async {
+  final name = baseName(path);
+  final rec = TextRecognizer(script: TextRecognitionScript.latin);
+  final all = <PcReceipt>[];
+  try {
+    if (name.toLowerCase().endsWith('.pdf')) {
+      final bytes = await File(path).readAsBytes();
+      var page = 0;
+      await for (final pg in Printing.raster(bytes, dpi: 200)) {
+        page++;
+        onProgress?.call('بقرا صفحة $page من $name…');
+        final png = await pg.toPng();
+        _ensureMTmp();
+        final tmp = '$mTmpDir/pc_page.png';
+        await File(tmp).writeAsBytes(png);
+        final res = await _ocr(rec, tmp);
+        all.addAll(
+          pcExtractPage(
+            [
+              for (final l in toLines(res))
+                PcLine(
+                  l.text,
+                  (l.left + l.right) / 2,
+                  l.cy,
+                  l.left,
+                  l.right,
+                  l.top,
+                  l.bottom,
+                ),
+            ],
+            page,
+          ),
+        );
+      }
+    } else {
+      onProgress?.call('بقرا $name…');
+      final res = await _ocr(rec, path);
+      all.addAll(
+        pcExtractPage(
+          [
+            for (final l in toLines(res))
+              PcLine(
+                l.text,
+                (l.left + l.right) / 2,
+                l.cy,
+                l.left,
+                l.right,
+                l.top,
+                l.bottom,
+              ),
+          ],
+          1,
+        ),
+      );
+    }
+  } finally {
+    await rec.close();
+  }
+  pcJudge(all);
+  final out = pcExcelPathFor(name);
+  final f = File(out);
+  f.parent.createSync(recursive: true);
+  f.writeAsBytesSync(
+    _pcZip(pcXlsxFiles(pcReceiptsSheets(all, srcName: name), widths: pcWidths)),
+  );
+  return (out, all);
+}
+
+// من ⋮: اختيار فوري — ملفات إيصالات أيام مختلفة كل واحد إكسل،
+// وملفين إكسل كروت أو أكتر يطلع تقرير الكروت المكررة بين الأيام.
+Future<void> pcRunPayCardsCheck(BuildContext context) async {
+  final paths = await pickFilesViaChooser(
+    context,
+    mime: '*/*',
+    title: 'اختار ملفات إيصالات الدفع أو إكسل الكروت',
+    prefKey: 'defPayCards',
+  );
+  if (paths == null || paths.isEmpty || !context.mounted) return;
+  final made = <(String, String)>[]; // (عنوان, مسار إكسل)
+  final cardFiles = <List<PcCardRow>>[];
+  final notes = <String>[];
+  var progress = 'ببدأ…';
+  void Function(void Function())? setDlg;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        setDlg = set;
+        return AlertDialog(
+          title: const w.Text('فحص إيصالات الدفع (كروت)'),
+          content: Row(
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(width: 14),
+              Expanded(child: w.Text(progress)),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+  void prog(String s) {
+    progress = s;
+    setDlg?.call(() {});
+  }
+
+  try {
+    for (final path in paths) {
+      final name = baseName(path);
+      final lower = name.toLowerCase();
+      if (lower.endsWith('.xlsx')) {
+        prog('بقرا $name…');
+        List<PcCardRow>? rows;
+        try {
+          final sheets = mxReadXlsx(File(path).readAsBytesSync());
+          for (final e in sheets.entries) {
+            rows = pcCardRowsOf(e.value, name);
+            if (rows != null) break;
+          }
+        } catch (_) {}
+        if (rows == null || rows.isEmpty) {
+          notes.add('«$name» مش إكسل كروت إيصالات، اتخطى.');
+        } else {
+          cardFiles.add(rows);
+        }
+      } else if (lower.endsWith('.pdf') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.png')) {
+        final (out, list) = await pcMakeExcelForFile(path, onProgress: prog);
+        final dup = list.where((r) => r.dupExact).length;
+        final unk = list.where((r) => r.unknown).length;
+        made.add((
+          '${baseName(out)} — ${list.length} إيصال'
+              '${dup > 0 ? '، $dup مكرر' : ''}${unk > 0 ? '، $unk مش معروف' : ''}',
+          out,
+        ));
+      } else {
+        notes.add('«$name» نوعه مش مدعوم، اتخطى.');
+      }
+    }
+    if (cardFiles.length >= 2) {
+      prog('بعمل تقرير الكروت المكررة بين الأيام…');
+      final sheets = pcDupReportSheets(cardFiles);
+      final out = '$outputDir/الكروت المكررة بين الأيام.xlsx';
+      final f = File(out);
+      f.parent.createSync(recursive: true);
+      f.writeAsBytesSync(_pcZip(pcXlsxFiles(sheets, widths: pcWidths)));
+      made.add((
+        'الكروت المكررة بين الأيام.xlsx — '
+            '${sheets['الملخص']![2][1].v} كارت ظهر في أكتر من يوم',
+        out,
+      ));
+    } else if (cardFiles.length == 1) {
+      notes.add('اخترت إكسل كروت واحد بس — تقرير المكرر محتاج ملفين أو أكتر.');
+    }
+  } catch (e) {
+    notes.add('حصلت مشكلة: $e');
+  }
+  if (!context.mounted) return;
+  Navigator.of(context).pop(); // قفل التقدم
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const w.Text('فحص إيصالات الدفع (كروت)'),
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (made.isEmpty) const w.Text('ما اتعملش أي إكسل.'),
+            for (final m in made)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.table_chart),
+                title: w.Text(m.$1),
+                subtitle: const w.Text('دوس عشان تفتحه'),
+                onTap: () => _pcOpenXlsx(ctx, m.$2),
+              ),
+            for (final n in notes)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: w.Text(n),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        if (made.isNotEmpty)
+          TextButton(
+            onPressed: () async {
+              try {
+                await Share.shareXFiles(
+                  [for (final m in made) XFile(m.$2)],
+                  text: 'إكسل إيصالات الدفع (كروت)',
+                );
+              } catch (_) {}
+            },
+            child: const w.Text('مشاركة الكل'),
+          ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const w.Text('تمام'),
+        ),
+      ],
+    ),
+  );
+}
+
+// زر «افتح الإكسل» في كارت الملف: لو الإكسل اتعمل قبل كده يفتحه،
+// ولو لأ يعمله دلوقتي من الملف نفسه وبعدين يفتحه.
+Future<void> pcOpenExcelForCard(
+  BuildContext context,
+  String srcPath,
+  String srcName,
+) async {
+  final out = pcExcelPathFor(srcName);
+  if (File(out).existsSync()) {
+    await _pcOpenXlsx(context, out);
+    return;
+  }
+  if (srcPath.isEmpty || !File(srcPath).existsSync()) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: w.Text('الملف الأصلي مش موجود عشان أعمل الإكسل.')),
+    );
+    return;
+  }
+  var progress = 'بعمل إكسل الكروت…';
+  void Function(void Function())? setDlg;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        setDlg = set;
+        return AlertDialog(
+          title: const w.Text('افتح الإكسل'),
+          content: Row(
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(width: 14),
+              Expanded(child: w.Text(progress)),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+  try {
+    await pcMakeExcelForFile(
+      srcPath,
+      onProgress: (s) {
+        progress = s;
+        setDlg?.call(() {});
+      },
+    );
+  } catch (e) {
+    if (context.mounted) {
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: w.Text('ما قدرتش أعمل الإكسل: $e')),
+      );
+    }
+    return;
+  }
+  if (!context.mounted) return;
+  Navigator.of(context).pop();
+  await _pcOpenXlsx(context, out);
 }
 
 // صفحات ملف التصدير: Machines (كل الماكينات + الممسوحة) و Units (أرقام الوحدات) و README
@@ -31040,6 +32037,7 @@ class ReceiptReportPage extends StatefulWidget {
   final bool canEdit;
   final VoidCallback onChanged;
   final VoidCallback onOpenPdf;
+  final VoidCallback onOpenExcel;
   final VoidCallback onRecount;
   final void Function(int) onVerdict;
   const ReceiptReportPage({
@@ -31048,6 +32046,7 @@ class ReceiptReportPage extends StatefulWidget {
     required this.canEdit,
     required this.onChanged,
     required this.onOpenPdf,
+    required this.onOpenExcel,
     required this.onRecount,
     required this.onVerdict,
   });
@@ -31444,6 +32443,11 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                       Icons.picture_as_pdf,
                       _l(context, 'فتح الملف', 'Open file'),
                       widget.onOpenPdf,
+                    ),
+                    _bigAct(
+                      Icons.table_chart,
+                      _l(context, 'افتح الإكسل', 'Open Excel'),
+                      widget.onOpenExcel,
                     ),
                     if (r.verdict != 0)
                       _bigAct(
@@ -35167,6 +36171,11 @@ class _MachinesPageState extends State<MachinesPage>
             if (mounted) setState(() {});
           },
           onOpenPdf: () => openPdf(r.openPath),
+          onOpenExcel: () => pcOpenExcelForCard(
+            context,
+            r.srcPath.isNotEmpty ? r.srcPath : (r.openPath ?? ''),
+            r.pdfName,
+          ),
           onRecount: () => recount(r),
           onVerdict: (v) => setVerdict(r, v, toggle: false),
         ),
