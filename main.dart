@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart' hide Text;
@@ -10470,6 +10471,8 @@ class PcReceipt {
   bool sameCard = false; // نفس الكارت ظهر أكتر من مرة
   bool unknown = false; // رقم كارت أو مبلغ مش معروف
   bool seqNote = false; // ملاحظة تسلسل/وقت مش في مكانه
+  bool missing = false; // بيانات ناقصة (رقم إيصال/وقت/تاريخ مش معروف)
+  String category = ''; // تصنيف المشكلة (فاضي = تمام)
 }
 
 String pcNormDigits(String s) {
@@ -10600,38 +10603,61 @@ PcReceipt? _pcParseCell(List<PcLine> cell) {
   if (cardM != null) {
     r.card = '${cardM.group(1)}******${cardM.group(2)}';
   }
-  // المبلغ: سطر AMOUNT أولًا، بعده سطر فيه EGP، بعده أكبر مبلغ عشري
-  for (final t in texts) {
-    if (t.toUpperCase().contains('AMOUNT')) {
-      r.amount = _pcAmtIn(t) ?? r.amount;
-      if (r.amount != null) break;
+  // المبلغ مربوط بسطر AMOUNT أو EGP بس (النقطة ممكن تتقرأ مسافة أو
+  // فاصلة: «348 68 EGP»)، ومفيش تخمين من أكبر رقم عشري في الإيصال
+  // علشان ما يتلقطش رقم تاني ويتكتب غلط بصمت.
+  double? amtBound(String t) {
+    final m = RegExp(
+      r'(?<![\d.,])(\d{1,3}(?:,\d{3})*|\d+)\s*[.,]\s*(\d{2})(?!\d)',
+    ).firstMatch(t);
+    if (m != null) {
+      return double.tryParse('${m.group(1)!.replaceAll(',', '')}.${m.group(2)}');
     }
+    final m2 = RegExp(r'(?<![\d.,])(\d{1,6})\s+(\d{2})\s*EGP', caseSensitive: false)
+        .firstMatch(t);
+    if (m2 != null) return double.tryParse('${m2.group(1)}.${m2.group(2)}');
+    return null;
   }
-  if (r.amount == null) {
-    for (final t in texts) {
-      if (t.toUpperCase().contains('EGP')) {
-        r.amount = _pcAmtIn(t);
-        if (r.amount != null) break;
+
+  for (var i = 0; i < texts.length && r.amount == null; i++) {
+    final up2 = texts[i].toUpperCase();
+    if (up2.contains('AMOUNT') || up2.contains('EGP')) {
+      r.amount = amtBound(texts[i]);
+      if (r.amount == null && i + 1 < texts.length) {
+        r.amount = amtBound(texts[i + 1]);
       }
     }
   }
-  if (r.amount == null) {
-    double? best;
-    for (final t in texts) {
-      for (final m in _pcAmtRe.allMatches(t)) {
-        final v = double.tryParse(
-          '${m.group(1)!.replaceAll(',', '')}.${m.group(2)}',
-        );
-        if (v != null && v > 0 && (best == null || v > best)) best = v;
+  if (r.amount != null && r.amount! < 1) r.amount = null; // قيمة مش معقولة
+  // رقم الإيصال: عنوان RECEIPT # على اليمين والرقم تحته على اليمين،
+  // ورقم الباتش على الشمال في نفس الصف — فبناخد الرقم اللي تحت العنوان
+  // وفي ناحيته، مش أول رقم بعد العنوان في ترتيب السطور (ده كان بيجيب
+  // رقم الباتش نفسه في كل الإيصالات).
+  PcLine? recLabel;
+  for (final l in cell) {
+    if (l.text.toUpperCase().contains('RECEIPT')) {
+      recLabel = l;
+      break;
+    }
+  }
+  if (recLabel != null) {
+    final same = RegExp(r'RECEIPT\s*#?\s*:?\s*(\d{3,7})', caseSensitive: false)
+        .firstMatch(pcNormDigits(recLabel.text));
+    if (same != null) r.receiptNo = same.group(1)!.padLeft(6, '0');
+    if (r.receiptNo.isEmpty) {
+      PcLine? best;
+      for (final l in cell) {
+        final t = pcNormDigits(l.text).trim();
+        if (!RegExp(r'^\d{3,7}$').hasMatch(t)) continue;
+        if (l.cx < recLabel.cx) continue; // ناحية الشمال = رقم الباتش
+        if (l.cy < recLabel.cy - 2) continue;
+        if (best == null || l.cy < best.cy) best = l;
+      }
+      if (best != null) {
+        r.receiptNo = pcNormDigits(best.text).trim().padLeft(6, '0');
       }
     }
-    r.amount = best;
   }
-  final recM = RegExp(
-    r'RECEIPT\s*#?\s*:?\s*(\d{3,7})',
-    caseSensitive: false,
-  ).firstMatch(all);
-  if (recM != null) r.receiptNo = recM.group(1)!.padLeft(6, '0');
   final rrnM = RegExp(r'RRN\D{0,3}(\d{10,12})', caseSensitive: false)
       .firstMatch(all.replaceAll(' ', ''));
   if (rrnM != null) r.rrn = rrnM.group(1)!;
@@ -10666,16 +10692,50 @@ PcReceipt? _pcParseCell(List<PcLine> cell) {
   return r;
 }
 
-// ترتيب + حكم: مكرر / نفس الكارت / مش معروف / تسلسل مش في مكانه
+// ترتيب + حكم: مكرر / نفس الكارت / مش معروف / تسلسل / بيانات ناقصة.
+// كل نوع مشكلة له تصنيف ولون، وكل سطور النوع الواحد بنفس اللون.
+const pcCatDup = 'مكرر بالظبط';
+const pcCatSame = 'نفس الكارت ظهر أكتر من مرة';
+const pcCatUnknown = 'مش معروف (رقم/مبلغ)';
+const pcCatSeq = 'تسلسل/وقت مش في مكانه';
+const pcCatMissing = 'بيانات ناقصة';
+const pcCatOrder = [pcCatDup, pcCatSame, pcCatUnknown, pcCatSeq, pcCatMissing];
+
 void pcJudge(List<PcReceipt> list) {
   for (var i = 0; i < list.length; i++) {
     list[i].seq = i + 1;
   }
-  // مكرر بالظبط: نفس رقم الإيصال (أو RRN) ونفس الكارت والمبلغ
+  // قيمة رقم إيصال واحدة متكررة في سطور كتير = قراءة غلط لحاجة ثابتة
+  // (رقم الباتش مثلًا)، تتشال بدل ما تعمل مكرر وملاحظات كاذبة.
+  final noCount = <String, int>{};
+  for (final r in list) {
+    if (r.receiptNo.isNotEmpty) {
+      noCount[r.receiptNo] = (noCount[r.receiptNo] ?? 0) + 1;
+    }
+  }
+  for (final r in list) {
+    if (r.receiptNo.isNotEmpty && (noCount[r.receiptNo] ?? 0) >= 4) {
+      r.receiptNo = '';
+      r.notes.add('رقم الإيصال اتقرا غلط (قيمة واحدة متكررة) — راجع من الصورة');
+    }
+  }
+  final hwCount = <String, int>{};
+  for (final r in list) {
+    if (r.handwritten.isNotEmpty) {
+      hwCount[r.handwritten] = (hwCount[r.handwritten] ?? 0) + 1;
+    }
+  }
+  for (final r in list) {
+    if (r.handwritten.isNotEmpty && (hwCount[r.handwritten] ?? 0) >= 3) {
+      r.handwritten = '';
+    }
+  }
+  // مكرر بالظبط: نفس رقم الإيصال (أو RRN) ونفس الكارت والمبلغ، والمبلغ
+  // لازم يكون معروف — الحكم ما يتبنيش على بيانات ناقصة.
   final seen = <String, PcReceipt>{};
   for (final r in list) {
     final id = r.receiptNo.isNotEmpty ? r.receiptNo : r.rrn;
-    if (id.isEmpty || r.card.isEmpty) continue;
+    if (id.isEmpty || r.card.isEmpty || r.amount == null) continue;
     final key = '$id|${r.card}|${r.amount}';
     final prev = seen[key];
     if (prev != null) {
@@ -10700,13 +10760,17 @@ void pcJudge(List<PcReceipt> list) {
       final others = rs.where((x) => x != r && !x.dupExact).toList();
       if (others.isEmpty) continue;
       r.sameCard = true;
+      final diffAmt = r.amount != null &&
+          others.any((x) => x.amount != null && x.amount != r.amount);
+      final unkAmt = r.amount == null || others.any((x) => x.amount == null);
       r.notes.add(
         'نفس الكارت ظهر تاني في تسلسل ${others.map((x) => x.seq).join(' و')}'
-        '${others.any((x) => x.amount != r.amount) ? ' بمبلغ مختلف' : ''}',
+        '${diffAmt ? ' بمبلغ مختلف' : unkAmt ? ' — المبلغ مش معروف فمش متأكدين هو نفس العملية ولا لأ' : ''}',
       );
     }
   });
-  // مش معروف + تسلسل/وقت مش في مكانه
+  // مش معروف + تسلسل/وقت مش في مكانه (المقارنة مع اللي قبله على طول بس،
+  // ولو اللي قبله مش معروف ما فيش ملاحظة كاذبة) + بيانات ناقصة.
   int? prevNo;
   String prevTime = '';
   for (final r in list) {
@@ -10721,15 +10785,13 @@ void pcJudge(List<PcReceipt> list) {
       );
     }
     final no = int.tryParse(r.receiptNo);
-    if (no != null && prevNo != null && !r.dupExact && no != prevNo + 1) {
+    if (!r.dupExact && no != null && prevNo != null && no != prevNo + 1) {
       r.seqNote = true;
       r.notes.add(
         'رقم الإيصال مش في مكانه: اللي قبله ${prevNo.toString().padLeft(6, '0')}',
       );
     }
-    if (no != null && !r.dupExact && (prevNo == null || no > prevNo)) {
-      prevNo = no;
-    }
+    prevNo = (!r.dupExact && no != null) ? no : null;
     if (!r.dupExact &&
         r.time.isNotEmpty &&
         prevTime.isNotEmpty &&
@@ -10737,14 +10799,29 @@ void pcJudge(List<PcReceipt> list) {
       r.seqNote = true;
       r.notes.add('الوقت قبل اللي قبله');
     }
-    if (r.time.isNotEmpty) prevTime = r.time;
-    r.status = r.dupExact
-        ? 'مكرر'
-        : r.unknown
-        ? 'مش معروف'
+    prevTime = r.dupExact ? '' : r.time;
+    final lacks = <String>[
+      if (r.receiptNo.isEmpty) 'رقم الإيصال',
+      if (r.time.isEmpty) 'الوقت',
+      if (r.date.isEmpty) 'التاريخ',
+    ];
+    if (lacks.isNotEmpty && !r.unknown) {
+      r.missing = true;
+      r.notes.add('بيانات ناقصة: ${lacks.join(' و')} مش معروف — راجع من الصورة');
+    }
+    // «تمام» بس لما الكارت والمبلغ متأكدين ومفيش أي مشكلة تانية
+    r.category = r.dupExact
+        ? pcCatDup
         : r.sameCard
-        ? 'نفس الكارت ظهر أكتر من مرة'
-        : 'تمام';
+        ? pcCatSame
+        : r.unknown
+        ? pcCatUnknown
+        : r.seqNote
+        ? pcCatSeq
+        : r.missing
+        ? pcCatMissing
+        : '';
+    r.status = r.category.isEmpty ? 'تمام' : r.category;
   }
 }
 
@@ -10786,8 +10863,19 @@ String _pcCol(int n) {
 Map<String, String> pcXlsxFiles(
   Map<String, List<List<PcCell>>> sheets, {
   Map<String, List<double>> widths = const {},
+  Set<String> filters = const {},
 }) {
-  const fills = ['', 'FCE4D6', 'F8CBAD', 'FFF2CC', '1F4E78'];
+  const fills = [
+    '',
+    'FCE4D6',
+    'F8CBAD',
+    'FFF2CC',
+    '1F4E78',
+    'F8696B',
+    'FFE699',
+    'D9D2E9',
+    'DDEBF7',
+  ];
   // xf: 0 عادي، وبعده لكل لون: عادي/عريض، وفلوس من غير لون/برتقالي/غامق
   final xfs = <String>['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
   int xfFor(PcCell c) {
@@ -10843,7 +10931,13 @@ Map<String, String> pcXlsxFiles(
       }
       sb.write('</row>');
     }
-    sb.write('</sheetData></worksheet>');
+    sb.write('</sheetData>');
+    // فلتر على كل عمود في شيتات البيانات (طلب أحمد)
+    if (filters.contains(e.key) && e.value.length > 1) {
+      final lastCol = _pcCol(e.value.first.length);
+      sb.write('<autoFilter ref="A1:$lastCol${e.value.length}"/>');
+    }
+    sb.write('</worksheet>');
     sheetXml.add(sb.toString());
   }
   final names = sheets.keys.toList();
@@ -10901,6 +10995,15 @@ const _pcHead = '1F4E78';
 const _pcOrange = 'FCE4D6';
 const _pcDark = 'F8CBAD';
 const _pcYellow = 'FFF2CC';
+// لون لكل نوع مشكلة، وكل سطور النوع الواحد بنفس اللون (طلب أحمد)
+const _pcCatFill = <String, String>{
+  pcCatDup: 'F8696B', // أحمر فاتح: مكرر بالظبط
+  pcCatSame: 'FFE699', // دهبي: نفس الكارت ظهر أكتر من مرة
+  pcCatUnknown: 'D9D2E9', // موف: مش معروف (رقم/مبلغ)
+  pcCatSeq: 'FFF2CC', // أصفر: تسلسل/وقت مش في مكانه
+  pcCatMissing: 'DDEBF7', // سماوي: بيانات ناقصة
+};
+const pcFilterSheets = {'الإيصالات', 'المشاكل بس', 'الكروت المكررة'};
 
 Map<String, List<List<PcCell>>> pcReceiptsSheets(
   List<PcReceipt> list, {
@@ -10920,69 +11023,80 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     h('الوقت'),
     h('رقم مكتوب بخط الإيد (مش أكيد)'),
     h('الحالة'),
+    h('تصنيف المشكلة'),
     h('ملاحظات'),
   ];
   List<PcCell> rowOf(PcReceipt r) {
-    final rowFill = r.dupExact || r.sameCard ? _pcOrange : '';
+    final fill = _pcCatFill[r.category] ?? '';
     return [
-      PcCell(r.seq, fill: rowFill),
-      PcCell(r.page, fill: rowFill),
-      PcCell(r.place, fill: rowFill),
-      PcCell(r.brand, fill: rowFill),
-      PcCell(r.card.isEmpty ? 'مش معروف' : r.card,
-          fill: r.card.isEmpty ? _pcDark : rowFill),
-      PcCell(r.amount ?? 'مش معروف',
-          fill: r.amount == null ? _pcDark : rowFill, money: r.amount != null),
-      PcCell(r.receiptNo, fill: rowFill),
-      PcCell(r.date, fill: rowFill),
-      PcCell(r.time, fill: rowFill),
-      PcCell(r.handwritten, fill: r.handwritten.isEmpty ? rowFill : _pcYellow),
-      PcCell(r.status, fill: r.unknown ? _pcDark : rowFill),
-      PcCell(r.notes.join(' — '),
-          fill: r.seqNote ? _pcYellow : rowFill),
+      PcCell(r.seq, fill: fill),
+      PcCell(r.page, fill: fill),
+      PcCell(r.place, fill: fill),
+      PcCell(r.brand, fill: fill),
+      PcCell(r.card.isEmpty ? 'مش معروف' : r.card, fill: fill),
+      PcCell(r.amount ?? 'مش معروف', fill: fill, money: r.amount != null),
+      PcCell(r.receiptNo.isEmpty ? 'مش معروف' : r.receiptNo, fill: fill),
+      PcCell(r.date.isEmpty ? 'مش معروف' : r.date, fill: fill),
+      PcCell(r.time.isEmpty ? 'مش معروف' : r.time, fill: fill),
+      PcCell(r.handwritten, fill: fill),
+      PcCell(r.status, fill: fill),
+      PcCell(r.category, fill: fill),
+      PcCell(r.notes.join(' — '), fill: fill),
     ];
   }
 
   final rows = <List<PcCell>>[header, for (final r in list) rowOf(r)];
-  // شيت «المشاكل بس» (طلب أحمد 2026-12-23): المكرر بالظبط + نفس الكارت
-  // المتكرر + المش معروف + ملاحظة التسلسل/الوقت، بنفس الأعمدة والألوان،
-  // ولو مفيش مشاكل الشيت موجود ومكتوب فيه كده. بييجي بعد «الإيصالات»
-  // علشان قارئ تقرير المكرر بين الأيام يفضل ياخد الشيت الكامل الأول.
-  bool isProblem(PcReceipt r) =>
-      r.dupExact || r.sameCard || r.unknown || r.seqNote;
-  final problemCount = list.where(isProblem).length;
+  // شيت «المشاكل بس»: مصنّف، كل نوع مشكلة في مكان لوحده (متجمع ورا
+  // بعضه) وبلونه، وعمود «تصنيف المشكلة» + فلتر على كل عمود. بييجي بعد
+  // «الإيصالات» علشان قارئ تقرير المكرر بين الأيام ياخد الشيت الكامل.
+  final problemList = [
+    for (final cat in pcCatOrder)
+      ...list.where((r) => r.category == cat),
+  ];
   final problems = <List<PcCell>>[
     header,
-    for (final r in list)
-      if (isProblem(r)) rowOf(r),
-    if (problemCount == 0) [const PcCell('مفيش مشاكل ✅')],
+    for (final r in problemList) rowOf(r),
+    if (problemList.isEmpty) [const PcCell('مفيش مشاكل ✅')],
   ];
   final total = list.fold<double>(0, (a, r) => a + (r.amount ?? 0));
   final totalNoDup = list
       .where((r) => !r.dupExact)
       .fold<double>(0, (a, r) => a + (r.amount ?? 0));
+  final unkAmt = list.where((r) => r.amount == null).length;
+  final unkAmtNoDup =
+      list.where((r) => !r.dupExact && r.amount == null).length;
   PcCell k(String s) => PcCell(s, bold: true);
   final summary = <List<PcCell>>[
     [PcCell('ملخص ملف إيصالات الدفع${date.isEmpty ? '' : ' — $date'}', bold: true)],
     [k('الملف'), PcCell(srcName)],
     [k('التاريخ'), PcCell(date)],
     [k('عدد صور الإيصالات في الملف'), PcCell(list.length)],
-    [k('إجمالي كل الصور بالمكرر'), PcCell(total, money: true)],
-    [k('إجمالي الإيصالات من غير المكرر'), PcCell(totalNoDup, money: true)],
-    [k('مكرر بالظبط'), PcCell(list.where((r) => r.dupExact).length)],
-    [k('نفس الكارت ظهر أكتر من مرة'), PcCell(list.where((r) => r.sameCard).length)],
-    [k('مش معروف (رقم/مبلغ)'), PcCell(list.where((r) => r.unknown).length)],
-    [k('عدد المشاكل في شيت «المشاكل بس»'), PcCell(problemCount)],
+    [
+      k(unkAmt > 0
+          ? 'إجمالي المبالغ المعروفة بس بالمكرر (ناقص $unkAmt مبلغ مش معروف — مش إجمالي كامل)'
+          : 'إجمالي كل الصور بالمكرر'),
+      PcCell(total, money: true),
+    ],
+    [
+      k(unkAmtNoDup > 0
+          ? 'إجمالي المبالغ المعروفة بس من غير المكرر (ناقص $unkAmtNoDup مبلغ مش معروف — مش إجمالي كامل)'
+          : 'إجمالي الإيصالات من غير المكرر'),
+      PcCell(totalNoDup, money: true),
+    ],
+    for (final cat in pcCatOrder)
+      [k(cat), PcCell(list.where((r) => r.category == cat).length)],
+    [k('تمام'), PcCell(list.where((r) => r.category.isEmpty).length)],
+    [k('عدد المشاكل في شيت «المشاكل بس»'), PcCell(problemList.length)],
     [
       k('ألوان الإكسل'),
       const PcCell(
-        'برتقالي = مكرر أو نفس الكارت ظهر أكتر من مرة — برتقالي غامق = مش معروف ومحتاج مراجعة من الصورة — أصفر في الملاحظات = تسلسل/وقت مش في مكانه أو رقم بخط الإيد مش أكيد',
+        'كل نوع مشكلة بلون وكل سطور النوع الواحد بنفس اللون: أحمر فاتح = مكرر بالظبط — دهبي = نفس الكارت ظهر أكتر من مرة — موف = مش معروف (رقم/مبلغ) — أصفر = تسلسل/وقت مش في مكانه — سماوي = بيانات ناقصة. وشيت «المشاكل بس» مصنّف: كل نوع متجمع في مكان لوحده، وفيه فلتر على كل عمود في شيتات البيانات.',
       ),
     ],
     [
       k('خط الإيد'),
       const PcCell(
-        'التسلسل ورقم التليفون المكتوبين بخط الإيد (عربي أو إنجليزي) قراءتهم أضعف من المطبوع، فاللي يتلقط يتحط ملون «مش أكيد» ومش بيتبني عليه حكم. التسلسل بيتراجع برقم الإيصال المطبوع وترتيب الصفحة.',
+        'التسلسل ورقم التليفون المكتوبين بخط الإيد (عربي أو إنجليزي) قراءتهم أضعف من المطبوع، فاللي يتلقط يتحط في عموده «مش أكيد» ومش بيتبني عليه حكم. التسلسل بيتراجع برقم الإيصال المطبوع وترتيب الصفحة.',
       ),
     ],
   ];
@@ -10990,11 +11104,141 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
 }
 
 const pcWidths = <String, List<double>>{
-  'الإيصالات': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 52],
-  'المشاكل بس': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 52],
+  'الإيصالات': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 24, 52],
+  'المشاكل بس': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 24, 52],
   'الملخص': [34, 90],
   'الكروت المكررة': [24, 14, 16, 12, 12, 10, 34, 30],
 };
+
+// ───────── قراءة الصفحة إيصال إيصال مكبّر ─────────
+// القراءة على الصفحة كلها كانت ضعيفة (المبلغ صح 28 من 78 في أول تجربة
+// موبايل): كل إيصال بيتقص من شبكة 5×3 ويتكبّر ويتقرا لوحده، واللي ناقص
+// منه بيانات يتعاد بتمريرة تانية محسّنة (رمادي + كونتراست) وتتكمل
+// البيانات الناقصة بس. لو الصفحة مش شبكة إيصالات بترجع للقراءة العادية.
+Future<List<PcLine>> _pcOcrCrop(
+  ui.Image page,
+  double x0,
+  double y0,
+  double x1,
+  double y1,
+  String tmpPath,
+  Future<List<PcLine>> Function(String path) ocr, {
+  bool enhance = false,
+}) async {
+  final sw = x1 - x0, sh = y1 - y0;
+  final scale = (1100 / sw).clamp(1.0, 4.0);
+  final rec = ui.PictureRecorder();
+  final canvas = ui.Canvas(rec);
+  canvas.scale(scale);
+  final paint = ui.Paint();
+  if (enhance) {
+    // رمادي + كونتراست أعلى للتمريرة التانية
+    const c = 1.7, t = -90.0;
+    paint.colorFilter = const ui.ColorFilter.matrix([
+      0.299 * c, 0.587 * c, 0.114 * c, 0, t,
+      0.299 * c, 0.587 * c, 0.114 * c, 0, t,
+      0.299 * c, 0.587 * c, 0.114 * c, 0, t,
+      0, 0, 0, 1, 0,
+    ]);
+  }
+  canvas.drawImageRect(
+    page,
+    ui.Rect.fromLTRB(x0, y0, x1, y1),
+    ui.Rect.fromLTWH(0, 0, sw, sh),
+    paint,
+  );
+  final img = await rec.endRecording().toImage(
+    (sw * scale).round(),
+    (sh * scale).round(),
+  );
+  final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+  img.dispose();
+  if (bd == null) return const [];
+  await File(tmpPath).writeAsBytes(bd.buffer.asUint8List(), flush: true);
+  return ocr(tmpPath);
+}
+
+void _pcMergeMissing(PcReceipt r, PcReceipt? o) {
+  if (o == null) return;
+  if (r.card.isEmpty) r.card = o.card;
+  r.amount ??= o.amount;
+  if (r.receiptNo.isEmpty) r.receiptNo = o.receiptNo;
+  if (r.date.isEmpty) r.date = o.date;
+  if (r.time.isEmpty) r.time = o.time;
+  if (r.rrn.isEmpty) r.rrn = o.rrn;
+  if (r.brand.isEmpty) r.brand = o.brand;
+  if (r.handwritten.isEmpty) r.handwritten = o.handwritten;
+}
+
+bool _pcIncomplete(PcReceipt r) =>
+    r.card.isEmpty || r.amount == null || r.receiptNo.isEmpty;
+
+Future<List<PcReceipt>> pcReadPage(
+  List<int> bytes,
+  int pageNo,
+  String tmpPath,
+  Future<List<PcLine>> Function(String path) ocr, {
+  void Function(String)? onProgress,
+}) async {
+  await File(tmpPath).writeAsBytes(bytes, flush: true);
+  final full = await ocr(tmpPath);
+  final anchors =
+      full.where((l) => _pcCardRe.hasMatch(pcNormDigits(l.text))).length;
+  if (anchors < 6) return pcExtractPage(full, pageNo); // مش شبكة 5×3
+  ui.Image page;
+  try {
+    final codec = await ui.instantiateImageCodec(
+      Uint8List.fromList(bytes),
+    );
+    page = (await codec.getNextFrame()).image;
+  } catch (_) {
+    return pcExtractPage(full, pageNo);
+  }
+  final w = page.width.toDouble(), h = page.height.toDouble();
+  // شبكة الإيصالات تحت شريط العنوان: 3 صفوف × 5 أعمدة، بقص أوسع سنة
+  // من الخلية علشان الإيصال المائل ما يتقصش منه حاجة.
+  const rowBounds = [0.135, 0.43, 0.715, 1.0];
+  final out = <PcReceipt>[];
+  for (var row = 0; row < 3; row++) {
+    for (var col = 0; col < 5; col++) {
+      final x0 = (w * col / 5 - w * 0.012).clamp(0.0, w);
+      final x1 = (w * (col + 1) / 5 + w * 0.012).clamp(0.0, w);
+      final y0 = (h * rowBounds[row] - h * 0.008).clamp(0.0, h);
+      final y1 = (h * rowBounds[row + 1] + h * 0.008).clamp(0.0, h);
+      onProgress?.call('صفحة $pageNo — إيصال ${row * 5 + col + 1} من 15…');
+      List<PcLine> lines;
+      try {
+        lines = await _pcOcrCrop(page, x0, y0, x1, y1, tmpPath, ocr);
+      } catch (_) {
+        continue;
+      }
+      final rec = _pcParseCell(lines);
+      if (rec == null) continue; // مكان فاضي
+      if (_pcIncomplete(rec)) {
+        try {
+          final lines2 = await _pcOcrCrop(
+            page,
+            x0,
+            y0,
+            x1,
+            y1,
+            tmpPath,
+            ocr,
+            enhance: true,
+          );
+          _pcMergeMissing(rec, _pcParseCell(lines2));
+        } catch (_) {}
+      }
+      rec.page = pageNo;
+      rec.place = 'صف ${row + 1} - عمود ${col + 1}';
+      out.add(rec);
+    }
+  }
+  page.dispose();
+  // لو القص طلّع أقل بكتير من قراءة الصفحة كلها، القراءة العادية أأمن
+  if (out.length < anchors * 0.6) return pcExtractPage(full, pageNo);
+  return out;
+}
 
 // ───────── تقرير الكروت المكررة بين ملفات إكسل (أيام مختلفة) ─────────
 class PcCardRow {
@@ -11172,56 +11416,40 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   final name = baseName(path);
   final rec = TextRecognizer(script: TextRecognitionScript.latin);
   final all = <PcReceipt>[];
+  _ensureMTmp();
+  final tmp = '$mTmpDir/pc_page.png';
+  Future<List<PcLine>> ocr(String p) async {
+    final res = await _ocr(rec, p);
+    return [
+      for (final l in toLines(res))
+        PcLine(
+          l.text,
+          (l.left + l.right) / 2,
+          l.cy,
+          l.left,
+          l.right,
+          l.top,
+          l.bottom,
+        ),
+    ];
+  }
+
   try {
     if (name.toLowerCase().endsWith('.pdf')) {
       final bytes = await File(path).readAsBytes();
       var page = 0;
-      await for (final pg in Printing.raster(bytes, dpi: 200)) {
+      await for (final pg in Printing.raster(bytes, dpi: 300)) {
         page++;
         onProgress?.call('بقرا صفحة $page من $name…');
         final png = await pg.toPng();
-        _ensureMTmp();
-        final tmp = '$mTmpDir/pc_page.png';
-        await File(tmp).writeAsBytes(png);
-        final res = await _ocr(rec, tmp);
         all.addAll(
-          pcExtractPage(
-            [
-              for (final l in toLines(res))
-                PcLine(
-                  l.text,
-                  (l.left + l.right) / 2,
-                  l.cy,
-                  l.left,
-                  l.right,
-                  l.top,
-                  l.bottom,
-                ),
-            ],
-            page,
-          ),
+          await pcReadPage(png, page, tmp, ocr, onProgress: onProgress),
         );
       }
     } else {
       onProgress?.call('بقرا $name…');
-      final res = await _ocr(rec, path);
-      all.addAll(
-        pcExtractPage(
-          [
-            for (final l in toLines(res))
-              PcLine(
-                l.text,
-                (l.left + l.right) / 2,
-                l.cy,
-                l.left,
-                l.right,
-                l.top,
-                l.bottom,
-              ),
-          ],
-          1,
-        ),
-      );
+      final bytes = await File(path).readAsBytes();
+      all.addAll(await pcReadPage(bytes, 1, tmp, ocr, onProgress: onProgress));
     }
   } finally {
     await rec.close();
@@ -11231,7 +11459,13 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   final f = File(out);
   f.parent.createSync(recursive: true);
   f.writeAsBytesSync(
-    _pcZip(pcXlsxFiles(pcReceiptsSheets(all, srcName: name), widths: pcWidths)),
+    _pcZip(
+      pcXlsxFiles(
+        pcReceiptsSheets(all, srcName: name),
+        widths: pcWidths,
+        filters: pcFilterSheets,
+      ),
+    ),
   );
   return (out, all);
 }
@@ -11316,7 +11550,7 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
       final out = '$outputDir/الكروت المكررة بين الأيام.xlsx';
       final f = File(out);
       f.parent.createSync(recursive: true);
-      f.writeAsBytesSync(_pcZip(pcXlsxFiles(sheets, widths: pcWidths)));
+      f.writeAsBytesSync(_pcZip(pcXlsxFiles(sheets, widths: pcWidths, filters: pcFilterSheets)));
       made.add((
         'الكروت المكررة بين الأيام.xlsx — '
             '${sheets['الملخص']![2][1].v} كارت ظهر في أكتر من يوم',
