@@ -10908,25 +10908,23 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
 }) {
   final date = pcMajorityDate(list);
   PcCell h(String s) => PcCell(s, fill: _pcHead, bold: true);
-  final rows = <List<PcCell>>[
-    [
-      h('التسلسل (ترتيب الصفحة)'),
-      h('الصفحة'),
-      h('المكان في الصفحة'),
-      h('نوع الكارت'),
-      h('رقم الكارت زي ما هو مكتوب'),
-      h('المبلغ'),
-      h('رقم الإيصال RECEIPT #'),
-      h('التاريخ'),
-      h('الوقت'),
-      h('رقم مكتوب بخط الإيد (مش أكيد)'),
-      h('الحالة'),
-      h('ملاحظات'),
-    ],
+  final header = <PcCell>[
+    h('التسلسل (ترتيب الصفحة)'),
+    h('الصفحة'),
+    h('المكان في الصفحة'),
+    h('نوع الكارت'),
+    h('رقم الكارت زي ما هو مكتوب'),
+    h('المبلغ'),
+    h('رقم الإيصال RECEIPT #'),
+    h('التاريخ'),
+    h('الوقت'),
+    h('رقم مكتوب بخط الإيد (مش أكيد)'),
+    h('الحالة'),
+    h('ملاحظات'),
   ];
-  for (final r in list) {
+  List<PcCell> rowOf(PcReceipt r) {
     final rowFill = r.dupExact || r.sameCard ? _pcOrange : '';
-    rows.add([
+    return [
       PcCell(r.seq, fill: rowFill),
       PcCell(r.page, fill: rowFill),
       PcCell(r.place, fill: rowFill),
@@ -10942,8 +10940,23 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
       PcCell(r.status, fill: r.unknown ? _pcDark : rowFill),
       PcCell(r.notes.join(' — '),
           fill: r.seqNote ? _pcYellow : rowFill),
-    ]);
+    ];
   }
+
+  final rows = <List<PcCell>>[header, for (final r in list) rowOf(r)];
+  // شيت «المشاكل بس» (طلب أحمد 2026-12-23): المكرر بالظبط + نفس الكارت
+  // المتكرر + المش معروف + ملاحظة التسلسل/الوقت، بنفس الأعمدة والألوان،
+  // ولو مفيش مشاكل الشيت موجود ومكتوب فيه كده. بييجي بعد «الإيصالات»
+  // علشان قارئ تقرير المكرر بين الأيام يفضل ياخد الشيت الكامل الأول.
+  bool isProblem(PcReceipt r) =>
+      r.dupExact || r.sameCard || r.unknown || r.seqNote;
+  final problemCount = list.where(isProblem).length;
+  final problems = <List<PcCell>>[
+    header,
+    for (final r in list)
+      if (isProblem(r)) rowOf(r),
+    if (problemCount == 0) [const PcCell('مفيش مشاكل ✅')],
+  ];
   final total = list.fold<double>(0, (a, r) => a + (r.amount ?? 0));
   final totalNoDup = list
       .where((r) => !r.dupExact)
@@ -10959,6 +10972,7 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     [k('مكرر بالظبط'), PcCell(list.where((r) => r.dupExact).length)],
     [k('نفس الكارت ظهر أكتر من مرة'), PcCell(list.where((r) => r.sameCard).length)],
     [k('مش معروف (رقم/مبلغ)'), PcCell(list.where((r) => r.unknown).length)],
+    [k('عدد المشاكل في شيت «المشاكل بس»'), PcCell(problemCount)],
     [
       k('ألوان الإكسل'),
       const PcCell(
@@ -10972,11 +10986,12 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
       ),
     ],
   ];
-  return {'الإيصالات': rows, 'الملخص': summary};
+  return {'الإيصالات': rows, 'المشاكل بس': problems, 'الملخص': summary};
 }
 
 const pcWidths = <String, List<double>>{
   'الإيصالات': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 52],
+  'المشاكل بس': [10, 8, 16, 12, 24, 12, 16, 12, 9, 20, 24, 52],
   'الملخص': [34, 90],
   'الكروت المكررة': [24, 14, 16, 12, 12, 10, 34, 30],
 };
