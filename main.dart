@@ -10862,6 +10862,9 @@ class PcLine {
 class PcReceipt {
   int seq = 0; // ترتيب الصفحة (صف صف)
   int page = 1;
+  int gridRow = -1; // صف الشبكة (0 = أول صف)
+  int gridCol = -1; // عمود الشبكة (0 = أقصى الشمال)
+  String layout = ''; // اتجاه ترتيب الإيصالات في الصفحة (بيتكشف تلقائيًا)
   String place = ''; // صف N - عمود M
   String brand = '';
   String card = ''; // زي ما هو مطبوع: 507803******8438
@@ -11058,8 +11061,9 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
     final rec = _pcParseCell(cell);
     if (rec == null) continue;
     rec.page = pageNo;
-    rec.place =
-        'صف ${int.parse(parts[0]) + 1} - عمود ${int.parse(parts[1]) + 1}';
+    rec.gridRow = int.parse(parts[0]);
+    rec.gridCol = int.parse(parts[1]);
+    rec.place = 'صف ${rec.gridRow + 1} - عمود ${rec.gridCol + 1}';
     out.add(rec);
   }
   return out;
@@ -11208,7 +11212,106 @@ const pcCatSeq = 'تسلسل/وقت مش في مكانه';
 const pcCatMissing = 'بيانات ناقصة';
 const pcCatOrder = [pcCatDup, pcCatSame, pcCatUnknown, pcCatSeq, pcCatMissing];
 
+// ترتيب الإيصالات حسب طريقة لزقها في الصفحة: في ناس بتبدأ من الشمال
+// وناس بتبدأ من اليمين (ملف 19/12 كان البداية من اليمين، فالفحص اللي
+// افترض الشمال علّم 69 إيصال «تسلسل مش في مكانه» والملف صح). الاتجاه
+// بيتكشف لكل صفحة لوحده من أرقام الإيصالات المطبوعة والوقت: بنجرّب
+// الأربع طرق (صف صف من الشمال/اليمين، عمود عمود من الشمال/اليمين)
+// والطريقة اللي أرقامها ماشية +1 ورا بعضها والوقت بيزيد هي الصح.
+// لو الدليل ضعيف أو متعادل يفضل الترتيب الأصلي زي ما هو من غير تخمين.
+void _pcOrderByLayout(List<PcReceipt> list) {
+  if (list.length < 3) return;
+  final pages = <int, List<PcReceipt>>{};
+  for (final r in list) {
+    pages.putIfAbsent(r.page, () => []).add(r);
+  }
+  int scoreOf(List<PcReceipt> rs) {
+    var s = 0;
+    for (var i = 1; i < rs.length; i++) {
+      final a = int.tryParse(rs[i - 1].receiptNo);
+      final b = int.tryParse(rs[i].receiptNo);
+      if (a != null && b != null) {
+        if (b == a + 1) {
+          s += 3;
+        } else if (b == a - 1) {
+          s -= 3;
+        }
+      }
+      final ta = rs[i - 1].time, tb = rs[i].time;
+      if (ta.isNotEmpty && tb.isNotEmpty && ta != tb) {
+        s += tb.compareTo(ta) > 0 ? 1 : -1;
+      }
+    }
+    return s;
+  }
+
+  final ordered = <PcReceipt>[];
+  pages.forEach((page, rs) {
+    // ترتيب ثابت: مكان الشبكة أولًا، والترتيب الأصلي يكسر التعادل
+    List<PcReceipt> sortedBy(int Function(PcReceipt, PcReceipt) cmp) {
+      final idx = {for (var i = 0; i < rs.length; i++) rs[i]: i};
+      return [...rs]..sort((a, b) {
+        final c = cmp(a, b);
+        return c != 0 ? c : idx[a]!.compareTo(idx[b]!);
+      });
+    }
+
+    final cands = <(String, List<PcReceipt>)>[
+      (
+        'البداية من الشمال (صف صف)',
+        sortedBy(
+          (a, b) => a.gridRow != b.gridRow
+              ? a.gridRow - b.gridRow
+              : a.gridCol - b.gridCol,
+        ),
+      ),
+      (
+        'البداية من اليمين (صف صف)',
+        sortedBy(
+          (a, b) => a.gridRow != b.gridRow
+              ? a.gridRow - b.gridRow
+              : b.gridCol - a.gridCol,
+        ),
+      ),
+      (
+        'البداية من الشمال (عمود عمود)',
+        sortedBy(
+          (a, b) => a.gridCol != b.gridCol
+              ? a.gridCol - b.gridCol
+              : a.gridRow - b.gridRow,
+        ),
+      ),
+      (
+        'البداية من اليمين (عمود عمود)',
+        sortedBy(
+          (a, b) => a.gridCol != b.gridCol
+              ? b.gridCol - a.gridCol
+              : a.gridRow - b.gridRow,
+        ),
+      ),
+    ];
+    final scores = [for (final c in cands) scoreOf(c.$2)];
+    var best = 0;
+    for (var i = 1; i < cands.length; i++) {
+      if (scores[i] > scores[best]) best = i;
+    }
+    final second = ([...scores]..sort()).reversed.elementAt(1);
+    // دليل قوي وواضح بس: غير كده الترتيب الأصلي (صف صف من الشمال)
+    final chosen = (scores[best] >= 9 && scores[best] - second >= 8)
+        ? cands[best]
+        : cands[0];
+    for (final r in chosen.$2) {
+      r.layout = chosen.$1;
+    }
+    ordered.addAll(chosen.$2);
+  });
+  list
+    ..clear()
+    ..addAll(ordered);
+}
+
 void pcJudge(List<PcReceipt> list) {
+  _pcOrderByLayout(list);
   for (var i = 0; i < list.length; i++) {
     list[i].seq = i + 1;
   }
@@ -11739,6 +11842,22 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
         PcCell('$unkAmt مبلغ — الإجمالي ناقصهم ومش كامل'),
       ],
     [k('عدد الإيصالات'), PcCell(list.length)],
+    if (list.any((r) => r.layout.isNotEmpty))
+      [
+        k('اتجاه ترتيب الإيصالات'),
+        PcCell(() {
+          final byPage = <int, String>{};
+          for (final r in list) {
+            if (r.layout.isNotEmpty) byPage[r.page] = r.layout;
+          }
+          final vals = byPage.values.toSet();
+          return vals.length == 1
+              ? vals.first
+              : byPage.entries
+                    .map((e) => 'صفحة ${e.key}: ${e.value}')
+                    .join(' — ');
+        }()),
+      ],
     [k('✅ تمام'), PcCell(okN)],
     [k('⚠️ مشاكل (شيت «المشاكل بس»)'), PcCell(problemList.length)],
     for (final cat in pcCatOrder)
@@ -12025,6 +12144,8 @@ Future<List<PcReceipt>> pcReadPage(
       }
       final rec = _pcVoteMerge(passes);
       rec.page = pageNo;
+      rec.gridRow = row;
+      rec.gridCol = col;
       rec.place = 'صف ${row + 1} - عمود ${col + 1}';
       out.add(rec);
     }
