@@ -21534,69 +21534,95 @@ Widget _statCard(
   ),
 );
 
-// فلتر مضغوط (شيبس صغيرة على نفس سطر "عرض"). شيب المراجعة رمادي لو مفيش مراجعة
+// فلتر مضغوط: شيبس صغيرة في صف واحد من غير كلمة «عرض»
+// (طلب أحمد 2026-12-24). الترتيب: الكل، سيستم (لو موجود)، مراجعة، السلة.
+// شيب المراجعة رمادي لو مفيش مراجعة.
 Widget _filterRowCompact(
   BuildContext context,
   bool reviewOnly,
   int all,
   int review,
   void Function(bool) onPick, {
+  int? system,
+  bool systemSelected = false,
+  void Function(bool)? onSystem,
   int? trash,
   bool trashSelected = false,
   void Function(bool)? onTrash,
 }) {
   const tight = VisualDensity(horizontal: -3, vertical: -3);
   const fs = TextStyle(fontSize: kFsSm);
+  // كل شيب في Flexible مع تصغير بسيط عند الحاجة عشان الصف يفضل واحد
+  // على عرض الموبايل من غير ما ينزل سطر تاني.
+  Widget chip(Widget c) => Flexible(
+    child: FittedBox(fit: BoxFit.scaleDown, child: c),
+  );
   return Row(
     children: [
-      const Icon(Icons.filter_list_rounded, size: 16),
-      const SizedBox(width: 6),
-      const Text(
-        'عرض',
-        style: TextStyle(fontWeight: FontWeight.bold, fontSize: kFsSm),
-      ),
-      const SizedBox(width: 8),
-      ChoiceChip(
-        label: Text('الكل ($all)', style: fs),
-        visualDensity: tight,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        selected: !reviewOnly && !trashSelected,
-        onSelected: (_) => onPick(false),
-      ),
-      const SizedBox(width: 6),
-      ChoiceChip(
-        // المعطلة (مفيش مراجعة) باهتة ومش عريضة عشان ما تبانش شغالة
-        label: Text(
-          'مراجعة ($review)',
-          style: review == 0
-              ? TextStyle(
-                  fontSize: kFsSm,
-                  color: Theme.of(context).colorScheme.onSurface.withAlpha(90),
-                  fontWeight: FontWeight.w400,
-                )
-              : fs,
+      chip(
+        ChoiceChip(
+          label: Text('الكل ($all)', style: fs),
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+          visualDensity: tight,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          selected: !reviewOnly && !trashSelected,
+          onSelected: (_) => onPick(false),
         ),
-        visualDensity: tight,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        selected: reviewOnly && !trashSelected,
-        onSelected: review == 0 ? null : (_) => onPick(true),
+      ),
+      if (system != null) ...[
+        const SizedBox(width: 6),
+        chip(
+          ChoiceChip(
+            label: Text('سيستم ($system)', style: fs),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+            visualDensity: tight,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            selected: systemSelected,
+            onSelected: onSystem,
+          ),
+        ),
+      ],
+      const SizedBox(width: 6),
+      chip(
+        ChoiceChip(
+          // المعطلة (مفيش مراجعة) باهتة ومش عريضة عشان ما تبانش شغالة
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+          label: Text(
+            'مراجعة ($review)',
+            style: review == 0
+                ? TextStyle(
+                    fontSize: kFsSm,
+                    color: Theme.of(context).colorScheme.onSurface
+                        .withAlpha(90),
+                    fontWeight: FontWeight.w400,
+                  )
+                : fs,
+          ),
+          visualDensity: tight,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          selected: reviewOnly && !trashSelected,
+          onSelected: review == 0 ? null : (_) => onPick(true),
+        ),
       ),
       // السلة جنب «مراجعة» بالظبط (طلب أحمد)، ظاهرة على طول بعدد المحذوف.
       if (trash != null) ...[
         const SizedBox(width: 6),
-        ChoiceChip(
-          avatar: Icon(
-            Icons.delete_outline,
-            size: 15,
-            color: trashSelected
-                ? Theme.of(context).colorScheme.onPrimary
-                : Theme.of(context).colorScheme.onSurface,
+        chip(
+          ChoiceChip(
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+            avatar: Icon(
+              Icons.delete_outline,
+              size: 15,
+              color: trashSelected
+                  ? Theme.of(context).colorScheme.onPrimary
+                  : Theme.of(context).colorScheme.onSurface,
+            ),
+            label: Text('السلة ($trash)', style: fs),
+            visualDensity: tight,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            selected: trashSelected,
+            onSelected: onTrash,
           ),
-          label: Text('السلة ($trash)', style: fs),
-          visualDensity: tight,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          selected: trashSelected,
-          onSelected: onTrash,
         ),
       ],
     ],
@@ -27661,58 +27687,40 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           // سطر العرض ظاهر على طول عشان «السلة» جنب «مراجعة» ما تختفيش
           // حتى لو لسه مفيش عناصر.
           const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _filterRowCompact(
-                context,
-                sysOnlyEff ? _sysReviewOnly : reviewOnlyEff,
-                sysOnlyEff ? sysReads.length : processedItems.length,
-                sysOnlyEff ? sysReads.where(_sysAttention).length : reviewCount,
-                (v) => setState(() {
-                  if (sysOnlyEff) {
-                    _sysReviewOnly = v;
-                  } else {
-                    reviewOnly = v;
-                    sysOnly = false;
-                  }
-                  trashOnly = false;
-                }),
-                trash: trashCount,
-                trashSelected: trashOnlyEff,
-                onTrash: (v) => setState(() {
-                  trashOnly = v;
-                  if (v) {
-                    reviewOnly = false;
-                    sysOnly = false;
-                  }
-                }),
-              ),
-              if (sysReads.isNotEmpty)
-                ChoiceChip(
-                  label: Text(
-                    'سيستم (${sysReads.length})',
-                    style: const TextStyle(fontSize: kFsSm),
-                  ),
-                  visualDensity: const VisualDensity(
-                    horizontal: -3,
-                    vertical: -3,
-                  ),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  selected: sysOnlyEff,
-                  onSelected: (v) => setState(() {
-                    sysOnly = v;
-                    if (v) {
-                      reviewOnly = false;
-                      trashOnly = false;
-                    } else {
-                      _sysReviewOnly = false;
-                    }
-                  }),
-                ),
-            ],
+          _filterRowCompact(
+            context,
+            sysOnlyEff ? _sysReviewOnly : reviewOnlyEff,
+            sysOnlyEff ? sysReads.length : processedItems.length,
+            sysOnlyEff ? sysReads.where(_sysAttention).length : reviewCount,
+            (v) => setState(() {
+              if (sysOnlyEff) {
+                _sysReviewOnly = v;
+              } else {
+                reviewOnly = v;
+                sysOnly = false;
+              }
+              trashOnly = false;
+            }),
+            system: sysReads.isNotEmpty ? sysReads.length : null,
+            systemSelected: sysOnlyEff,
+            onSystem: (v) => setState(() {
+              sysOnly = v;
+              if (v) {
+                reviewOnly = false;
+                trashOnly = false;
+              } else {
+                _sysReviewOnly = false;
+              }
+            }),
+            trash: trashCount,
+            trashSelected: trashOnlyEff,
+            onTrash: (v) => setState(() {
+              trashOnly = v;
+              if (v) {
+                reviewOnly = false;
+                sysOnly = false;
+              }
+            }),
           ),
           if (processedItems.isNotEmpty ||
               sysReads.isNotEmpty ||
