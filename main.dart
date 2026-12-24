@@ -4780,8 +4780,8 @@ Widget _outputCard(
           unset
               ? _l(
                   context,
-                  'مش محدد — لما تدوس نقل أو نسخ هيسألك تختار المكان.',
-                  'Not set — Move/Copy will ask you to pick a place.',
+                  'مش محدد — لما تدوس نسخ هيسألك تختار المكان.',
+                  'Not set — Copy will ask you to pick a place.',
                 )
               : outPath,
           textDirection: TextDirection.ltr,
@@ -5236,8 +5236,9 @@ Widget _statusBox(
   ),
 );
 
-// ───────── نقل/نسخ ملفات لفولدر بيختاره المستخدم من متصفح ملفات التليفون ─────────
-// بيرجّع خريطة (المسار القديم ← الجديد) للملفات اللي اتنقلت/اتنسخت، أو null لو اتلغى
+// ───────── نسخ ملفات لمسار محدد في الإعدادات أو فولدر بيختاره المستخدم ─────────
+// نسخ بس (طلب أحمد 2026-12-24): الأصل يفضل مكانه دايمًا في التقفيل وملفات الدفع.
+// بيرجّع خريطة (المسار القديم ← الجديد) للملفات اللي اتنسخت، أو null لو اتلغى
 // مسار فولدرات النهارده: سنة/شهر/يوم (مثلاً 2026/12/21.12)
 String _todayFolderName() {
   final n = DateTime.now();
@@ -5251,45 +5252,35 @@ class _PresetDirReady implements Exception {
 Future<Map<String, String>?> transferFilesViaPicker(
   BuildContext context,
   List<String> paths, {
-  String? forceMode,
-  bool allowMove = true,
   String? presetDir,
 }) async {
   final existing = paths.where((p) => File(p).existsSync()).toList();
   if (existing.isEmpty) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('مفيش ملفات جاهزة للنقل.')));
+        .showSnackBar(const SnackBar(content: Text('مفيش ملفات جاهزة للنسخ.')));
     return null;
   }
-  final mode =
-      forceMode ??
-      await showDialog<String>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('نقل الملفات'),
-          content: Text(
-            presetDir != null && presetDir.isNotEmpty
-                ? '${existing.length} ملف هيروحوا لمسار النقل والنسخ المحدد في الإعدادات:\n$presetDir\nوهيتعمل فيه فولدرات السنة والشهر واليوم (${_todayFolderName()}) والملفات تتحط جواها. لو الفولدرات موجودة هيضيف فيها.'
-                      '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}'
-                : '${existing.length} ملف. اختار مكان من التليفون، وهيتعمل فيه فولدرات السنة والشهر واليوم (${_todayFolderName()}) والملفات تتحط جواها. لو الفولدرات موجودة هيضيف فيها.'
-                      '${allowMove ? '' : '\n\nالنقل هيتفعل لما العد يخلص. دلوقتي النسخ بس.'}',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('إلغاء'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(c, 'copy'),
-              child: const Text('نسخ'),
-            ),
-            FilledButton(
-              onPressed: allowMove ? () => Navigator.pop(c, 'move') : null,
-              child: const Text('نقل'),
-            ),
-          ],
+  final mode = await showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('نسخ الملفات'),
+      content: Text(
+        presetDir != null && presetDir.isNotEmpty
+            ? '${existing.length} ملف هيتنسخوا لمسار النسخ المحدد في الإعدادات:\n$presetDir\nوهيتعمل فيه فولدرات السنة والشهر واليوم (${_todayFolderName()}) والملفات تتحط جواها. لو الفولدرات موجودة هيضيف فيها. الأصل هيفضل مكانه.'
+            : '${existing.length} ملف هيتنسخوا. اختار مكان من التليفون، وهيتعمل فيه فولدرات السنة والشهر واليوم (${_todayFolderName()}) والملفات تتحط جواها. لو الفولدرات موجودة هيضيف فيها. الأصل هيفضل مكانه.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('إلغاء'),
         ),
-      );
+        FilledButton(
+          onPressed: () => Navigator.pop(c, 'copy'),
+          child: const Text('نسخ'),
+        ),
+      ],
+    ),
+  );
   if (mode == null) return null;
   try {
     if (!await Permission.manageExternalStorage.isGranted) {
@@ -5310,7 +5301,7 @@ Future<Map<String, String>?> transferFilesViaPicker(
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'مش قادر أكتب في مسار النقل والنسخ المحدد: $presetDir — اختار مكان تاني.',
+              'مش قادر أكتب في مسار النسخ المحدد: $presetDir — اختار مكان تاني.',
             ),
           ),
         );
@@ -5384,10 +5375,14 @@ Future<Map<String, String>?> transferFilesViaPicker(
       }
       if (dst.path == p) continue;
       await File(p).copy(dst.path);
-      if (mode == 'move') {
+      // تأكيد النسخ قبل ما يتحسب ناجح: النسخة موجودة وبنفس حجم الأصل،
+      // والأصل نفسه ما بيتمسحش أبدًا (نسخ بس).
+      if (!dst.existsSync() || dst.lengthSync() != File(p).lengthSync()) {
         try {
-          File(p).deleteSync();
+          if (dst.existsSync()) dst.deleteSync();
         } catch (_) {}
+        failed++;
+        continue;
       }
       done[p] = dst.path;
     } catch (_) {
@@ -5398,7 +5393,7 @@ Future<Map<String, String>?> transferFilesViaPicker(
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          '${mode == 'move' ? 'اتنقل' : 'اتنسخ'} ${done.length} ملف لفولدر $folderName${failed > 0 ? ' • فشل $failed' : ''}',
+          'اتنسخ ${done.length} ملف لفولدر $folderName${failed > 0 ? ' • فشل $failed' : ''}',
         ),
       ),
     );
@@ -14449,8 +14444,9 @@ void saveOutDir(String? f) {
   _writeCfg(m);
 }
 
-// مسار النقل والنسخ المحدد في الإعدادات: التقفيل مسار وملفات الدفع مسار مختلف.
-// null = مش محدد، وساعتها النقل/النسخ يسأل عن المكان كل مرة زي ما كان.
+// مسار النسخ المحدد في الإعدادات: التقفيل مسار وملفات الدفع مسار مختلف.
+// null = مش محدد، وساعتها النسخ يسأل عن المكان كل مرة زي ما كان.
+// مفاتيح الحفظ زي ما هي عشان المسارات المحفوظة ما تضيعش.
 String? loadTransferDir(bool payment) =>
     _readCfg()[payment ? 'transferPay' : 'transferClosing'] as String?;
 
@@ -24266,26 +24262,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() => customDir = null);
   }
 
-  // نقل ملفات التقفيل (الإكسيل والـ PDF) لفولدر أختاره من التليفون
+  // نسخ ملفات التقفيل (الإكسيل والـ PDF) لمسار النسخ المحدد.
+  // نسخ بس: الأصل ومساراته يفضلوا زي ما هم.
   Future<void> transferOutputs() async {
     final paths = <String>[
       if (latestOutput('.xlsx') != null) latestOutput('.xlsx')!,
       if (latestOutput('.pdf') != null) latestOutput('.pdf')!,
       ...extraPdfPaths,
     ];
-    final moved = await transferFilesViaPicker(
+    await transferFilesViaPicker(
       context,
       paths.toSet().toList(),
       presetDir: transferClosingDir,
     );
-    if (moved == null || !mounted) return;
-    setState(() {
-      if (moved[standardXlsxPath] != null)
-        standardXlsxPath = moved[standardXlsxPath];
-      if (moved[generatedPdfPath] != null)
-        generatedPdfPath = moved[generatedPdfPath];
-      extraPdfPaths = extraPdfPaths.map((p) => moved[p] ?? p).toList();
-    });
   }
 
   // ملخص العد (زي رسالة "اكتمل العد" في إيصالات الدفع): صور، اتسمّى، إجمالي
@@ -27797,8 +27786,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 primary: true,
               ),
               _quickBtnBig(
-                Icons.drive_file_move_outlined,
-                _l(context, 'نقل', 'Move'),
+                Icons.folder_copy_outlined,
+                _l(context, 'نسخ', 'Copy'),
                 busy ? null : transferOutputs,
                 primary: true,
               ),
@@ -27883,8 +27872,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   _outputCard(
                     context,
                     busy: busy,
-                    titleAr: 'مسار نقل ونسخ التقفيل',
-                    titleEn: 'Closing move/copy path',
+                    titleAr: 'مسار نسخ التقفيل',
+                    titleEn: 'Closing copy path',
                     outPath: transferClosingDir ?? '',
                     outIsDefault: false,
                     unset: transferClosingDir == null,
@@ -35949,7 +35938,7 @@ class _MachinesPageState extends State<MachinesPage>
     );
   }
 
-  // مسار الملف الفعلي للنقل: الملف المسمّى لو موجود، وإلا الأصلي (ملفات فيها مشكلة وما اتسمّتش)
+  // مسار الملف الفعلي للنسخ: الملف المسمّى لو موجود، وإلا الأصلي (ملفات فيها مشكلة وما اتسمّتش)
   String? _transferPathOf(MResult r) {
     final op = r.openPath;
     if (op != null && File(op).existsSync()) return op;
@@ -35957,33 +35946,20 @@ class _MachinesPageState extends State<MachinesPage>
     return null;
   }
 
-  // نقل كل ملفات الدفع (حتى اللي فيها مشكلة أو لسه متسمّتش) ما عدا المستبعد، لفولدر بتاريخ اليوم
+  // نسخ كل ملفات الدفع (حتى اللي فيها مشكلة أو لسه متسمّتش) ما عدا المستبعد،
+  // لمسار النسخ المحدد في فولدر بتاريخ اليوم. نسخ بس: الأصل ومساراته زي ما هم.
   Future<void> transferGood() async {
-    final items = <MResult, String>{};
+    final paths = <String>{};
     for (final r in results) {
       if (r.excluded) continue;
       final p = _transferPathOf(r);
-      if (p != null) items[r] = p;
+      if (p != null) paths.add(p);
     }
-    // النسخ متاح بعد التسمية (حتى لو العد شغال)، والنقل بس بعد ما العد يخلص
-    final countDone = !busy && !results.any((r) => !r.excluded && r.pending);
-    final moved = await transferFilesViaPicker(
+    await transferFilesViaPicker(
       context,
-      items.values.toSet().toList(),
-      allowMove: countDone,
+      paths.toList(),
       presetDir: transferPayDir,
     );
-    if (moved == null || moved.isEmpty || !mounted) return;
-    items.forEach((r, p) {
-      final np = moved[p];
-      if (np == null) return;
-      if (File(p).existsSync())
-        return; // نسخ: الأصل لسه موجود فالمسارات ما تتغيرش
-      if (r.srcPath == p) r.srcPath = np;
-      r.openPath = np;
-    });
-    saveMState(results);
-    setState(() {});
   }
 
   // ───── المشاركة: كل الملفات مرة واحدة، أو ملف ملف ─────
@@ -36015,7 +35991,7 @@ class _MachinesPageState extends State<MachinesPage>
     await Share.shareXFiles(files, text: 'إيصالات الدفع (${files.length} ملف)');
   }
 
-  // حذف ملف دفع يدويًا: يروح السلة وبره العد والإرسال والنقل وفحص الكروت
+  // حذف ملف دفع يدويًا: يروح السلة وبره العد والإرسال والنسخ وفحص الكروت
   // والمراجعة، وقراره محفوظ فإعادة الفحص ما ترجّعوش. الأصلي ما يتلمسش،
   // النسخة المتسمية بس بتتمسح و«رجّعها من السلة» بترجعها.
   void _trashPay(MResult r) {
@@ -38431,8 +38407,8 @@ class _MachinesPageState extends State<MachinesPage>
               _outputCard(
                 context,
                 busy: busy,
-                titleAr: 'مسار نقل ونسخ ملفات الدفع',
-                titleEn: 'Payment move/copy path',
+                titleAr: 'مسار نسخ ملفات الدفع',
+                titleEn: 'Payment copy path',
                 outPath: transferPayDir ?? '',
                 outIsDefault: false,
                 unset: transferPayDir == null,
@@ -38487,8 +38463,8 @@ class _MachinesPageState extends State<MachinesPage>
             ),
             _quickBtnG(
               context,
-              Icons.drive_file_move_outlined,
-              _l(context, 'نقل', 'Move'),
+              Icons.folder_copy_outlined,
+              _l(context, 'نسخ', 'Copy'),
               (busy && !namingDone) || results.every((r) => r.excluded)
                   ? null
                   : transferGood,
