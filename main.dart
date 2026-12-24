@@ -5721,9 +5721,10 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
           Icons.table_view_outlined,
           ar ? 'جدول المطابقة (3 في 1)' : '3-in-1 Reconciliation',
         ),
-        CheckedPopupMenuItem<String>(
+        // زي باقي الاختيارات بالظبط (أيقونة + اسم)، وعلامة الصح في
+        // الناحية التانية في آخر السطر (طلب أحمد)
+        PopupMenuItem<String>(
           value: 'payCardsWithScan',
-          checked: payCardsWithScan,
           enabled: !busy,
           child: Row(
             children: [
@@ -5740,6 +5741,15 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
                       : 'Cards check with normal scan',
                 ),
               ),
+              const SizedBox(width: 12),
+              if (payCardsWithScan)
+                Icon(
+                  Icons.check,
+                  size: 20,
+                  color: Theme.of(context).colorScheme.primary,
+                )
+              else
+                const SizedBox(width: 20),
             ],
           ),
         ),
@@ -22003,6 +22013,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _onWipe() {
     if (!mounted) return;
+    _quickPend = <String>{};
+    _lastDirSig = '';
     setState(() {
       processedItems.clear();
       sysReads.clear();
@@ -34822,7 +34834,9 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
           terminals[b.tid]?.orderNum ?? 999,
         ),
       );
-    var sysDiffs = 0;
+    var matched = 0;
+    var surplusTotal = 0.0, deficitTotal = 0.0;
+    var surplusCnt = 0, deficitCnt = 0;
     final sysRows = <Widget>[];
     for (final s in sysList) {
       final t = s.tid != null ? terminals[s.tid] : null;
@@ -34840,14 +34854,28 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
         }
       }
       final incomplete = s.tid == null || s.amount == null;
+      // الزيادة/العجز = الباتش − السيستم (نفس إشارة التطبيق كله)
       final diff = incomplete ? 0.0 : round2(tot - s.amount!);
       final okMatch = !incomplete && diff == 0;
-      if (!okMatch) sysDiffs++;
+      if (okMatch) matched++;
+      if (!incomplete && diff > 0) {
+        surplusTotal = round2(surplusTotal + diff);
+        surplusCnt++;
+      }
+      if (!incomplete && diff < 0) {
+        deficitTotal = round2(deficitTotal - diff);
+        deficitCnt++;
+      }
       final statusTxt = incomplete
           ? '⚠️ راجع'
           : (okMatch
                 ? '✅ مطابق'
-                : '⚠️ فرق ${diff > 0 ? '+' : ''}${diff.toStringAsFixed(2)}');
+                : (diff > 0
+                      ? '↑ زيادة ${_fmtMoney(diff)} ج.م'
+                      : '↓ عجز ${_fmtMoney(-diff)} ج.م'));
+      final statusTone = incomplete
+          ? kReviewTone
+          : (okMatch ? kOk : (diff > 0 ? kSurplus : kErr));
       sysRows.add(
         InkWell(
           borderRadius: BorderRadius.circular(8),
@@ -34865,8 +34893,8 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                 Expanded(
                   child: w.Text(
                     '$nm${s.date != null ? ' (${s.date})' : ''}\n'
-                    '${s.amount != null ? '${_fmtMoney(s.amount!)} ج.م' : 'المبلغ غير مقروء'}'
-                    '${n > 1 ? ' • مجموع $n باتشات' : ''}'
+                    '${s.amount != null ? 'السيستم: ${_fmtMoney(s.amount!)} ج.م' : 'المبلغ غير مقروء'}'
+                    '${n > 0 ? '\nالباتش: ${_fmtMoney(tot)} ج.م${n > 1 ? ' (مجموع $n باتشات)' : ''}' : ''}'
                     '${s.txn != null ? '\nإيصالات إلكترونية: ${s.txn}${s.txnAll != null && s.txnAll != s.txn ? ' (إجمالي العمليات ${s.txnAll})' : ''}' : ''}',
                     style: const TextStyle(fontSize: kFsMd),
                   ),
@@ -34876,7 +34904,7 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                   style: TextStyle(
                     fontSize: kFsSm,
                     fontWeight: FontWeight.bold,
-                    color: _tintFg(context, okMatch ? kOk : kReviewTone),
+                    color: _tintFg(context, statusTone),
                   ),
                 ),
                 if (widget.onOpenSys != null) ...[
@@ -34893,34 +34921,6 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
         ),
       );
     }
-
-    Widget stat(String label, String value, MaterialColor c) => Container(
-      width: 108,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      decoration: BoxDecoration(
-        color: _tintBg(context, c, soft: true),
-        border: Border.all(color: _tintBorder(context, c)),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          w.Text(
-            value,
-            style: TextStyle(
-              fontSize: kFsLg,
-              fontWeight: FontWeight.bold,
-              color: _tintFg(context, c),
-            ),
-          ),
-          const SizedBox(height: 2),
-          w.Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: kFsXs, color: _tintFg(context, c)),
-          ),
-        ],
-      ),
-    );
 
     Widget box(MaterialColor c, List<Widget> kids, {bool soft = false}) =>
         Container(
@@ -34952,58 +34952,106 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
         ListView(
           padding: const EdgeInsets.all(8),
           children: [
-            // v110: تقرير آخر اليوم (إكسيل زيادة وعجز لكل وحدة)
-            if (widget.onDayReport != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: FilledButton.icon(
-                  onPressed: () => widget.onDayReport!(),
-                  icon: const Icon(Icons.table_chart_outlined),
-                  label: w.Text(
-                    _l(
-                      context,
-                      '📊 تقرير آخر اليوم (زيادة وعجز)',
-                      '📊 End-of-day report (over/short)',
+            // الإجمالي في سطر واحد واضح (المبلغ ما يتكسرش على سطرين)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: _tintBg(context, kOk, soft: true),
+                border: Border.all(color: _tintBorder(context, kOk)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        w.Text(
+                          _l(context, 'الإجمالي', 'Total'),
+                          style: TextStyle(
+                            fontSize: kFsXs,
+                            color: _tintFg(context, kOk),
+                          ),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerStart,
+                          child: w.Text(
+                            '${_fmtMoney(total)} ج.م',
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: kFsLg,
+                              fontWeight: FontWeight.bold,
+                              color: _tintFg(context, kOk),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      w.Text(
+                        '${counted.length} ${_l(context, 'إيصال', 'receipts')}',
+                        style: const TextStyle(
+                          fontSize: kFsMd,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (sysList.isNotEmpty)
+                        w.Text(
+                          '${_l(context, 'مطابق', 'Matched')} $matched ${'${_l(context, 'من', 'of')}'} ${sysList.length}',
+                          style: TextStyle(
+                            fontSize: kFsSm,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                stat(
-                  _l(context, 'إيصالات', 'Receipts'),
-                  '${counted.length}',
-                  kInfo,
-                ),
-                stat(
-                  _l(context, 'الإجمالي', 'Total'),
-                  total.toStringAsFixed(2),
-                  kOk,
-                ),
-                stat(
-                  _l(context, 'ناقص', 'Missing'),
-                  '${widget.missing.length}',
-                  widget.missing.isNotEmpty ? kWarn : kOk,
-                ),
-                stat(
-                  _l(context, 'مراجعة', 'Review'),
-                  '${review.length}',
-                  review.isNotEmpty ? kReviewTone : kOk,
-                ),
-                stat(
-                  _l(context, 'مبالغ السيستم', 'System amounts'),
-                  '${sysList.length}',
-                  Colors.blueGrey,
-                ),
-                stat(
-                  _l(context, 'فروق السيستم', 'System differences'),
-                  '$sysDiffs',
-                  sysDiffs > 0 ? kErr : kOk,
-                ),
-              ],
             ),
+            // الزيادة والعجز مكتوبين صريح (الأحمر للعجز بس، الزيادة سماوي)
+            if (sysList.isNotEmpty)
+              box(
+                surplusCnt == 0 && deficitCnt == 0
+                    ? kOk
+                    : (deficitCnt > 0 ? kErr : kSurplus),
+                [
+                  if (surplusCnt == 0 && deficitCnt == 0)
+                    w.Text(
+                      _l(
+                        context,
+                        '✅ مفيش زيادة ولا عجز',
+                        '✅ No surplus or deficit',
+                      ),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: kFsMd,
+                      ),
+                    ),
+                  if (surplusCnt > 0)
+                    w.Text(
+                      '↑ ${_l(context, 'زيادة', 'Surplus')}: ${_fmtMoney(surplusTotal)} ج.م ($surplusCnt ${_l(context, 'ماكينة', 'machines')})',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: kFsMd,
+                        color: _tintFg(context, kSurplus),
+                      ),
+                    ),
+                  if (deficitCnt > 0)
+                    w.Text(
+                      '↓ ${_l(context, 'عجز', 'Deficit')}: ${_fmtMoney(deficitTotal)} ج.م ($deficitCnt ${_l(context, 'ماكينة', 'machines')})',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: kFsMd,
+                        color: _tintFg(context, kErr),
+                      ),
+                    ),
+                ],
+                soft: true,
+              ),
             if (sysList.isNotEmpty)
               box(kInfo, [
                 w.Text(
@@ -35033,6 +35081,22 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                   style: const TextStyle(fontSize: kFsMd),
                 ),
               ]),
+            // v110: تقرير آخر اليوم (إكسيل زيادة وعجز لكل وحدة)
+            if (widget.onDayReport != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: FilledButton.icon(
+                  onPressed: () => widget.onDayReport!(),
+                  icon: const Icon(Icons.table_chart_outlined),
+                  label: w.Text(
+                    _l(
+                      context,
+                      '📊 تقرير آخر اليوم (زيادة وعجز)',
+                      '📊 End-of-day report (over/short)',
+                    ),
+                  ),
+                ),
+              ),
             const SizedBox(height: 16),
           ],
         ),
@@ -35693,6 +35757,13 @@ class _MachinesPageState extends State<MachinesPage>
       trashOnly = false;
       status = 'يوم جديد - جاهز للفحص';
     });
+    // الملفات الموجودة دلوقتي في واتساب تعتبر «اتشافت» زي التقفيل بالظبط:
+    // من غير كده الفحص التلقائي كان بيلاقي التوقيع اتغير بعد المسح
+    // فيرجّع يعدّ ملفات إيصالات الدفع كلها لوحده، والتقفيل يفضل فاضي.
+    // الجديد بس بعد المسح هو اللي يتعدّ تلقائي، والفحص اليدوي زي ما هو.
+    _pendSig = '';
+    _lastDirSigM = '';
+    _doneSig = _scanSig();
   }
 
   void _onClosing() {
