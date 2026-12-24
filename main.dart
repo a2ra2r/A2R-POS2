@@ -30787,7 +30787,7 @@ class _ReviewPageState extends State<ReviewPage> {
     final chosen = pdfImageSelection(it.path);
     final choiceNote = _pdfChoiceNotes[it.path];
     final srcOpen = _pdfSrcOpenG || choiceNote != null || _manualBusy;
-    // v116: «مصدر الـ PDF» بقى سطر واحد: chip المصدر + ⓘ + معاينة PDF + سهم يفتح «المستلمة | متسكنرة»
+    // v116: «مصدر الـ PDF» بقى سطر واحد: chip المصدر + ⓘ + معاينة PDF + سهم يفتح «المستلمة | اسكنر»
     final cs0 = Theme.of(context).colorScheme;
     final scanned = chosen.manual && choiceNote == null;
     Widget seg(String label, bool on, VoidCallback? tap, {Widget? extra}) =>
@@ -30842,7 +30842,7 @@ class _ReviewPageState extends State<ReviewPage> {
               Flexible(
                 child: Text(
                   choiceNote != null
-                      ? 'الـ PDF مستني اختيار الصورة'
+                      ? 'الـ PDF بانتظار اختيار الصورة'
                       : 'مصدر الـ PDF:',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -30856,7 +30856,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 const SizedBox(width: 6),
                 _statusPill(
                   context,
-                  scanned ? 'متسكنرة ✓' : 'المستلمة',
+                  scanned ? 'اسكنر ✓' : 'المستلمة',
                   scanned ? kOk : Colors.blueGrey,
                 ),
               ],
@@ -30869,7 +30869,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text(
-                      'المراجعة والـ PDF مش بيشغّلوا السكنر لوحدهم. استخدم «متسكنرة» علشان تسكنر بإيدك.',
+                      'المراجعة والـ PDF لا يشغّلان الاسكنر تلقائيًا. استخدم «اسكنر» لتشغيله يدويًا.',
                     ),
                   ),
                 ),
@@ -30910,13 +30910,13 @@ class _ReviewPageState extends State<ReviewPage> {
                 child: OutlinedButton.icon(
                   onPressed: _manualBusy ? null : _restoreSavedManual,
                   icon: const Icon(Icons.restore),
-                  label: const Text('استرجاع السكنر المحفوظ'),
+                  label: const Text('استرجاع الاسكنر المحفوظ'),
                 ),
               ),
             if (_manualBusy) ...[
               const LinearProgressIndicator(),
               const Text(
-                'جاري حفظ نتيجة السكنر اليدوي...',
+                'جارٍ حفظ نتيجة الاسكنر اليدوي...',
                 style: TextStyle(fontSize: kFsSm),
               ),
               const SizedBox(height: 4),
@@ -30938,9 +30938,9 @@ class _ReviewPageState extends State<ReviewPage> {
                       _manualBusy ? null : _useOriginal,
                     ),
                     Container(width: 1, height: 36, color: cs0.outline),
-                    // نفس «سكنر يدوي» القديم؛ لو متسكنرة بالفعل: ↻ يسكنر تاني
+                    // نفس «اسكنر يدوي» القديم؛ لو بالاسكنر بالفعل: ↻ يعيد الاسكنر
                     seg(
-                      'متسكنرة',
+                      'اسكنر',
                       scanned,
                       _manualBusy || scanned ? null : cropBatch,
                       extra: scanned
@@ -31342,7 +31342,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'مبالغ لقيتها في الإيصال (اضغط على الصح):',
+                    'مبالغ وُجدت في الإيصال (اضغط على الصحيح):',
                     style: TextStyle(
                       fontSize: kFsSm,
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
