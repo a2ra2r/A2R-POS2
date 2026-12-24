@@ -5539,8 +5539,7 @@ Widget _scanBar({
         label: Text(stopReq ? 'جاري الإيقاف...' : 'إيقاف$stepTxt$pct'),
       );
     } else if (!showScanAll) {
-      // التقفيل: «فحص الكل» بقى بلاطة جوه شبكة الأزرار المطوية،
-      // فالشريط السفلي زرار فحص التقفيل بس بعرض الشاشة.
+      // من غير «فحص الكل»: زرار فحص التاب بس بعرض الشاشة.
       child = DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
@@ -5995,65 +5994,6 @@ Widget _actionGrid(List<Widget> kids, {int perRow = 3, List<int>? rowSizes}) =>
         );
       },
     );
-
-// كل الأزرار مطوية افتراضيًا وتنزل بالسهم (طلب أحمد على تصور تنظيم الواجهة).
-// العنوان فيه ملخّص المصدر والفترة والمخرجات، فالمعلومة ظاهرة والأزرار مختفية.
-Widget _collapsibleActions(
-  BuildContext context, {
-  required String storageKey,
-  required String title,
-  required String summary,
-  required List<Widget> children,
-}) {
-  final cs = Theme.of(context).colorScheme;
-  return Container(
-    margin: const EdgeInsets.only(bottom: 6),
-    clipBehavior: Clip.antiAlias,
-    decoration: _glassSurface(context, radius: 18),
-    child: Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        // مفتاح خاص بيه في الـ PageStorage زي كارت الإعدادات، عشان ما يقراش
-        // مكان سكرول اللستة على إنه مفتوح/مقفول. مقفول افتراضيًا كل فتح للتطبيق.
-        key: PageStorageKey<String>(storageKey),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-        childrenPadding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
-        dense: true,
-        maintainState: true,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        leading: Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(
-            color: cs.primary.withAlpha(42),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: cs.primary.withAlpha(70)),
-          ),
-          child: Icon(Icons.grid_view_rounded, size: 17, color: cs.primary),
-        ),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: kFsMd, fontWeight: FontWeight.w700),
-        ),
-        subtitle: Text(
-          summary,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant),
-        ),
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ],
-      ),
-    ),
-  );
-}
 
 // تلميح السحب + زرار "الباقي صح" (نفس المكان والشكل في التابين)
 Widget _reviewTools(
@@ -22957,13 +22897,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _quickBtnBig(
-    IconData icon,
-    String label,
-    VoidCallback? onTap, {
-    bool primary = false,
-  }) => _quickBtnG(context, icon, label, onTap, primary: primary, big: true);
-
   Future<void> pickFolder() async {
     final perm = await Permission.manageExternalStorage.request();
     if (!perm.isGranted) {
@@ -27765,135 +27698,186 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _runAllCard(),
       _statusBox(status, autoValue: autoScan, onAuto: (v) => _setAuto(v)),
       const SizedBox(height: 6),
-      // تنظيم الواجهة (تصور أحمد): كل الأزرار شبكة واحدة 3×3 مطوية
-      // افتراضيًا وتنزل بالسهم، و«فحص التقفيل» بس اللي ظاهر تحت.
-      _collapsibleActions(
-        context,
-        storageKey: 'pos2-closing-actions',
-        title: _l(context, 'الأزرار والإعدادات', 'Actions & settings'),
-        summary:
-            '${customDir != null ? baseName(customDir!) : _l(context, 'واتساب', 'WhatsApp')} • ${_periodLabel()}'
-            ' • ${_l(context, 'المخرجات', 'Output')}: ${customOut == null ? _l(context, 'الافتراضي', 'Default') : baseName(customOut!)}'
-            '${autoScan ? ' • ${_l(context, 'فحص تلقائي ✓', 'Auto-scan ✓')}' : ''}',
-        children: [
-          _actionGrid(
-            rowSizes: const [3, 3, 3],
-            [
-              _quickBtnBig(
-                Icons.add_photo_alternate_outlined,
-                'يدوي',
-                busy ? null : pickManualImages,
-                primary: true,
-              ),
-              _quickBtnBig(
-                Icons.folder_copy_outlined,
-                _l(context, 'نسخ', 'Copy'),
-                busy ? null : transferOutputs,
-                primary: true,
-              ),
-              _quickBtnBig(
-                Icons.chat_outlined,
-                'إرسال الكل',
-                busy ? null : sendToWhatsApp,
-                primary: true,
-              ),
-              _quickBtnBig(
-                Icons.insights,
-                _l(context, 'التقرير', 'Report'),
-                processedItems.isEmpty && sysReads.isEmpty
-                    ? null
-                    : openClosingReport,
-                primary: reportOpen,
-              ),
-              _quickBtnBig(
-                Icons.table_chart_outlined,
-                'إكسيل',
-                xlsx == null
-                    ? null
-                    : () => openFile(
-                        xlsx,
-                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      // أزرار التقفيل زي إيصالات الدفع (تصور أحمد المعتمد): شريط ملخّص
+      // الإعدادات فوق، وصفّين ظاهرين على طول ٤+٤ بأزرار أصغر نسبة
+      // بسيطة (نفس مقاس أزرار الدفع)، و«فحص الكل» تحت جنب «فحص
+      // التقفيل» في الشريط السفلي زي الدفع. مفيش وظيفة اتلغت.
+      Builder(
+        builder: (c) {
+          final cs2 = Theme.of(c).colorScheme;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            clipBehavior: Clip.antiAlias,
+            decoration: _glassSurface(c, radius: 18),
+            child: InkWell(
+              onTap: () => setState(() => settingsOpen = !settingsOpen),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: cs2.primary.withAlpha(42),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: cs2.primary.withAlpha(70)),
                       ),
+                      child: Icon(
+                        Icons.tune_rounded,
+                        size: 17,
+                        color: cs2.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${customDir != null ? baseName(customDir!) : _l(context, 'واتساب', 'WhatsApp')} • ${_periodLabel()}'
+                        ' • ${_l(context, 'المخرجات', 'Output')}: ${customOut == null ? _l(context, 'الافتراضي', 'Default') : baseName(customOut!)}'
+                        '${autoScan ? ' • ${_l(context, 'فحص تلقائي ✓', 'Auto-scan ✓')}' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: kFsSm,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      settingsOpen ? Icons.expand_less : Icons.expand_more,
+                      size: 22,
+                      color: cs2.onSurfaceVariant,
+                    ),
+                  ],
+                ),
               ),
-              _quickBtnBig(
-                Icons.picture_as_pdf_outlined,
-                'PDF',
-                pdf == null ? null : () => openFile(pdf, 'application/pdf'),
+            ),
+          );
+        },
+      ),
+      _actionGrid(
+        rowSizes: const [4, 4],
+        [
+          _quickBtnG(
+            context,
+            Icons.add_photo_alternate_outlined,
+            'يدوي',
+            busy ? null : pickManualImages,
+            primary: true,
+          ),
+          _quickBtnG(
+            context,
+            Icons.folder_copy_outlined,
+            _l(context, 'نسخ', 'Copy'),
+            busy ? null : transferOutputs,
+            primary: true,
+          ),
+          _quickBtnG(
+            context,
+            Icons.chat_outlined,
+            'إرسال الكل',
+            busy ? null : sendToWhatsApp,
+            primary: true,
+          ),
+          _quickBtnG(
+            context,
+            Icons.insights,
+            _l(context, 'التقرير', 'Report'),
+            processedItems.isEmpty && sysReads.isEmpty
+                ? null
+                : openClosingReport,
+            primary: reportOpen,
+          ),
+          _quickBtnG(
+            context,
+            Icons.table_chart_outlined,
+            'إكسيل',
+            xlsx == null
+                ? null
+                : () => openFile(
+                    xlsx,
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                  ),
+          ),
+          _quickBtnG(
+            context,
+            Icons.picture_as_pdf_outlined,
+            'PDF',
+            pdf == null ? null : () => openFile(pdf, 'application/pdf'),
+          ),
+          // مراجعة ملف الخروج بلاطة زي باقي الأزرار في صف المخرجات،
+          // مش جنب «فحص التقفيل» اللي تحت ومش لوحدها في صف.
+          _quickBtnG(
+            context,
+            Icons.fact_check_outlined,
+            _l(context, 'مراجعة الخروج', 'Review output'),
+            busy || pdf == null ? null : reviewOutputFile,
+          ),
+          _quickBtnG(
+            context,
+            Icons.tune_rounded,
+            _l(context, 'إعدادات الفحص', 'Scan settings'),
+            () => setState(() => settingsOpen = !settingsOpen),
+            primary: settingsOpen,
+          ),
+        ],
+      ),
+      if (settingsOpen)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Divider(height: 4),
+              _sourceChips(
+                context,
+                busy: busy,
+                days: days,
+                onDays: (d) {
+                  setState(() => days = d);
+                  sharedDays.value = d;
+                },
+                periodLabel: _periodLabel(),
+                sourcePath: customDir,
+                onPickSource: pickFolder,
+                onUseWhatsApp: useWhatsApp,
               ),
-              // مراجعة ملف الخروج بلاطة زي باقي الأزرار في صف المخرجات،
-              // مش جنب «فحص التقفيل» اللي تحت ومش لوحدها في صف.
-              _quickBtnBig(
-                Icons.fact_check_outlined,
-                _l(context, 'مراجعة الخروج', 'Review output'),
-                busy || pdf == null ? null : reviewOutputFile,
+              _outputCard(
+                context,
+                busy: busy,
+                outPath: customOut ?? defaultOutputDir,
+                outIsDefault: customOut == null,
+                onPickOut: pickOutFolder,
+                onUseDefaultOut: useDefaultOut,
+                onOpenOut: () => openFolder(outputDir),
               ),
-              _quickBtnBig(
-                Icons.playlist_play,
-                _l(context, 'فحص الكل', 'Scan all'),
-                busy || chainRunning || machBusyG ? null : () => runAllScans(),
+              _outputCard(
+                context,
+                busy: busy,
+                titleAr: 'مسار نسخ التقفيل',
+                titleEn: 'Closing copy path',
+                outPath: transferClosingDir ?? '',
+                outIsDefault: false,
+                unset: transferClosingDir == null,
+                onPickOut: pickTransferClosing,
+                onUseDefaultOut: () {
+                  saveTransferDir(false, null);
+                  setState(() => transferClosingDir = null);
+                },
+                onOpenOut: () => openFolder(transferClosingDir!),
               ),
-              _quickBtnBig(
-                Icons.tune_rounded,
-                _l(context, 'إعدادات الفحص', 'Scan settings'),
-                () => setState(() => settingsOpen = !settingsOpen),
-                primary: settingsOpen,
+              _switchRow(
+                'فحص الصور المقلوبة (أبطأ)',
+                autoRotate,
+                busy ? null : (v) => setState(() => autoRotate = v),
               ),
             ],
           ),
-          if (settingsOpen)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Divider(height: 4),
-                  _sourceChips(
-                    context,
-                    busy: busy,
-                    days: days,
-                    onDays: (d) {
-                      setState(() => days = d);
-                      sharedDays.value = d;
-                    },
-                    periodLabel: _periodLabel(),
-                    sourcePath: customDir,
-                    onPickSource: pickFolder,
-                    onUseWhatsApp: useWhatsApp,
-                  ),
-                  _outputCard(
-                    context,
-                    busy: busy,
-                    outPath: customOut ?? defaultOutputDir,
-                    outIsDefault: customOut == null,
-                    onPickOut: pickOutFolder,
-                    onUseDefaultOut: useDefaultOut,
-                    onOpenOut: () => openFolder(outputDir),
-                  ),
-                  _outputCard(
-                    context,
-                    busy: busy,
-                    titleAr: 'مسار نسخ التقفيل',
-                    titleEn: 'Closing copy path',
-                    outPath: transferClosingDir ?? '',
-                    outIsDefault: false,
-                    unset: transferClosingDir == null,
-                    onPickOut: pickTransferClosing,
-                    onUseDefaultOut: () {
-                      saveTransferDir(false, null);
-                      setState(() => transferClosingDir = null);
-                    },
-                    onOpenOut: () => openFolder(transferClosingDir!),
-                  ),
-                  _switchRow(
-                    'فحص الصور المقلوبة (أبطأ)',
-                    autoRotate,
-                    busy ? null : (v) => setState(() => autoRotate = v),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
+        ),
+      const SizedBox(height: 6),
     ];
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -27918,7 +27902,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         thisLabel: 'فحص التقفيل',
         onScanThis: () => runFullPipeline(),
         progress: progress,
-        showScanAll: false,
         reviewCount: reviewCount,
         onRetryIssues: receiptReviewCount > 0 ? _rescanHomeIssues : null,
       ),
