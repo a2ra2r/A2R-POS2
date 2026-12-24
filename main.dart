@@ -10762,15 +10762,25 @@ String _pcConfuse(String s) => s
     .replaceAll('S', '5')
     .replaceAll('B', '8');
 
-final RegExp _pcCardRe2 = RegExp(r'(\d{6})[\s\*xX•·#\-]{3,}(\d{4})(?!\d)');
+// رقم الكارت أضيق (من تعديلات كونسول المشرف v171): أول الأرقام لازم
+// تكون بداية كارت حقيقية (فيزا 4 / ماستركارد 5 أو 2 / ميزة 5 أو 6)،
+// وعلامات الإخفاء أوسع، وسطر التاريخ ما يتاخدش كارت.
+final RegExp _pcCardRe2 = RegExp(
+  r'(?<!\d)((?:[456]\d{5}|2[2-7]\d{4}))\s*[\*xX•·°#=\-_,~:;+]{2,12}\s*(\d{4})(?!\d)',
+);
 
 // رقم الكارت من سطر واحد، مع تطبيع الحروف الملخبطة ومسافات جوه المجموعات
 String _pcCardIn(String text) {
-  final t = _pcConfuse(pcNormDigits(text));
+  final raw = pcNormDigits(text);
+  if (RegExp(r'202\d[-/]\d|\d{1,2}[-/]\d{1,2}[-/]20\d{2}').hasMatch(raw)) {
+    return '';
+  }
+  final t = _pcConfuse(raw);
   final m = _pcCardRe2.firstMatch(t);
   if (m != null) return '${m.group(1)}******${m.group(2)}';
-  final m2 = RegExp(r'(\d(?: ?\d){5})[\s\*xX•·#\-]{3,}(\d(?: ?\d){3})(?!\d)')
-      .firstMatch(t);
+  final m2 = RegExp(
+    r'(?<!\d)((?:[456](?: ?\d){5}|2(?: ?[2-7])(?: ?\d){4}))[\s\*xX•·°#=\-_,~:;+]{2,12}(\d(?: ?\d){3})(?!\d)',
+  ).firstMatch(t);
   if (m2 != null) {
     final a = m2.group(1)!.replaceAll(' ', '');
     final b = m2.group(2)!.replaceAll(' ', '');
@@ -10909,15 +10919,75 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
   if (markers < 2 && card.isEmpty) return null; // مش إيصال (عنوان/فراغ)
   final r = PcReceipt();
   r.card = card;
-  final brandM = RegExp(r'MEZZA|MEEZA|MASTERCARD|MASTER|VISA').firstMatch(up);
-  if (brandM != null) {
-    r.brand = brandM.group(0) == 'MEEZA' ? 'MEZZA' : brandM.group(0)!;
+  // نوع الكارت (من كونسول المشرف): AID أولًا لأنه أدق من الاسم المطبوع
+  // اللي ممكن يتاخد من إيصال مجاور، وبعده الاسم، وبعده أول الأرقام.
+  final aidClean = _pcConfuse(up).replaceAll(' ', '');
+  if (aidClean.contains('A0000007321001') || aidClean.contains('0007321001')) {
+    r.brand = 'MEZZA';
+  } else if (aidClean.contains('A0000000031010') ||
+      aidClean.contains('0000031010')) {
+    r.brand = 'VISA';
+  } else if (aidClean.contains('A0000000041010') ||
+      aidClean.contains('0000041010')) {
+    r.brand = 'MASTER';
+  }
+  if (r.brand.isEmpty) {
+    final brandM = RegExp(r'MEZZA|MEEZA|MASTERCARD|MASTER|VISA').firstMatch(up);
+    if (brandM != null) {
+      r.brand = brandM.group(0) == 'MEEZA' ? 'MEZZA' : brandM.group(0)!;
+    }
+  }
+  if (r.brand.isEmpty && card.isNotEmpty) {
+    final p2 = int.tryParse(card.substring(0, 2)) ?? 0;
+    final p4 = int.tryParse(card.substring(0, 4)) ?? 0;
+    if (card.startsWith('4')) {
+      r.brand = 'VISA';
+    } else if (card.startsWith('5078') ||
+        card.startsWith('6068') ||
+        card.startsWith('639') ||
+        card.startsWith('506')) {
+      r.brand = 'MEZZA';
+    } else if ((p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720)) {
+      r.brand = 'MASTER';
+    }
   }
   // المبلغ مربوط بسطر AMOUNT أو EGP، ولازم يكون تحت سطر الكارت بتاع
   // الإيصال نفسه — مبلغ الإيصال اللي فوق بيظهر فوق سطر الكارت فبيترفض.
   // وبناخد أول مرشح تحت الكارت (مبلغ الإيصال نفسه قبل أي جار تحت).
   double? amtBound(String t) {
     final tt = _pcConfuse(t);
+    // مبلغ صريح جنب EGP (من كونسول المشرف): بيتعامل مع النقطة الساقطة
+    // (40970EGP = 409.70) والآلاف بنقطة أو فاصلة أو مسافة، وEGP ممكن
+    // تتقرا ECP/EQP/EG6.
+    final egpM = RegExp(
+      r'(\d[\d,.\s]{0,10}?)\s*E[CGQ6]P',
+      caseSensitive: false,
+    ).firstMatch(tt);
+    if (egpM != null) {
+      final raw = egpM.group(1)!.trim();
+      final m2 = RegExp(r'(\d{1,3}(?:[.,]\d{3})+|\d+)[.,\s](\d{2})$')
+          .firstMatch(raw);
+      if (m2 != null) {
+        return double.tryParse(
+          '${m2.group(1)!.replaceAll(RegExp(r'[.,\s]'), '')}.${m2.group(2)}',
+        );
+      }
+      final tail = RegExp(r'(\d{1,3}(?:,\d{3})*|\d+)[.,](\d{2})$')
+          .firstMatch(raw);
+      if (tail != null) {
+        return double.tryParse(
+          '${tail.group(1)!.replaceAll(',', '')}.${tail.group(2)}',
+        );
+      }
+      final digits = raw.replaceAll(RegExp(r'\D'), '');
+      if (digits.length >= 3 && digits.length <= 7) {
+        return double.tryParse(
+          '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}',
+        );
+      }
+    }
+    // مبلغ عشري عادي، مع رفض قيم ثابتة بتتلقط غلط (1.06 / سنة)
+    if (tt.contains('1.06') || RegExp(r'202\d').hasMatch(tt)) return null;
     final m = RegExp(
       r'(?<![\d.,])(\d{1,3}(?:,\d{3})*|\d+)\s*[.,]\s*(\d{2})(?!\d)',
     ).firstMatch(tt);
@@ -10926,22 +10996,34 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
         '${m.group(1)!.replaceAll(',', '')}.${m.group(2)}',
       );
     }
-    final m2 = RegExp(
-      r'(?<![\d.,])(\d{1,6})\s+(\d{2})\s*EGP',
-      caseSensitive: false,
-    ).firstMatch(tt);
-    if (m2 != null) return double.tryParse('${m2.group(1)}.${m2.group(2)}');
     return null;
   }
 
   final cardCy = cardLine?.cy;
+  // سطور EGP الأول (أدق من كلمة AMOUNT)، وكلها تحت سطر الكارت بتاع
+  // الإيصال نفسه — مبلغ الإيصال اللي فوق بيظهر فوق سطر الكارت فبيترفض.
   for (var i = 0; i < texts.length && r.amount == null; i++) {
     if (cardCy != null && cell[i].cy <= cardCy) continue;
-    final up2 = texts[i].toUpperCase().replaceAll('0', 'O');
-    if (up2.contains('AMOUNT') || up2.contains('EGP')) {
-      r.amount = amtBound(texts[i]);
-      if (r.amount == null && i + 1 < texts.length) {
-        r.amount = amtBound(texts[i + 1]);
+    if (RegExp(r'E[CGQ6]P', caseSensitive: false).hasMatch(texts[i])) {
+      final v = amtBound(texts[i]);
+      if (v != null && v >= 1) r.amount = v;
+    }
+  }
+  // وبعدها حوالين كلمة AMOUNT (نفس السطر وقبله وبعده بسطرين، تحسّبًا
+  // لميلان الإيصال)، من غير ما نطلع فوق سطر الكارت.
+  if (r.amount == null) {
+    for (var i = 0; i < texts.length && r.amount == null; i++) {
+      if (cardCy != null && cell[i].cy <= cardCy) continue;
+      final up2 = texts[i].toUpperCase().replaceAll('0', 'O');
+      if (!up2.contains('AMOUNT')) continue;
+      for (final j in [i, i - 1, i + 1, i + 2]) {
+        if (j < 0 || j >= texts.length) continue;
+        if (j == i - 1 && cardCy != null && cell[j].cy <= cardCy) continue;
+        final v = amtBound(texts[j]);
+        if (v != null && v >= 1) {
+          r.amount = v;
+          break;
+        }
       }
     }
   }
@@ -10958,29 +11040,69 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
   }
   if (recLabel != null) {
     final same = RegExp(
-      r'RECEIPT\s*#?\s*:?\s*(\d{3,7})',
+      r'RECE[I1l]PT\D{0,10}([\dOlI]{4,7})',
       caseSensitive: false,
     ).firstMatch(pcNormDigits(recLabel.text));
-    if (same != null) r.receiptNo = same.group(1)!.padLeft(6, '0');
+    if (same != null) {
+      final cand = _pcConfuse(same.group(1)!);
+      if (RegExp(r'^\d+$').hasMatch(cand)) {
+        r.receiptNo = cand.padLeft(6, '0');
+      }
+    }
     if (r.receiptNo.isEmpty) {
       PcLine? best;
       for (final l in cell) {
-        final t = pcNormDigits(l.text).trim();
-        if (!RegExp(r'^\d{3,7}$').hasMatch(t)) continue;
+        final t = _pcConfuse(pcNormDigits(l.text))
+            .trim()
+            .replaceAll(RegExp(r'^[:.,]+|[:.,]+$'), '');
+        if (!RegExp(r'^\d{4,7}$').hasMatch(t) || t.startsWith('000')) {
+          continue;
+        }
         if (l.cx < recLabel.cx) continue; // ناحية الشمال = رقم الباتش
         if (l.cy < recLabel.cy - 2) continue;
         if (best == null || l.cy < best.cy) best = l;
       }
       if (best != null) {
-        r.receiptNo = pcNormDigits(best.text).trim().padLeft(6, '0');
+        r.receiptNo = _pcConfuse(pcNormDigits(best.text))
+            .trim()
+            .replaceAll(RegExp(r'^[:.,]+|[:.,]+$'), '')
+            .padLeft(6, '0');
       }
     }
   }
-  final rrnM = RegExp(
-    r'RRN\D{0,3}([\dOlI]{10,12})',
-    caseSensitive: false,
-  ).firstMatch(all.replaceAll(' ', ''));
-  if (rrnM != null) r.rrn = _pcConfuse(rrnM.group(1)!);
+  // RRN (من كونسول المشرف): سطر سطر و12 رقم بالظبط، ولو العنوان ما
+  // اتقراش بيتاخد الرقم اللي شكله RRN، وآخر 6 أرقام منه هي رقم الإيصال
+  // نفسه في إيصالات البنك الأهلي — بيملا الناقص وبيصلّح المبتور بس.
+  for (final t in texts) {
+    final m = RegExp(
+      r'RRN\s*[:.;#]?\s*([\dOlIS]{10,12})',
+      caseSensitive: false,
+    ).firstMatch(t.replaceAll(' ', ''));
+    if (m != null) {
+      final cand = _pcConfuse(m.group(1)!);
+      if (cand.length == 12) {
+        r.rrn = cand;
+        break;
+      }
+    }
+  }
+  if (r.rrn.isEmpty) {
+    final m = RegExp(r'(?<!\d)(63[4-9]\d{9})(?!\d)')
+        .firstMatch(_pcConfuse(all).replaceAll(' ', ''));
+    if (m != null) r.rrn = m.group(1)!;
+  }
+  if (r.rrn.length == 12) {
+    final rrnRec = r.rrn.substring(6);
+    if (r.receiptNo.isEmpty) {
+      r.receiptNo = rrnRec;
+    } else if (r.receiptNo != rrnRec &&
+        rrnRec.startsWith('0') &&
+        (!r.receiptNo.startsWith('0') ||
+            r.receiptNo.startsWith('00') ||
+            r.receiptNo == '0${rrnRec.substring(0, 5)}')) {
+      r.receiptNo = rrnRec;
+    }
+  }
   final dateM =
       RegExp(r'(20\d{2})[-/](\d{1,2})[-/](\d{1,2})').firstMatch(all) ??
       RegExp(r'(\d{1,2})[-/](\d{1,2})[-/](20\d{2})').firstMatch(all);
@@ -10996,7 +11118,7 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
     }
   }
   final timeM = RegExp(
-    r'TIME\D{0,3}([\dOlI]{1,2})[:.]([\dOlI]{2})',
+    r'T[I1l]ME\s*[:.;]?\s*([\dOlI]{1,2})\s*[:.; ]\s*([\dOlI]{2})',
     caseSensitive: false,
   ).firstMatch(all);
   if (timeM != null) {
@@ -11260,6 +11382,29 @@ void pcJudge(List<PcReceipt> list) {
   int? prevNo;
   String prevTime = '';
   for (final r in list) {
+    // أول أرقام الكارت مش مطابقة لنوعه (AID/المطبوع) = احتمال غلطة
+    // قراءة رقم، فالإيصال محتاج مراجعة بدل ما يعدّي «تمام» بصمت.
+    if (r.card.isNotEmpty && r.brand.isNotEmpty) {
+      final p2 = int.tryParse(r.card.substring(0, 2)) ?? 0;
+      final p4 = int.tryParse(r.card.substring(0, 4)) ?? 0;
+      final binOk = switch (r.brand) {
+        'VISA' => r.card.startsWith('4'),
+        'MASTER' ||
+        'MASTERCARD' => (p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720),
+        'MEZZA' || 'MEEZA' =>
+          r.card.startsWith('5078') ||
+              r.card.startsWith('6068') ||
+              r.card.startsWith('639') ||
+              r.card.startsWith('506'),
+        _ => true,
+      };
+      if (!binOk) {
+        r.review = true;
+        r.notes.add(
+          'أول أرقام الكارت مش مطابقة لنوع ${r.brand} — احتمال خطأ قراءة رقم، راجع من الصورة',
+        );
+      }
+    }
     if (r.review) r.unknown = true;
     if (r.card.isEmpty || r.amount == null) {
       r.unknown = true;
@@ -11733,23 +11878,29 @@ Future<List<PcLine>> _pcOcrCrop(
   canvas.scale(scale);
   final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
   if (enhance > 0) {
-    // رمادي + كونتراست أعلى للتمريرات التانية
-    final c = enhance == 1 ? 1.7 : 2.3;
-    final t = enhance == 1 ? -90.0 : -150.0;
+    // رمادي + كونتراست أعلى للتمريرات التانية. تمريرة 3 (من كونسول
+    // المشرف): مسح حبر القلم الأزرق — الوزن الأكبر لقناة الأزرق فالحبر
+    // الأزرق يبيضّ والطباعة السودا تفضل، عشان خط الإيد ما يلخبطش
+    // رقم الإيصال أو الكارت.
+    final c = enhance == 1 ? 1.7 : (enhance == 3 ? 1.6 : 2.3);
+    final t = enhance == 1 ? -90.0 : (enhance == 3 ? -70.0 : -150.0);
+    final wr = enhance == 3 ? 0.05 : 0.299;
+    final wg = enhance == 3 ? 0.15 : 0.587;
+    final wb = enhance == 3 ? 0.80 : 0.114;
     paint.colorFilter = ui.ColorFilter.matrix([
-      0.299 * c,
-      0.587 * c,
-      0.114 * c,
+      wr * c,
+      wg * c,
+      wb * c,
       0,
       t,
-      0.299 * c,
-      0.587 * c,
-      0.114 * c,
+      wr * c,
+      wg * c,
+      wb * c,
       0,
       t,
-      0.299 * c,
-      0.587 * c,
-      0.114 * c,
+      wr * c,
+      wg * c,
+      wb * c,
       0,
       t,
       0,
@@ -11954,6 +12105,37 @@ Future<List<PcReceipt>> pcReadPage(
             ),
           );
           if (p3 != null) passes.add(p3);
+        } catch (_) {}
+      }
+      // تمريرة رابعة بمسح الحبر الأزرق بس لو حقل أساسي لسه ناقص في كل
+      // التمريرات أو الاختلاف لسه مش محسوم — مش لكل إيصال عشان الوقت.
+      bool coreMissing() =>
+          passes.every((p) => p.card.isEmpty) ||
+          passes.every((p) => p.amount == null) ||
+          passes.every((p) => p.receiptNo.isEmpty);
+      bool unresolved() =>
+          _pcVote([for (final p in passes) p.card]) == null &&
+              passes.any((p) => p.card.isNotEmpty) ||
+          _pcVote([for (final p in passes) p.amount]) == null &&
+              passes.any((p) => p.amount != null) ||
+          _pcVote([for (final p in passes) p.receiptNo]) == null &&
+              passes.any((p) => p.receiptNo.isNotEmpty);
+      if (coreMissing() || unresolved()) {
+        try {
+          final p4 = _pcParseCell(
+            await _pcOcrCrop(
+              page,
+              x0,
+              y0,
+              x1,
+              y1,
+              tmpPath,
+              ocr,
+              enhance: 3,
+              targetW: 1400,
+            ),
+          );
+          if (p4 != null) passes.add(p4);
         } catch (_) {}
       }
       final rec = _pcVoteMerge(passes);
