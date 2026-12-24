@@ -4746,7 +4746,7 @@ Widget _sourceChips(
       children: [
         chip(
           customSrc ? Icons.folder_open : Icons.chat,
-          customSrc ? baseName(sourcePath!) : _l(context, 'واتساب', 'WhatsApp'),
+          customSrc ? baseName(sourcePath) : _l(context, 'واتساب', 'WhatsApp'),
           customSrc,
           srcSheet,
         ),
@@ -6012,13 +6012,6 @@ class PosApp extends StatelessWidget {
     );
   }
 }
-
-Widget _badged(ValueNotifier<int> n, IconData icon) =>
-    ValueListenableBuilder<int>(
-      valueListenable: n,
-      builder: (_, v, __) =>
-          Badge(isLabelVisible: v > 0, label: w.Text('$v'), child: Icon(icon)),
-    );
 
 class RootPage extends StatefulWidget {
   const RootPage({super.key});
@@ -10728,15 +10721,6 @@ String pcNormDigits(String s) {
 }
 
 final RegExp _pcCardRe = RegExp(r'(\d{6})[\s\*xX•·#]{3,}(\d{4})(?!\d)');
-final RegExp _pcAmtRe = RegExp(
-  r'(?<![\dA-Za-z.,])(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})(?!\d)',
-);
-
-double? _pcAmtIn(String t) {
-  final m = _pcAmtRe.firstMatch(t);
-  if (m == null) return null;
-  return double.tryParse('${m.group(1)!.replaceAll(',', '')}.${m.group(2)}');
-}
 
 // تجميع مراكز في مجموعات (أعمدة/صفوف) بفجوة أكبر من tol
 List<double> _pcClusters(List<double> vals, double tol) {
@@ -11547,8 +11531,6 @@ Map<String, String> pcXlsxFiles(
 
 const _pcHead = '1F4E78';
 const _pcOrange = 'FCE4D6';
-const _pcDark = 'F8CBAD';
-const _pcYellow = 'FFF2CC';
 // لون لكل نوع مشكلة، وكل سطور النوع الواحد بنفس اللون (طلب أحمد)
 const _pcCatFill = <String, String>{
   pcCatDup: 'F8696B', // أحمر فاتح: مكرر بالظبط
@@ -15119,155 +15101,6 @@ img.Image? _warpAndEnhance(img.Image im, List<double> q) {
   return res;
 }
 
-// لو فوق أو تحت الباتش في الصورة كارت/شريط مكتوب فيه الاسم والتاريخ (منفصل عن الورقة بفاصل غامق): نوسّع القص ليشمله
-// (بنقرا الصورة الأصلية بس، ومبنكتبش أي حاجة جوه الملف). لو مفيش شريط بيرجّع نفس القص.
-// بيرجّع المسافة (نسبة من طول الورقة) اللي لازم نوسّع بيها، أو 0 لو مفيش شريط.
-double _captionExtent(img.Image im, List<double> q, bool top) {
-  try {
-    final hq =
-        (_dist(q[0], q[1], q[4], q[5]) + _dist(q[2], q[3], q[6], q[7])) / 2;
-    final wq =
-        (_dist(q[0], q[1], q[2], q[3]) + _dist(q[4], q[5], q[6], q[7])) / 2;
-    if (hq < 150 || wq < 60) return 0;
-    // الحافة اللي بندوّر بعدها (e1,e2) والحافة المقابلة لها (o1,o2)
-    final e1x = top ? q[0] : q[4], e1y = top ? q[1] : q[5];
-    final e2x = top ? q[2] : q[6], e2y = top ? q[3] : q[7];
-    final o1x = top ? q[4] : q[0], o1y = top ? q[5] : q[1];
-    final o2x = top ? q[6] : q[2], o2y = top ? q[7] : q[3];
-    const maxExt = 0.35;
-    const steps = 140;
-    const cols = 31;
-    final prof = <double>[];
-    var hitEdge = false;
-    for (var k = 0; k <= steps; k++) {
-      final t = maxExt * k / steps;
-      var sum = 0.0;
-      var n = 0;
-      var out = false;
-      for (var i = 0; i < cols; i++) {
-        final u = 0.15 + 0.7 * i / (cols - 1);
-        final ex = e1x * (1 - u) + e2x * u, ey = e1y * (1 - u) + e2y * u;
-        final ox = o1x * (1 - u) + o2x * u, oy = o1y * (1 - u) + o2y * u;
-        final x = ex + (ex - ox) * t, y = ey + (ey - oy) * t;
-        if (x < 2 || y < 2 || x > im.width - 3 || y > im.height - 3) {
-          out = true;
-          break;
-        }
-        final p = im.getPixel(x.round(), y.round());
-        sum += (p.r * 299 + p.g * 587 + p.b * 114) / 1000;
-        n++;
-      }
-      if (out) {
-        hitEdge = true;
-        break;
-      }
-      prof.add(sum / n);
-    }
-    if (prof.length < 10) return 0;
-    final lo = prof.reduce(math.min), hi = prof.reduce(math.max);
-    if (hi - lo < 50) return 0;
-    final mid = (lo + hi) / 2;
-    // ورقة (فاتح) -> فاصل غامق -> كارت فاتح -> غامق/نهاية الصورة
-    var k1 = 0;
-    while (k1 < prof.length && prof[k1] >= mid) k1++;
-    if (k1 >= prof.length) return 0;
-    var k2 = k1;
-    while (k2 < prof.length && prof[k2] < mid) k2++;
-    if (k2 >= prof.length) return 0;
-    const per = maxExt / steps;
-    // سطور الكتابة جوه الكارت (الاسم / التاريخ) متوسط سطوعها بيقل عن الحد فكانت بتتحسب نهاية الكارت:
-    // نعدّي أي فجوة غامقة قصيرة (أقل من ~3.5% من طول الورقة) لو بعدها فاتح تاني أو وصلنا لحافة الصورة
-    final tolDark = (0.035 / per).round();
-    var k3 = k2;
-    while (k3 < prof.length) {
-      if (prof[k3] >= mid) {
-        k3++;
-        continue;
-      }
-      var e = k3;
-      while (e < prof.length && prof[e] < mid) e++;
-      if (e - k3 <= tolDark && (e < prof.length || hitEdge)) {
-        k3 = e;
-        continue;
-      }
-      break;
-    }
-    if ((k2 - k1) * per > 0.10) return 0; // الفاصل كبير: مش كارت لازق في الباتش
-    if ((k3 - k2) * per < 0.03) return 0; // الشريط الفاتح قصير: مش كارت
-    if (k3 >= prof.length && !hitEdge) {
-      var minInside = 255.0;
-      for (var idx = k2; idx < prof.length; idx++) {
-        if (prof[idx] < minInside) minInside = prof[idx];
-      }
-      if (hi - minInside < 25) return 0; // خلفية سادة بدون كتابة
-    }
-    return per * (math.min(k3, prof.length) - 1) + 0.015;
-  } catch (_) {
-    return 0;
-  }
-}
-
-List<double> _extendForCaption(img.Image im, List<double> q) {
-  final tb = _captionExtent(im, q, false); // تحت
-  final tt = _captionExtent(im, q, true); // فوق
-  if (tb <= 0 && tt <= 0) return q;
-  final mx = (im.width - 1).toDouble(), my = (im.height - 1).toDouble();
-  final r = List<double>.from(q);
-  if (tt > 0) {
-    // الحافة العليا بتتحرك لفوق (بعيد عن الحافة السفلى)
-    r[0] = _cd(q[0] + (q[0] - q[4]) * tt, 0.0, mx);
-    r[1] = _cd(q[1] + (q[1] - q[5]) * tt, 0.0, my);
-    r[2] = _cd(q[2] + (q[2] - q[6]) * tt, 0.0, mx);
-    r[3] = _cd(q[3] + (q[3] - q[7]) * tt, 0.0, my);
-  }
-  if (tb > 0) {
-    r[4] = _cd(q[4] + (q[4] - q[0]) * tb, 0.0, mx);
-    r[5] = _cd(q[5] + (q[5] - q[1]) * tb, 0.0, my);
-    r[6] = _cd(q[6] + (q[6] - q[2]) * tb, 0.0, mx);
-    r[7] = _cd(q[7] + (q[7] - q[3]) * tb, 0.0, my);
-  }
-  return r;
-}
-
-// بتشتغل في Isolate. بترجّع مسارات الصفحات (صفحة لكل باتش). فاضي = استخدم الصورة الأصلية.
-List<String> _scanToPages(String src, String base) {
-  final cached = <String>[];
-  var ci = 0;
-  while (File('${base}_$ci.jpg').existsSync()) {
-    cached.add('${base}_$ci.jpg');
-    ci++;
-  }
-  if (cached.isNotEmpty) return cached;
-  if (File('${base}_none2').existsSync()) return <String>[];
-  final out = <String>[];
-  try {
-    var im = img.decodeImage(File(src).readAsBytesSync());
-    if (im != null) {
-      im = img.bakeOrientation(im);
-      // الترابيزة الفاتحة بتخلّي الكشف الأول يعتبر الصورة كلها ورقة: نجرّب كل الطرق الأول، وبعدين نرجع للصورة كاملة
-      final det = _detectBest(im);
-      final quads = det.conf >= .55 ? det.quads : <List<double>>[];
-      try {
-        File('${base}_conf').writeAsStringSync(det.conf.toStringAsFixed(3));
-      } catch (_) {}
-      for (final q0 in quads) {
-        final q = _extendForCaption(im, q0);
-        final o = _warpAndEnhance(im, q);
-        if (o == null) continue;
-        final p = '${base}_${out.length}.jpg';
-        File(p).writeAsBytesSync(img.encodeJpg(o, quality: 90));
-        out.add(p);
-      }
-    }
-  } catch (_) {}
-  if (out.isEmpty) {
-    try {
-      File('${base}_none2').writeAsStringSync('1');
-    } catch (_) {}
-  }
-  return out;
-}
-
 // ───────── القص اليدوي: لكل باتش 4 أركان (نسب 0..1 من الصورة بعد تصحيح الاتجاه) بترتيب tl, tr, bl, br ─────────
 // الصورة الواحدة ممكن يبقى فيها أكتر من باتش: بنخزّن قايمة أركان (واحدة لكل باتش)
 final String cropStorePath = '$baseDir/.app_crops.json';
@@ -15813,13 +15646,7 @@ Future<void> _thumbLock =
 class _ReceiptThumb extends StatefulWidget {
   final String path;
   final bool load; // false أثناء الفحص علشان ما نزاحمش المعالجة
-  final double size;
-  const _ReceiptThumb({
-    super.key,
-    required this.path,
-    this.load = true,
-    this.size = 44,
-  });
+  const _ReceiptThumb({super.key, required this.path, this.load = true});
 
   @override
   State<_ReceiptThumb> createState() => _ReceiptThumbState();
@@ -15890,7 +15717,7 @@ class _ReceiptThumbState extends State<_ReceiptThumb> {
 
   @override
   Widget build(BuildContext context) {
-    final sz = widget.size;
+    const sz = 44.0;
     return SizedBox(
       width: sz,
       height: sz,
@@ -21445,95 +21272,6 @@ Widget _statHero(
   );
 }
 
-// كارت إحصائية: الرقم هو الأبرز، الاسم تحته. بيتلوّن بحدود خفيفة لما الرقم مش صفر. بيتضغط بس لو ليه إجراء.
-Widget _statCard(
-  IconData icon,
-  String label,
-  String value,
-  Color c, {
-  VoidCallback? onTap,
-  bool compact = false,
-}) => Expanded(
-  child: Builder(
-    builder: (ctx) {
-      final dim = value == '0';
-      final cs = Theme.of(ctx).colorScheme;
-      final accent = c == Colors.blueGrey ? cs.primary : c;
-      final active = !dim && c != Colors.blueGrey;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: Material(
-          color: active
-              ? accent.withAlpha(_isDark(ctx) ? 34 : 26)
-              : cs.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: active ? accent.withAlpha(120) : cs.outlineVariant,
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: SizedBox(
-              height: 58,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: w.Text(
-                        value,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: kFsLg,
-                          height: 1.15,
-                          color: dim
-                              ? cs.onSurfaceVariant.withAlpha(150)
-                              : cs.onSurface,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          icon,
-                          size: 11,
-                          color: dim
-                              ? cs.onSurfaceVariant.withAlpha(120)
-                              : accent,
-                        ),
-                        const SizedBox(width: 3),
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: kFsXs,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    },
-  ),
-);
-
 // فلتر مضغوط: شيبس صغيرة في صف واحد من غير كلمة «عرض»
 // (طلب أحمد 2026-12-24). الترتيب: الكل، سيستم (لو موجود)، مراجعة، السلة.
 // شيب المراجعة رمادي لو مفيش مراجعة.
@@ -23631,17 +23369,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     item.unitName = info.unitName;
     item.how = 'terminal';
     saveFix(item);
-    msg.showSnackBar(
-      SnackBar(
-        content: w.Text(
-          _l(
-            context,
-            '✅ الترمنل ${f.tid} - ماكينة ${info.orderNum} (${info.unitName})',
-            '✅ Terminal ${f.tid} - machine ${info.orderNum} (${info.unitName})',
+    if (mounted) {
+      msg.showSnackBar(
+        SnackBar(
+          content: w.Text(
+            _l(
+              context,
+              '✅ الترمنل ${f.tid} - ماكينة ${info.orderNum} (${info.unitName})',
+              '✅ Terminal ${f.tid} - machine ${info.orderNum} (${info.unitName})',
+            ),
           ),
         ),
-      ),
-    );
+      );
+    }
     await _refresh();
   }
 
@@ -23950,6 +23690,41 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  // قائمة ⋮ الموحدة لكارت صور السيستم (التبويب/المراجعة وصفحة صور السيستم)
+  Widget _sysCardMenu(SysTotal s, String? imgPath, String nm) =>
+      PopupMenuButton<String>(
+        onSelected: (v) {
+          if (v == 'edit') editSysTotal(s);
+          if (v == 'open' && imgPath != null) {
+            _openSysImage(context, imgPath);
+          }
+          if (v == 'share' && imgPath != null) {
+            Share.shareXFiles([XFile(imgPath)], text: nm);
+          }
+          if (v == 'asBatch') markSystemAsBatch(s);
+          if (v == 'trash') _trashSys(s);
+          if (v == 'untrash') _untrashSys(s);
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
+          if (imgPath != null)
+            const PopupMenuItem(value: 'open', child: w.Text('فتح الصورة')),
+          if (imgPath != null)
+            const PopupMenuItem(value: 'share', child: w.Text('إرسال الصورة')),
+          if (imgPath != null)
+            PopupMenuItem(
+              value: 'asBatch',
+              enabled: !busy && !s.trashed,
+              child: const w.Text('دي صورة باتش'),
+            ),
+          PopupMenuItem(
+            value: s.trashed ? 'untrash' : 'trash',
+            enabled: !busy,
+            child: w.Text(s.trashed ? 'رجّعها من السلة' : 'حذف'),
+          ),
+        ],
+      );
+
   Widget _sysCard(SysTotal s) {
     if (s.notToday) {
       // كارت صغير زي ملف الدفع المستبعد: سطرين بالكتير و«صح ✓» للرجوع
@@ -24067,44 +23842,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ? _tintBorder(context, kReviewTone)
                   : _tone(context, kOk),
             ),
-            // v109: نفس ⋮ كارت صفحة صور السيستم
-            PopupMenuButton<String>(
-              onSelected: (v) {
-                if (v == 'edit') editSysTotal(s);
-                if (v == 'open' && imgPath != null)
-                  _openSysImage(context, imgPath);
-                if (v == 'share' && imgPath != null) {
-                  Share.shareXFiles([XFile(imgPath)], text: nm);
-                }
-                if (v == 'asBatch') markSystemAsBatch(s);
-                if (v == 'trash') _trashSys(s);
-                if (v == 'untrash') _untrashSys(s);
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
-                if (imgPath != null)
-                  const PopupMenuItem(
-                    value: 'open',
-                    child: w.Text('فتح الصورة'),
-                  ),
-                if (imgPath != null)
-                  const PopupMenuItem(
-                    value: 'share',
-                    child: w.Text('إرسال الصورة'),
-                  ),
-                if (imgPath != null)
-                  PopupMenuItem(
-                    value: 'asBatch',
-                    enabled: !busy,
-                    child: const w.Text('دي صورة باتش'),
-                  ),
-                PopupMenuItem(
-                  value: s.trashed ? 'untrash' : 'trash',
-                  enabled: !busy,
-                  child: w.Text(s.trashed ? 'رجّعها من السلة' : 'حذف'),
-                ),
-              ],
-            ),
+            _sysCardMenu(s, imgPath, nm),
           ],
         ),
       ),
@@ -24843,43 +24581,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ? _tintBorder(context, kErr)
                         : _tintBorder(context, kReviewTone)),
             ),
-            PopupMenuButton<String>(
-              onSelected: (v) {
-                if (v == 'edit') editSysTotal(s);
-                if (v == 'open' && imgPath != null)
-                  _openSysImage(context, imgPath);
-                if (v == 'share' && imgPath != null) {
-                  Share.shareXFiles([XFile(imgPath)], text: nm);
-                }
-                if (v == 'asBatch') markSystemAsBatch(s);
-                if (v == 'trash') _trashSys(s);
-                if (v == 'untrash') _untrashSys(s);
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'edit', child: w.Text('تعديل')),
-                if (imgPath != null)
-                  const PopupMenuItem(
-                    value: 'open',
-                    child: w.Text('فتح الصورة'),
-                  ),
-                if (imgPath != null)
-                  const PopupMenuItem(
-                    value: 'share',
-                    child: w.Text('إرسال الصورة'),
-                  ),
-                if (imgPath != null)
-                  PopupMenuItem(
-                    value: 'asBatch',
-                    enabled: !busy,
-                    child: const w.Text('دي صورة باتش'),
-                  ),
-                PopupMenuItem(
-                  value: s.trashed ? 'untrash' : 'trash',
-                  enabled: !busy,
-                  child: w.Text(s.trashed ? 'رجّعها من السلة' : 'حذف'),
-                ),
-              ],
-            ),
+            _sysCardMenu(s, imgPath, nm),
           ],
         ),
       ),
@@ -26889,49 +26591,59 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _refresh();
         }
       },
-      itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'edit',
-          child: w.Text(_l(context, 'تعديل', 'Edit')),
-        ),
-        PopupMenuItem(
-          value: 'open',
-          child: w.Text(_l(context, 'فتح الصورة', 'Open image')),
-        ),
-        PopupMenuItem(
-          value: 'share',
-          child: w.Text(_l(context, 'إرسال الصورة', 'Send image')),
-        ),
-        PopupMenuItem(
-          value: 'retid',
-          enabled: !busy,
-          child: w.Text(_l(context, 'إعادة قراءة الترمنل', 'Re-read terminal')),
-        ),
-        PopupMenuItem(
-          value: 'rescan',
-          enabled: !busy,
-          child: w.Text(
-            _l(context, 'إعادة فحص الصورة دي فقط', 'Rescan this image only'),
-          ),
-        ),
-        PopupMenuItem(
-          value: 'asSys',
-          enabled: !busy,
-          child: w.Text(_l(context, 'دي صورة سيستم', 'This is a system photo')),
-        ),
-        if (item.ign == 'trash')
+      itemBuilder: (_) {
+        final isTrash = item.ign == 'trash';
+        return [
           PopupMenuItem(
-            value: 'untrash',
-            enabled: !busy,
-            child: w.Text(_l(context, 'رجّعها من السلة', 'Restore from trash')),
-          )
-        else
-          PopupMenuItem(
-            value: 'trash',
-            enabled: !busy,
-            child: w.Text(_l(context, 'حذف', '🗑️ Delete (not a batch)')),
+            value: 'edit',
+            enabled: !isTrash,
+            child: w.Text(_l(context, 'تعديل', 'Edit')),
           ),
-      ],
+          PopupMenuItem(
+            value: 'open',
+            child: w.Text(_l(context, 'فتح الصورة', 'Open image')),
+          ),
+          PopupMenuItem(
+            value: 'share',
+            child: w.Text(_l(context, 'إرسال الصورة', 'Send image')),
+          ),
+          PopupMenuItem(
+            value: 'retid',
+            enabled: !busy && !isTrash,
+            child: w.Text(
+              _l(context, 'إعادة قراءة الترمنل', 'Re-read terminal'),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'rescan',
+            enabled: !busy && !isTrash,
+            child: w.Text(
+              _l(context, 'إعادة فحص الصورة دي فقط', 'Rescan this image only'),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'asSys',
+            enabled: !busy && !isTrash,
+            child: w.Text(
+              _l(context, 'دي صورة سيستم', 'This is a system photo'),
+            ),
+          ),
+          if (isTrash)
+            PopupMenuItem(
+              value: 'untrash',
+              enabled: !busy,
+              child: w.Text(
+                _l(context, 'رجّعها من السلة', 'Restore from trash'),
+              ),
+            )
+          else
+            PopupMenuItem(
+              value: 'trash',
+              enabled: !busy,
+              child: w.Text(_l(context, 'حذف', 'Delete')),
+            ),
+        ];
+      },
     );
     // v115: الإيصال المستبعد بيصغر لكارت صغير زي المستبعد في «إيصالات الدفع»
     if (_isCompactExcluded(item)) {
@@ -30710,33 +30422,6 @@ class _ReviewPageState extends State<ReviewPage> {
     );
   }
 
-  Widget _reviewValue(String label, String value) => Container(
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: kFsSm)),
-        const SizedBox(height: 8),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            value,
-            style: const TextStyle(
-              fontSize: kFsXl,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        const SizedBox.shrink(),
-      ],
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
     return _buildReview(context);
@@ -34087,7 +33772,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                               : _l(
                                   context,
                                   'مبالغ كتير ما اتقراتش، فالفرق هنا مش دليل. المبلغ اللي ما اتقراش = ${diff!.toStringAsFixed(2)} لو كل الإيصالات موجودة.',
-                                  'Some amounts were not read, so the difference is not proof. Unread amounts would total ${diff!.toStringAsFixed(2)} if all receipts are present.',
+                                  'Some amounts were not read, so the difference is not proof. Unread amounts would total ${diff.toStringAsFixed(2)} if all receipts are present.',
                                 )),
                     style: TextStyle(
                       fontSize: kFsSm,
@@ -35945,6 +35630,14 @@ class _MachinesPageState extends State<MachinesPage>
   }
 
   Future<void> shareOne(MResult r) async {
+    if (r.trashed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('الملف في السلة — رجّعه الأول عشان تبعته.'),
+        ),
+      );
+      return;
+    }
     final p = r.openPath;
     if (p == null || !File(p).existsSync()) {
       ScaffoldMessenger.of(context)
@@ -38532,7 +38225,9 @@ class _MachinesPageState extends State<MachinesPage>
                                         PopupMenuItem(
                                           value: 'share',
                                           enabled:
-                                              r.newName != null && !r.excluded,
+                                              r.newName != null &&
+                                              !r.excluded &&
+                                              !r.trashed,
                                           child: const Text('إرسال الملف'),
                                         ),
                                         PopupMenuItem(
@@ -38569,9 +38264,12 @@ class _MachinesPageState extends State<MachinesPage>
                                           ),
                                         ),
                                         if (r.verdict != 0)
-                                          const PopupMenuItem(
+                                          PopupMenuItem(
                                             value: 'clear',
-                                            child: Text('إلغاء علامة صح/غلط'),
+                                            enabled: !busy && !r.trashed,
+                                            child: const Text(
+                                              'إلغاء علامة صح/غلط',
+                                            ),
                                           ),
                                         PopupMenuItem(
                                           value: r.trashed
