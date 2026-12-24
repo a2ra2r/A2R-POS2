@@ -21442,16 +21442,14 @@ Widget _statChip(
 }) => Expanded(
   child: Builder(
     builder: (ctx) {
-      final cs = Theme.of(ctx).colorScheme;
       final dark = _isDark(ctx);
-      final dim = value == '0';
-      final col = dim ? cs.onSurfaceVariant.withAlpha(140) : _tone(ctx, c);
+      // كل نص في الكبسولة بلونها الظاهر حتى لو الرقم صفر (طلب أحمد 2026-12-24):
+      // الاسم والرقم والأيقونة نفس اللون، والأصفر أغمق في الفاتح عشان يبان.
+      final col = c == kWarn && !dark ? c.shade900 : _tone(ctx, c);
       final pillDeco = BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        color: dark ? Colors.white.withAlpha(18) : Colors.white.withAlpha(175),
-        border: Border.all(
-          color: dark ? Colors.white.withAlpha(22) : cs.primary.withAlpha(32),
-        ),
+        color: col.withAlpha(dark ? 26 : 20),
+        border: Border.all(color: col.withAlpha(dark ? 120 : 100)),
       );
       return Material(
         color: Colors.transparent,
@@ -21489,8 +21487,9 @@ Widget _statChip(
                             maxLines: 1,
                             style: TextStyle(
                               fontSize: kFsXs,
+                              fontWeight: FontWeight.w700,
                               height: 1.1,
-                              color: cs.onSurfaceVariant,
+                              color: col,
                             ),
                           ),
                         ),
@@ -21526,8 +21525,9 @@ Widget _statChip(
                                 maxLines: 1,
                                 style: TextStyle(
                                   fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
                                   height: 1.1,
-                                  color: cs.onSurfaceVariant,
+                                  color: col,
                                 ),
                               ),
                             ),
@@ -21581,8 +21581,8 @@ Widget _statHero(
               label,
               style: TextStyle(
                 fontSize: kFsSm,
-                fontWeight: FontWeight.w600,
-                color: cs.onSurfaceVariant,
+                fontWeight: FontWeight.w800,
+                color: cs.primary,
               ),
             ),
             Expanded(
@@ -21593,10 +21593,11 @@ Widget _statHero(
                   child: w.Text(
                     value,
                     textDirection: TextDirection.ltr,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
                       height: 1.05,
+                      color: cs.tertiary,
                     ),
                   ),
                 ),
@@ -22937,7 +22938,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Icons.receipt_long,
           'إيصالات',
           '${counted.length}',
-          Colors.blueGrey,
+          kInfo,
           inline: true,
         ),
         _statChip(
@@ -38463,14 +38464,9 @@ class _MachinesPageState extends State<MachinesPage>
                 Icons.drive_file_rename_outline,
                 'اتسمّى',
                 '$named',
-                Colors.blueGrey,
+                Colors.teal,
               ),
-              _statChip(
-                Icons.receipt_long,
-                'إيصالات',
-                '$totalRc',
-                Colors.blueGrey,
-              ),
+              _statChip(Icons.receipt_long, 'إيصالات', '$totalRc', kInfo),
               _statChip(Icons.hourglass_bottom, 'لسه', '$pendCount', kWarn),
               _statChip(
                 Icons.fact_check_outlined,
