@@ -4937,56 +4937,6 @@ Widget _outputCard(
 }
 
 // كارت الإعدادات مطوي في سطر ملخّص واحد (المصدر • الفترة • المخرجات) وبالضغط عليه يفتح بكل الإعدادات
-Widget _settingsCollapsed(
-  BuildContext context,
-  String summary,
-  List<Widget> children,
-) {
-  final cs = Theme.of(context).colorScheme;
-  return Container(
-    margin: const EdgeInsets.only(bottom: 6),
-    clipBehavior: Clip.antiAlias,
-    decoration: _glassSurface(context, radius: 18),
-    child: Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        // v116: مفتاح خاص بيه في الـ PageStorage. من غيره كان بيقرا مكان السكرول (رقم) بتاع
-        // لستة التقفيل (PageStorageKey بتاعها) على إنه «مفتوح/مقفول» لما يرجع يتبني بعد النزول والطلوع
-        // → type 'double' is not a subtype of 'bool?' → الشاشة كلها رمادي.
-        key: const PageStorageKey<String>('pos2-settings-collapsed'),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-        childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-        dense: true,
-        maintainState: true,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        leading: Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(
-            color: cs.primary.withAlpha(42),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: cs.primary.withAlpha(70)),
-          ),
-          child: Icon(Icons.tune_rounded, size: 17, color: cs.primary),
-        ),
-        title: Text(
-          summary,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: kFsSm, fontWeight: FontWeight.w500),
-        ),
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 Widget _switchRow(String label, bool v, void Function(bool)? onChanged) =>
     SwitchListTile(
       dense: true,
@@ -9024,69 +8974,6 @@ Widget _glassIconBox(BuildContext context, Widget child) {
     ),
     alignment: Alignment.center,
     child: child,
-  );
-}
-
-// شريط تنبيه أخطاء ذكي — يظهر فقط عند وجود مراجعة / فرق / ناقص
-Widget _errorAlertStrip(
-  BuildContext context, {
-  required String summary,
-  required VoidCallback onTap,
-}) {
-  final cs = Theme.of(context).colorScheme;
-  final dark = _isDark(context);
-  final errCol = _tone(context, kErr);
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            color: errCol.withAlpha(dark ? 44 : 28),
-            border: Border.all(color: errCol.withAlpha(dark ? 130 : 100)),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, size: 18, color: errCol),
-              const SizedBox(width: 8),
-              Expanded(
-                child: w.Text(
-                  summary,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: kFsSm,
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  color: errCol.withAlpha(dark ? 55 : 36),
-                ),
-                child: w.Text(
-                  _l(context, 'مراجعة', 'Review'),
-                  style: TextStyle(
-                    fontSize: kFsXs,
-                    fontWeight: FontWeight.w700,
-                    color: errCol,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
   );
 }
 
@@ -15812,6 +15699,7 @@ void applyEditedRead(ReceiptItem it, EditedBatchRead er) {
   it.ok = a.ok;
   it.alt = er.alt;
   it.txn = a.txn;
+  it.txnManual = false; // قراءة أوتوماتيك جديدة
   it.cands = a.cands;
   it.multiNote = a.multiNote;
   it.nearNote = a.nearNote;
@@ -18789,6 +18677,8 @@ class ReceiptItem {
   String? dateMain; // التاريخ الأغلب
   String? dateFix; // التاريخ اللي انت أكدته
   int? txn; // عدد معاملات الباتش المقروء من إيصال الإقفال
+  bool txnManual =
+      false; // العدد اتكتب يدوي في المراجعة (بيغلب القراءة الأوتوماتيك وبيتحفظ)
   bool reprintSummary;
   bool missingBatchClosed;
   List<double> cands =
@@ -18854,6 +18744,7 @@ class ReceiptItem {
     'dmain': dateMain,
     'dfix': dateFix,
     'txn': txn,
+    'txm': txnManual,
     'rep': reprintSummary,
     'nobc': missingBatchClosed,
     'cands': cands,
@@ -18898,6 +18789,7 @@ class ReceiptItem {
     it.notToday = m['nt'] == true;
     it.notTodayKeepDay = m['ntk'] is String ? m['ntk'] as String : null;
     it.txn = (m['txn'] as num?)?.toInt();
+    it.txnManual = m['txm'] == true;
     it.cands = ((m['cands'] as List?) ?? const [])
         .map((e) => (e as num).toDouble())
         .toList();
@@ -19541,6 +19433,7 @@ void saveFix(ReceiptItem item) {
       'tid': item.tid,
       if (item.dupDecision != null) 'dup': item.dupDecision,
       if (item.ign != null) 'ign': item.ign,
+      if (item.txnManual) 'txn': item.txn,
       if (item.dateFix != null) 'date': item.dateFix,
       if (item.notTodayKeepDay != null) 'ntk': item.notTodayKeepDay,
       'rep': item.reprintSummary,
@@ -19595,6 +19488,10 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
       item.ignoredDoc = false;
       item.userExcluded = true;
       item.ok = false;
+    }
+    if (fx.containsKey('txn')) {
+      item.txn = (fx['txn'] as num?)?.toInt();
+      item.txnManual = item.txn != null;
     }
     final fd = fx['date'];
     if (fd is String) {
@@ -21770,7 +21667,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool trashOnly = false; // السلة جوه زر المراجعة
   bool sysOnly = false;
   // v115: صور السيستم بقت وش التاني لنفس صفحة التقفيل (قلب كارت) بدل صفحة منفصلة
-  bool sysFlip = false;
   String _sysQ = '';
   int _sysSort = 1;
   bool _sysReviewOnly = false;
@@ -22882,7 +22778,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           'ناقص',
           '${missingTerminals.length}',
           kWarn,
-          onTap: missingTerminals.isEmpty ? null : openClosingReport,
+          onTap: missingTerminals.isEmpty ? null : _showHomeErrorsSheet,
           inline: true,
         ),
         _statChip(
@@ -24575,7 +24471,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> openClosingReport() async {
     setState(() {
       reportOpen = !reportOpen;
-      if (reportOpen) sysFlip = false;
     });
   }
 
@@ -24645,35 +24540,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // مفتاح صغير من غير أي كلمة: مقفول = الباتشات، مفتوح = صور السيستم
   // v115: بيقلب نفس صفحة التقفيل (قلب كارت) بدل ما يفتح صفحة منفصلة
-  Widget _sysSwitch(bool on) => Padding(
-    padding: const EdgeInsets.only(top: 2),
-    child: Transform.scale(
-      scale: 0.7,
-      child: Switch(
-        key: ValueKey(on ? 'pos2-sys-switch-on' : 'pos2-sys-switch-off'),
-        value: on,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        onChanged: (v) => setState(() => sysFlip = v),
-      ),
-    ),
-  );
-
-  // صف الشريط + السويتش: السويتش دايماً على الشمال الفعلي من الشريط (بغض النظر عن اتجاه اللغة)
-  Widget _sysStripRow(Widget strip, bool on) => Row(
-    textDirection: TextDirection.ltr,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _sysSwitch(on),
-      Expanded(
-        child: Directionality(
-          textDirection: Directionality.of(context),
-          child: strip,
-        ),
-      ),
-    ],
-  );
-
-  // v101: الكارت اتوافق عليه (علامة ✓ الخضرا = مبقاش محتاج مراجعة)؟ null = الكارت مش موجود في النتايج دلوقتي
+  // الكارت اتوافق عليه (علامة ✓ الخضرا = مبقاش محتاج مراجعة)؟ null = الكارت مش موجود في النتايج دلوقتي
   bool? _cardOkForBell(String key) {
     if (key.startsWith('sys:')) {
       final f = key.substring(4);
@@ -25058,129 +24925,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       vis.sort((a, b) => (b.amount ?? 0).compareTo(a.amount ?? 0));
     }
     return vis;
-  }
-
-  List<Widget> _sysPageChildren() {
-    _splitTrashedSys();
-    final trashCount =
-        processedItems.where((e) => e.ign == 'trash').length +
-        trashedSys.length;
-    final all = List<SysTotal>.from(sysReads);
-    final reviewCnt = all.where(_sysAttention).length;
-    final vis = _sysVisible();
-    final miss = _missingSystem();
-    // وش السيستم نفس شاشة التقفيل بنفس الشكل والأزرار: لا زر زيادة ولا
-    // ناقص («ضيف صورة باتش من المعرض» اتشال من هنا ومن قائمة ⋮ وبقى جوه زر «يدوي»،
-    // وشيب «باتشات» و«الباقي صح» زي شيب «سيستم» و«الباقي صح» في التقفيل).
-    return [
-      const SizedBox(height: 4),
-      Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _filterRowCompact(
-            context,
-            _sysReviewOnly,
-            all.length,
-            reviewCnt,
-            (v) => setState(() {
-              _sysReviewOnly = v;
-              trashOnly = false;
-            }),
-            trash: trashCount,
-            trashSelected: trashOnly && trashCount > 0,
-            onTrash: (v) => setState(() {
-              trashOnly = v;
-              if (v) {
-                // المحذوف بيبان في وش الباتشات، فبنقلب له على طول.
-                _sysReviewOnly = false;
-                reviewOnly = false;
-                sysOnly = false;
-                sysFlip = false;
-              }
-            }),
-          ),
-          if (processedItems.isNotEmpty)
-            ChoiceChip(
-              label: Text(
-                'باتشات (${processedItems.length})',
-                style: const TextStyle(fontSize: kFsSm),
-              ),
-              visualDensity: const VisualDensity(horizontal: -3, vertical: -3),
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              selected: false,
-              onSelected: (_) => setState(() => sysFlip = false),
-            ),
-        ],
-      ),
-      _reviewTools(
-        context,
-        hint: reviewCnt > 0
-            ? _l(
-                context,
-                '💡 اسحب صورة السيستم: صح ✓ في ناحية وغلط ✗ في الناحية التانية',
-                '💡 Swipe a system image: OK ✓ one way, wrong ✗ the other',
-              )
-            : '',
-        count: reviewCnt,
-        reviewOnly: _sysReviewOnly,
-        busy: busy,
-        onRestOk: _markRestOkSys,
-      ),
-      _listTools(
-        context,
-        remaining: reviewCnt,
-        total: all.length,
-        controller: _sysSearchCtl,
-        onQuery: (v) => setState(() => _sysQ = v),
-        sort: _sysSort,
-        sortLabels: const [
-          'الترتيب الأصلي',
-          'رقم الماكينة',
-          'المراجعة أولاً',
-          'المبلغ الأكبر',
-        ],
-        onSort: (v) => setState(() => _sysSort = v),
-      ),
-      _sysStripRow(
-        miss.isEmpty
-            ? const SizedBox.shrink()
-            : Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: _flagChip(
-                  context,
-                  '⚠️ ماكينات من غير صورة سيستم (${miss.length}): '
-                  '${miss.map((n) {
-                    final t = numToTid[n] != null ? terminals[numToTid[n]] : null;
-                    return t != null ? '$n ${t.unitName}' : '$n';
-                  }).join(' ، ')}',
-                  kReviewTone,
-                ),
-              ),
-        true,
-      ),
-      const SizedBox(height: 10),
-      if (all.isEmpty && busy) const _SkeletonList(),
-      if (all.isEmpty && !busy)
-        _emptyState(
-          context,
-          Icons.desktop_windows_outlined,
-          _l(context, 'مفيش صور سيستم لسه', 'No system images yet'),
-          _l(
-            context,
-            'اضغط "فحص التقفيل" علشان نقرا الباتشات وصور السيستم.',
-            'Tap "Scan closing" to read the batches and system images.',
-          ),
-        )
-      else if (vis.isEmpty)
-        const Padding(
-          padding: EdgeInsets.all(24),
-          child: Center(child: w.Text('مفيش نتايج.')),
-        ),
-      for (final s in vis) _sysPageCard(s),
-      const SizedBox(height: 64),
-    ];
   }
 
   Widget _alertStrip() {
@@ -27680,21 +27424,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _bellReconcileHome();
     _publishClosing(processedItems, sysReads);
     homeBusyG = busy;
-    final errParts = <String>[
-      if (reviewCount > 0) '$reviewCount ${_l(context, 'مراجعة', 'review')}',
-      if (missingTerminals.isNotEmpty)
-        '${missingTerminals.length} ${_l(context, 'ناقص', 'missing')}',
-    ];
-    // الجزء اللي فوق ثابت في الوشين: الإجمالي والحالة والأزرار زي ما هم، والمحتوى بس اللي بيتبدل
+    // نفس أماكن إيصالات الدفع بالظبط: ملخص، حالة/تلقائي، إعدادات، أزرار.
+    // شريط «مراجعة» الأحمر اتشال من الواجهتين لأنه مكرر مع كبسولة وشيب المراجعة.
     final topPart = <Widget>[
       _statsRow(),
-      const SizedBox(height: 8),
-      if (errParts.isNotEmpty)
-        _errorAlertStrip(
-          context,
-          summary: errParts.join(' • '),
-          onTap: _showHomeErrorsSheet,
-        ),
+      const SizedBox(height: 6),
       _runAllCard(),
       _statusBox(status, autoValue: autoScan, onAuto: (v) => _setAuto(v)),
       const SizedBox(height: 6),
@@ -27905,85 +27639,115 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         reviewCount: reviewCount,
         onRetryIssues: receiptReviewCount > 0 ? _rescanHomeIssues : null,
       ),
-      // v115: نفس الصفحة بتتقلب (قلب كارت) بين الباتشات وصور السيستم، وكل وش محتفظ بمكانه في السكرول
-      body: CardFlip(
-        flipped: sysFlip,
-        back: ListView(
-          key: const PageStorageKey('pos2-sys-list'),
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-          children: [...topPart, ..._sysPageChildren()],
-        ),
-        front: ListView(
-          key: const PageStorageKey('pos2-closing-list'),
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-          children: [
-            ...topPart,
-            if (reportOpen)
-              ClosingReportPage(
-                embedded: true,
-                onClose: () => setState(() => reportOpen = false),
-                items: processedItems,
-                sysReads: sysReads,
-                missing: missingTerminals,
-                warnings: List<String>.from(warnings),
-                subtitleOf: subtitleOf,
-                onOpen: editReceipt,
-                onOpenSys: editSysTotal,
-                onDayReport: makeDayDiffReport,
-              ),
-            // سطر العرض ظاهر على طول عشان «السلة» جنب «مراجعة» ما تختفيش
-            // حتى لو لسه مفيش عناصر.
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _filterRowCompact(
-                  context,
-                  reviewOnlyEff && !sysOnlyEff,
-                  processedItems.length,
-                  reviewCount,
-                  (v) => setState(() {
+      // السيستم من زر «سيستم» بس، والتنقل عادي في نفس القايمة من غير قلب كارت
+      body: ListView(
+        key: const PageStorageKey('pos2-closing-list'),
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+        children: [
+          ...topPart,
+          if (reportOpen)
+            ClosingReportPage(
+              embedded: true,
+              onClose: () => setState(() => reportOpen = false),
+              items: processedItems,
+              sysReads: sysReads,
+              missing: missingTerminals,
+              warnings: List<String>.from(warnings),
+              subtitleOf: subtitleOf,
+              onOpen: editReceipt,
+              onOpenSys: editSysTotal,
+              onDayReport: makeDayDiffReport,
+            ),
+          // سطر العرض ظاهر على طول عشان «السلة» جنب «مراجعة» ما تختفيش
+          // حتى لو لسه مفيش عناصر.
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _filterRowCompact(
+                context,
+                sysOnlyEff ? _sysReviewOnly : reviewOnlyEff,
+                sysOnlyEff ? sysReads.length : processedItems.length,
+                sysOnlyEff ? sysReads.where(_sysAttention).length : reviewCount,
+                (v) => setState(() {
+                  if (sysOnlyEff) {
+                    _sysReviewOnly = v;
+                  } else {
                     reviewOnly = v;
-                    trashOnly = false;
                     sysOnly = false;
-                  }),
-                  trash: trashCount,
-                  trashSelected: trashOnlyEff,
-                  onTrash: (v) => setState(() {
-                    trashOnly = v;
+                  }
+                  trashOnly = false;
+                }),
+                trash: trashCount,
+                trashSelected: trashOnlyEff,
+                onTrash: (v) => setState(() {
+                  trashOnly = v;
+                  if (v) {
+                    reviewOnly = false;
+                    sysOnly = false;
+                  }
+                }),
+              ),
+              if (sysReads.isNotEmpty)
+                ChoiceChip(
+                  label: Text(
+                    'سيستم (${sysReads.length})',
+                    style: const TextStyle(fontSize: kFsSm),
+                  ),
+                  visualDensity: const VisualDensity(
+                    horizontal: -3,
+                    vertical: -3,
+                  ),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  selected: sysOnlyEff,
+                  onSelected: (v) => setState(() {
+                    sysOnly = v;
                     if (v) {
                       reviewOnly = false;
-                      sysOnly = false;
+                      trashOnly = false;
+                    } else {
+                      _sysReviewOnly = false;
                     }
                   }),
                 ),
-                if (sysReads.isNotEmpty)
-                  ChoiceChip(
-                    label: Text(
-                      'سيستم (${sysReads.length})',
-                      style: const TextStyle(fontSize: kFsSm),
-                    ),
-                    visualDensity: const VisualDensity(
-                      horizontal: -3,
-                      vertical: -3,
-                    ),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    selected: sysOnlyEff,
-                    onSelected: (v) => setState(() {
-                      sysOnly = v;
-                      if (v) {
-                        reviewOnly = false;
-                        trashOnly = false;
-                      }
-                    }),
-                  ),
-              ],
-            ),
-            if (processedItems.isNotEmpty ||
-                sysReads.isNotEmpty ||
-                trashCount > 0) ...[
+            ],
+          ),
+          if (processedItems.isNotEmpty ||
+              sysReads.isNotEmpty ||
+              trashCount > 0) ...[
+            if (sysOnlyEff) ...[
+              _reviewTools(
+                context,
+                hint: sysReads.where(_sysAttention).isNotEmpty
+                    ? _l(
+                        context,
+                        '💡 اسحب صورة السيستم: صح ✓ في ناحية وغلط ✗ في الناحية التانية',
+                        '💡 Swipe a system image: OK ✓ one way, wrong ✗ the other',
+                      )
+                    : '',
+                count: sysReads.where(_sysAttention).length,
+                reviewOnly: _sysReviewOnly,
+                busy: busy,
+                onRestOk: _markRestOkSys,
+              ),
+              _listTools(
+                context,
+                remaining: sysReads.where(_sysAttention).length,
+                total: sysReads.length,
+                controller: _sysSearchCtl,
+                onQuery: (v) => setState(() => _sysQ = v),
+                sort: _sysSort,
+                sortLabels: const [
+                  'الترتيب الأصلي',
+                  'رقم الماكينة',
+                  'المراجعة أولاً',
+                  'المبلغ الأكبر',
+                ],
+                onSort: (v) => setState(() => _sysSort = v),
+              ),
+            ] else ...[
               _reviewTools(
                 context,
                 hint: reviewCount > 0
@@ -28014,44 +27778,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 onSort: (v) => setState(() => _sort = v),
               ),
             ],
-            // مفتاح قلب السيستم ما يظهرش لوحده تايه: بس لو فيه تنبيهات أو صور سيستم
-            if (missingTerminals.isNotEmpty ||
-                warnings.isNotEmpty ||
-                sysReads.isNotEmpty)
-              _sysStripRow(_alertStrip(), false),
-            const SizedBox(height: 10),
-            if (processedItems.isEmpty && busy) const _SkeletonList(),
-            if (processedItems.isEmpty && !busy && !trashOnlyEff)
-              _emptyState(
-                context,
-                Icons.receipt_long,
-                _l(context, 'مفيش إيصالات لسه', 'No receipts yet'),
-                _l(
-                  context,
-                  'اضغط "فحص التقفيل" علشان نقرا الباتشات وصور السيستم.',
-                  'Tap "Scan closing" to read the batches and system images.',
-                ),
-              ),
-            if (trashOnlyEff)
-              for (final s in trashedSys) _sysCard(s),
-            if (sysOnlyEff)
-              for (final s in sysReads) _sysCard(s)
-            else if (sysReviewCount > 0)
-              for (final s in sysReads.where(_sysNeedsReview)) _sysCard(s),
-            if (!sysOnlyEff &&
-                processedItems.isNotEmpty &&
-                visItems.isEmpty &&
-                sysReviewCount == 0)
-              Padding(
-                padding: const EdgeInsets.all(24),
-                child: Center(
-                  child: w.Text(_l(context, 'مفيش نتايج.', 'No results.')),
-                ),
-              ),
-            ..._receiptList(visItems),
-            const SizedBox(height: 64),
           ],
-        ),
+          if (sysOnlyEff && _missingSystem().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: _flagChip(
+                context,
+                '⚠️ ماكينات من غير صورة سيستم (${_missingSystem().length}): '
+                '${_missingSystem().map((n) {
+                  final t = numToTid[n] != null ? terminals[numToTid[n]] : null;
+                  return t != null ? '$n ${t.unitName}' : '$n';
+                }).join(' ، ')}',
+                kReviewTone,
+              ),
+            )
+          else if (!sysOnlyEff &&
+              (missingTerminals.isNotEmpty || warnings.isNotEmpty))
+            _alertStrip(),
+          const SizedBox(height: 10),
+          if (processedItems.isEmpty && busy) const _SkeletonList(),
+          if (processedItems.isEmpty && !busy && !trashOnlyEff)
+            _emptyState(
+              context,
+              Icons.receipt_long,
+              _l(context, 'مفيش إيصالات لسه', 'No receipts yet'),
+              _l(
+                context,
+                'اضغط "فحص التقفيل" علشان نقرا الباتشات وصور السيستم.',
+                'Tap "Scan closing" to read the batches and system images.',
+              ),
+            ),
+          if (trashOnlyEff)
+            for (final s in trashedSys) _sysCard(s),
+          if (sysOnlyEff) ...[
+            if (_sysVisible().isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: w.Text('مفيش نتايج.')),
+              ),
+            for (final s in _sysVisible())
+              s.notToday ? _sysCard(s) : _sysPageCard(s),
+          ] else if (sysReviewCount > 0)
+            for (final s in sysReads.where(_sysNeedsReview)) _sysCard(s),
+          if (!sysOnlyEff &&
+              processedItems.isNotEmpty &&
+              visItems.isEmpty &&
+              sysReviewCount == 0)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: w.Text(_l(context, 'مفيش نتايج.', 'No results.')),
+              ),
+            ),
+          if (!sysOnlyEff) ..._receiptList(visItems),
+          const SizedBox(height: 64),
+        ],
       ),
     );
   }
@@ -29229,76 +29010,6 @@ class _SysReviewPageState extends State<SysReviewPage>
   }
 }
 
-// v115: قلب الكارت (الباتشات ⇄ صور السيستم): دوران حوالين المحور الرأسي ~300ms، والاتجاه بيتعكس في العربي.
-// الوشين فاضلين عايشين (IndexedStack) فكل وش بيرجع لنفس مكانه في السكرول.
-class CardFlip extends StatefulWidget {
-  final bool flipped;
-  final Widget front;
-  final Widget back;
-  final Duration duration;
-  const CardFlip({
-    super.key,
-    required this.flipped,
-    required this.front,
-    required this.back,
-    this.duration = const Duration(milliseconds: 300),
-  });
-
-  @override
-  State<CardFlip> createState() => _CardFlipState();
-}
-
-class _CardFlipState extends State<CardFlip>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: widget.duration,
-    value: widget.flipped ? 1 : 0,
-  );
-
-  @override
-  void didUpdateWidget(CardFlip old) {
-    super.didUpdateWidget(old);
-    if (old.flipped != widget.flipped) {
-      widget.flipped ? _c.forward() : _c.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    final faces = [
-      KeyedSubtree(key: const ValueKey('pos2-flip-front'), child: widget.front),
-      KeyedSubtree(key: const ValueKey('pos2-flip-back'), child: widget.back),
-    ];
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (c, child) {
-        final t = Curves.easeInOut.transform(_c.value);
-        final showBack = t >= 0.5;
-        final a = (showBack ? t - 1 : t) * math.pi * (rtl ? -1 : 1);
-        return Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.0012)
-            ..rotateY(a),
-          child: IndexedStack(
-            index: showBack ? 1 : 0,
-            sizing: StackFit.expand,
-            children: faces,
-          ),
-        );
-      },
-    );
-  }
-}
-
 class SysLine {
   final String text;
   final bool ok;
@@ -30226,6 +29937,7 @@ class _ReviewPageState extends State<ReviewPage> {
   int rev = 0; // بيتغير لما الصورة تتدوّر علشان تتحدّث
   final done = <ReceiptItem>{};
   late TextEditingController amt;
+  late TextEditingController txnCtl;
   int? order;
   late PageController _pc;
   final ValueNotifier<bool> _zoomed = ValueNotifier<bool>(false);
@@ -30238,7 +29950,11 @@ class _ReviewPageState extends State<ReviewPage> {
   final Map<String, Map<String, dynamic>> _drafts = {};
   ReceiptItem get item => widget.items[idx];
   void _stash() {
-    _drafts[item.path] = {'amount': amt.text, 'order': order};
+    _drafts[item.path] = {
+      'amount': amt.text,
+      'order': order,
+      'txn': txnCtl.text,
+    };
   }
 
   Future<void> _leave() async {
@@ -30248,7 +29964,8 @@ class _ReviewPageState extends State<ReviewPage> {
       final d = _drafts[x.path];
       return d != null &&
           (d['amount'] != (x.amount > 0 ? x.amount.toStringAsFixed(2) : '') ||
-              d['order'] != x.orderNum);
+              d['order'] != x.orderNum ||
+              d['txn'] != (x.txn?.toString() ?? ''));
     }).toList();
     if (dirtyItems.isNotEmpty) {
       final choice = await showDialog<int>(
@@ -30409,12 +30126,14 @@ class _ReviewPageState extends State<ReviewPage> {
     idx = widget.initialIndex.clamp(0, widget.items.length - 1).toInt();
     _pc = PageController(initialPage: idx);
     amt = TextEditingController();
+    txnCtl = TextEditingController();
     load();
   }
 
   @override
   void dispose() {
     amt.dispose();
+    txnCtl.dispose();
     _pc.dispose();
     _zoomed.dispose();
     super.dispose();
@@ -30422,11 +30141,14 @@ class _ReviewPageState extends State<ReviewPage> {
 
   void load() {
     amt.text = item.amount > 0 ? item.amount.toStringAsFixed(2) : '';
+    // عدد المعاملات بيتقرا أوتوماتيك من الباتش وبيظهر هنا زي السيستم، ويتعدل يدوي لو غلط
+    txnCtl.text = item.txn?.toString() ?? '';
     order = item.orderNum;
     final draft = _drafts[item.path];
     if (draft != null) {
       amt.text = draft['amount'] as String;
       order = draft['order'] as int?;
+      txnCtl.text = (draft['txn'] as String?) ?? txnCtl.text;
     }
     if (!_cropPages.containsKey(item.path)) _loadCropView(item.path);
   }
@@ -30457,6 +30179,18 @@ class _ReviewPageState extends State<ReviewPage> {
       return;
     }
     final it = item;
+    final txnTxt = txnCtl.text.trim();
+    final txnVal = txnTxt.isEmpty ? null : int.tryParse(txnTxt);
+    if (txnTxt.isNotEmpty && (txnVal == null || txnVal < 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اكتب عدد معاملات صحيح أو سيبه فاضي.')),
+      );
+      return;
+    }
+    if (txnVal != it.txn) {
+      it.txn = txnVal;
+      it.txnManual = txnVal != null;
+    }
     it.amount = round2(v);
     it.batches = [it.amount];
     it.ok = true;
@@ -30804,6 +30538,7 @@ class _ReviewPageState extends State<ReviewPage> {
       if (!mounted || !identical(item, it)) return;
       setState(() {
         amt.text = it.amount.toStringAsFixed(2);
+        txnCtl.text = it.txn?.toString() ?? '';
         if (it.orderNum != null) order = it.orderNum;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -31318,6 +31053,26 @@ class _ReviewPageState extends State<ReviewPage> {
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          // عدد المعاملات زي السيستم: بيتقرا أوتوماتيك وبيتكتب هنا، ويتعدل يدوي لو غلط
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainer,
+              border: Border.all(color: Theme.of(context).colorScheme.outline),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: TextField(
+              controller: txnCtl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'عدد المعاملات',
+                helperText: 'بيتقرا أوتوماتيك من الباتش، عدّله لو غلط',
+                isDense: true,
+                border: InputBorder.none,
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -38321,11 +38076,6 @@ class _MachinesPageState extends State<MachinesPage>
     machCountByNum = mCounts;
     _syncBadge(machBadge, reviewN);
     machBusyG = busy;
-    final errParts = <String>[
-      if (reviewN > 0) '$reviewN ${_l(context, 'مراجعة', 'review')}',
-      if (missing.isNotEmpty)
-        '${missing.length} ${_l(context, 'ناقص', 'missing')}',
-    ];
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
@@ -38354,65 +38104,6 @@ class _MachinesPageState extends State<MachinesPage>
       body: ListView(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
         children: [
-          _settingsCollapsed(
-            context,
-            '${pdfDir != null ? baseName(pdfDir!) : _l(context, 'واتساب', 'WhatsApp')} • ${_periodLabelOf(days)}'
-            ' • ${_l(context, 'المخرجات', 'Output')}: ${destDir == defaultMDest ? _l(context, 'الافتراضي', 'Default') : baseName(destDir)}'
-            '${autoScan ? ' • ${_l(context, 'فحص تلقائي ✓', 'Auto-scan ✓')}' : ''}',
-            [
-              _countMethodsPanel(busy: busy, onChanged: () => setState(() {})),
-              const Divider(height: 4),
-              _sourceChips(
-                context,
-                busy: busy,
-                days: days,
-                onDays: (d) {
-                  setState(() => days = d);
-                  sharedDays.value = d;
-                },
-                periodLabel: _periodLabelOf(days),
-                sourcePath: pdfDir,
-                onPickSource: pickDir,
-                onUseWhatsApp: () {
-                  savePdfDir(null);
-                  setState(() => pdfDir = null);
-                },
-              ),
-              _outputCard(
-                context,
-                busy: busy,
-                outPath: destDir,
-                outIsDefault: destDir == defaultMDest,
-                onPickOut: pickOut,
-                onUseDefaultOut: useDefaultOut,
-                onOpenOut: openDest,
-              ),
-              _outputCard(
-                context,
-                busy: busy,
-                titleAr: 'مسار نسخ ملفات الدفع',
-                titleEn: 'Payment copy path',
-                outPath: transferPayDir ?? '',
-                outIsDefault: false,
-                unset: transferPayDir == null,
-                onPickOut: pickTransferPay,
-                onUseDefaultOut: () {
-                  saveTransferDir(true, null);
-                  setState(() => transferPayDir = null);
-                },
-                onOpenOut: openTransferPay,
-              ),
-            ],
-          ),
-          _runAllCard(),
-          _statusBox(status, autoValue: autoScan, onAuto: (v) => _setAuto(v)),
-          const SizedBox(height: 6),
-          if (errParts.isNotEmpty)
-            _errorAlertStrip(
-              context,
-              summary: errParts.join(' • '),
-              onTap: () => _showMachineErrorsSheet(missing),
-            ),
           _statHero(
             context,
             Icons.folder_copy_outlined,
@@ -38424,16 +38115,97 @@ class _MachinesPageState extends State<MachinesPage>
                 'اتسمّى',
                 '$named',
                 Colors.teal,
+                inline: true,
               ),
-              _statChip(Icons.receipt_long, 'إيصالات', '$totalRc', kInfo),
-              _statChip(Icons.hourglass_bottom, 'لسه', '$pendCount', kWarn),
+              _statChip(
+                Icons.receipt_long,
+                'إيصالات',
+                '$totalRc',
+                kInfo,
+                inline: true,
+              ),
+              _statChip(
+                Icons.hourglass_bottom,
+                'لسه',
+                '$pendCount',
+                kWarn,
+                inline: true,
+              ),
               _statChip(
                 Icons.fact_check_outlined,
                 'مراجعة',
                 '$reviewN',
                 kReviewTone,
+                inline: true,
+                onTap: reviewN == 0 && missing.isEmpty
+                    ? null
+                    : () => _showMachineErrorsSheet(missing),
               ),
             ],
+          ),
+          const SizedBox(height: 6),
+          _runAllCard(),
+          _statusBox(status, autoValue: autoScan, onAuto: (v) => _setAuto(v)),
+          const SizedBox(height: 6),
+          // نفس أماكن التقفيل بالظبط: ملخص، حالة/تلقائي، إعدادات، أزرار.
+          // شريط «مراجعة» الأحمر اتشال لأنه مكرر مع كبسولة وشيب المراجعة.
+          Builder(
+            builder: (c) {
+              final cs2 = Theme.of(c).colorScheme;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                clipBehavior: Clip.antiAlias,
+                decoration: _glassSurface(c, radius: 18),
+                child: InkWell(
+                  onTap: () => setState(() => settingsOpen = !settingsOpen),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: cs2.primary.withAlpha(42),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: cs2.primary.withAlpha(70),
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.tune_rounded,
+                            size: 17,
+                            color: cs2.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${pdfDir != null ? baseName(pdfDir!) : _l(context, 'واتساب', 'WhatsApp')} • ${_periodLabelOf(days)}'
+                            ' • ${_l(context, 'المخرجات', 'Output')}: ${destDir == defaultMDest ? _l(context, 'الافتراضي', 'Default') : baseName(destDir)}'
+                            '${autoScan ? ' • ${_l(context, 'فحص تلقائي ✓', 'Auto-scan ✓')}' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: kFsSm,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          settingsOpen ? Icons.expand_less : Icons.expand_more,
+                          size: 22,
+                          color: cs2.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(height: 6),
           _actionRow([
@@ -38469,6 +38241,62 @@ class _MachinesPageState extends State<MachinesPage>
               primary: reportOpen,
             ),
           ]),
+          if (settingsOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Divider(height: 4),
+                  _countMethodsPanel(
+                    busy: busy,
+                    onChanged: () => setState(() {}),
+                  ),
+                  const Divider(height: 4),
+                  _sourceChips(
+                    context,
+                    busy: busy,
+                    days: days,
+                    onDays: (d) {
+                      setState(() => days = d);
+                      sharedDays.value = d;
+                    },
+                    periodLabel: _periodLabelOf(days),
+                    sourcePath: pdfDir,
+                    onPickSource: pickDir,
+                    onUseWhatsApp: () {
+                      savePdfDir(null);
+                      setState(() => pdfDir = null);
+                    },
+                  ),
+                  _outputCard(
+                    context,
+                    busy: busy,
+                    outPath: destDir,
+                    outIsDefault: destDir == defaultMDest,
+                    onPickOut: pickOut,
+                    onUseDefaultOut: useDefaultOut,
+                    onOpenOut: openDest,
+                  ),
+                  _outputCard(
+                    context,
+                    busy: busy,
+                    titleAr: 'مسار نسخ ملفات الدفع',
+                    titleEn: 'Payment copy path',
+                    outPath: transferPayDir ?? '',
+                    outIsDefault: false,
+                    unset: transferPayDir == null,
+                    onPickOut: pickTransferPay,
+                    onUseDefaultOut: () {
+                      saveTransferDir(true, null);
+                      setState(() => transferPayDir = null);
+                    },
+                    onOpenOut: openTransferPay,
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
           if (reportOpen)
             MachinesReportPage(
               embedded: true,
