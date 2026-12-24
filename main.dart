@@ -34953,6 +34953,22 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
         ListView(
           padding: const EdgeInsets.all(8),
           children: [
+            // v110: تقرير آخر اليوم (إكسيل زيادة وعجز لكل وحدة) — أول الملخص زي ما كان
+            if (widget.onDayReport != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: FilledButton.icon(
+                  onPressed: () => widget.onDayReport!(),
+                  icon: const Icon(Icons.table_chart_outlined),
+                  label: w.Text(
+                    _l(
+                      context,
+                      '📊 تقرير آخر اليوم (زيادة وعجز)',
+                      '📊 End-of-day report (over/short)',
+                    ),
+                  ),
+                ),
+              ),
             // الإجمالي في سطر واحد واضح (المبلغ ما يتكسرش على سطرين)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -35082,22 +35098,6 @@ class _ClosingReportPageState extends State<ClosingReportPage> {
                   style: const TextStyle(fontSize: kFsMd),
                 ),
               ]),
-            // v110: تقرير آخر اليوم (إكسيل زيادة وعجز لكل وحدة)
-            if (widget.onDayReport != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: FilledButton.icon(
-                  onPressed: () => widget.onDayReport!(),
-                  icon: const Icon(Icons.table_chart_outlined),
-                  label: w.Text(
-                    _l(
-                      context,
-                      '📊 تقرير آخر اليوم (زيادة وعجز)',
-                      '📊 End-of-day report (over/short)',
-                    ),
-                  ),
-                ),
-              ),
             const SizedBox(height: 16),
           ],
         ),
