@@ -10838,6 +10838,18 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
     for (final l in lines)
       if (_pcIsAnchor(l)) l,
   ];
+  // صفحة فيها إيصال واحد بس (أو صورة إيصال واحدة من «يدوي»): كل سطور
+  // الصفحة إيصال واحد. الشبكة الافتراضية كانت بتقطّع الإيصال الواحد
+  // لخلايا، فالكارت والمبلغ بيروحوا خلية والإيصال خلية تانية.
+  if (anchors.length <= 1 && _pcAmountLabels(lines) <= 1) {
+    final one = _pcParseCell(lines);
+    if (one == null) return const [];
+    one.page = pageNo;
+    one.gridRow = 0;
+    one.gridCol = 0;
+    one.place = 'صفحة كاملة';
+    return [one];
+  }
   List<double> colC, rowC;
   if (anchors.length >= 2) {
     colC = _pcClusters([for (final a in anchors) a.cx], w * 0.09);
@@ -11169,10 +11181,12 @@ void _pcOrderByLayout(List<PcReceipt> list) {
       final a = int.tryParse(rs[i - 1].receiptNo);
       final b = int.tryParse(rs[i].receiptNo);
       if (a != null && b != null) {
-        if (b == a + 1) {
-          s += 3;
-        } else if (b == a - 1) {
-          s -= 3;
+        // الزيادة بتبقى +1 غالبًا، وبتبقى أكتر لما يكون فيه إيصال مش في
+        // الملف — الاتجاه لقدام لازم يتحسب برضه عشان ترتيب الصفحة يتحدد.
+        if (b > a) {
+          s += b == a + 1 ? 3 : 1;
+        } else if (b < a) {
+          s -= b == a - 1 ? 3 : 1;
         }
       }
       final ta = rs[i - 1].time, tb = rs[i].time;
@@ -11417,7 +11431,10 @@ void pcJudge(List<PcReceipt> list) {
       );
     }
     final no = int.tryParse(r.receiptNo);
-    if (!r.dupExact && no != null && prevNo != null && no != prevNo + 1) {
+    // «مش في مكانه» = رقم رجع لورا عن اللي قبله. الفرق لقدام (+2 مثلًا)
+    // معناه إيصالات مش في الملف مش إن ده في مكان غلط، وكان بيعلم 7
+    // إيصالات سليمة في ملف 24/12 على الفاضي.
+    if (!r.dupExact && no != null && prevNo != null && no <= prevNo) {
       r.seqNote = true;
       r.notes.add(
         'رقم الإيصال مش في مكانه: اللي قبله ${prevNo.toString().padLeft(6, '0')}',
@@ -11991,6 +12008,80 @@ class PcStopped implements Exception {
   const PcStopped();
 }
 
+// عدد سطور «AMOUNT» وحدها في الصفحة = عدد الإيصالات تقريبًا. إيصال واحد
+// على صفحة كبيرة بيبقى واحد، وشبكة 15 إيصال بتبقى 15 — بيفرق بين
+// الصفحة اللي فيها إيصال واحد (أو صورة إيصال واحدة) وصفحة الشبكة.
+int _pcAmountLabels(List<PcLine> lines) {
+  var n = 0, appr = 0;
+  for (final l in lines) {
+    final t = l.text.toUpperCase().replaceAll('0', 'O').trim();
+    if (t.length <= 8 && t.contains('AMOUNT')) n++;
+    // APPROVED حارس تاني: لو سطور AMOUNT ما اتقرتش ودي اتقرت، إيصالين
+    // ما يندمجوش في إيصال واحد بصمت.
+    if (t.contains('APPROVED')) appr++;
+  }
+  return n > appr ? n : appr;
+}
+
+// حدود أعمدة الإيصالات من امتداد سطور كل عمود (أول وآخر حبر)، وبعدها
+// منتصف المسافة بين آخر حبر في عمود وأول حبر في اللي بعده. بيرجّع null
+// لو الدليل ضعيف عشان الكود يرجع للطريقة القديمة.
+List<double>? _pcColBounds(
+  List<PcLine> lines,
+  List<double> rowC,
+  List<double> colC,
+  double w,
+  double pitch,
+) {
+  if (colC.isEmpty) return null;
+  final gap = colC.length > 1
+      ? (colC.last - colC.first) / (colC.length - 1)
+      : w / 5;
+  var lo = rowC.first, hi = rowC.first;
+  for (final y in rowC) {
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
+  }
+  lo -= pitch * 0.5;
+  hi += pitch * 0.9;
+  final left = List<double?>.filled(colC.length, null);
+  final right = List<double?>.filled(colC.length, null);
+  final count = List<int>.filled(colC.length, 0);
+  for (final l in lines) {
+    if (l.cy < lo || l.cy > hi) continue;
+    if (l.r - l.l > gap * 0.95) continue; // سطر طويل مدمج بين عمودين
+    var i = 0;
+    var best = (l.cx - colC[0]).abs();
+    for (var k = 1; k < colC.length; k++) {
+      final d = (l.cx - colC[k]).abs();
+      if (d < best) {
+        best = d;
+        i = k;
+      }
+    }
+    if (best > gap * 0.62) continue;
+    count[i]++;
+    if (left[i] == null || l.l < left[i]!) left[i] = l.l;
+    if (right[i] == null || l.r > right[i]!) right[i] = l.r;
+  }
+  final out = <double>[0];
+  for (var i = 1; i < colC.length; i++) {
+    final a = right[i - 1], b = left[i];
+    if (count[i - 1] < 2 || count[i] < 2 || a == null || b == null) {
+      return null;
+    }
+    // الحد ما يبعدش كتير عن منتصف مراكز الكروت، عشان خط إيد أو سطر
+    // شاذ ممتد ما يزحّش الحد ويقص من العمود اللي جنبه.
+    final mid = (colC[i - 1] + colC[i]) / 2;
+    out.add(((a + b) / 2).clamp(mid - gap * 0.3, mid + gap * 0.3).toDouble());
+  }
+  out.add(w);
+  for (var i = 1; i < out.length; i++) {
+    if (out[i] - out[i - 1] < gap * 0.45) return null;
+  }
+  return out;
+}
+
 Future<List<PcReceipt>> pcReadPage(
   List<int> bytes,
   int pageNo,
@@ -12023,6 +12114,18 @@ Future<List<PcReceipt>> pcReadPage(
   // إحداثيات OCR الصفحة الكاملة على نفس مقاس الصورة المرسومة.
   var rowC = _pcClusters([for (final a in anchorLines) a.cy], h * 0.09);
   var colC = _pcClusters([for (final a in anchorLines) a.cx], w * 0.09);
+  // صف واحد وعمود واحد = إيصال واحد كبير على الصفحة (زي صفحة 6 في ملف
+  // 24/12): تتقرا كلها إيصال واحد بدل ما تتقطّع شبكة.
+  if (rowC.length < 2 && colC.length < 2 && _pcAmountLabels(full) <= 1) {
+    page.dispose();
+    final one = _pcParseCell(full);
+    if (one == null) return pcExtractPage(full, pageNo);
+    one.page = pageNo;
+    one.gridRow = 0;
+    one.gridCol = 0;
+    one.place = 'صفحة كاملة';
+    return [one];
+  }
   var pitch = h * 0.285;
   if (rowC.length >= 2) {
     final diffs = [for (var i = 1; i < rowC.length; i++) rowC[i] - rowC[i - 1]]
@@ -12040,10 +12143,20 @@ Future<List<PcReceipt>> pcReadPage(
     }
   }
   if (rowC.length > 3) rowC = rowC.sublist(0, 3);
-  // أعمدة: حدود من منتصفات مراكز الكروت، ولو التجميع ناقص في صفحة
-  // كاملة نرجع لأخماس العرض
-  List<double> colBounds;
-  if (colC.length == 5) {
+  // أعمدة: الحدود من امتداد سطور كل عمود نفسه (أول وآخر حبر في العمود)
+  // مش من منتصفات سطر الكارت: رقم الكارت مش في نص الإيصال، فمنتصفاته
+  // بتزحّ الحدود لليسار والمبلغ (مصفوف على اليمين) بيتقص من حد العمود.
+  // لو الدليل ضعيف: منتصفات مراكز الكروت، وبعدها أخماس العرض.
+  // حدود الحبر بس لما عدد الأعمدة مظبوط (5) أو الصفحة جزئية أصلًا:
+  // صفحة كاملة تجميعها ناقص عمود لازم ترجع لأخماس العرض زي قبل كده،
+  // وإلا عمود كامل بيندمج في اللي جنبه وإيصالاته بتضيع.
+  final colBoundsFit = (colC.length == 5 || anchorLines.length < 10)
+      ? _pcColBounds(full, rowC, colC, w, pitch)
+      : null;
+  final List<double> colBounds;
+  if (colBoundsFit != null) {
+    colBounds = colBoundsFit;
+  } else if (colC.length == 5) {
     colBounds = [0, for (var i = 1; i < 5; i++) (colC[i - 1] + colC[i]) / 2, w];
   } else if (anchorLines.length >= 10) {
     colBounds = [for (var i = 0; i <= 5; i++) w * i / 5];
