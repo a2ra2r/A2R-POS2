@@ -8620,11 +8620,23 @@ Future<void> wipeEverything(BuildContext context) async {
     mergeStorePath,
     mStatePath,
     closingStatePath,
+    '$baseDir/.pdf_outputs.json',
     '$baseDir/id_debug.txt',
   ]) {
-    final f = File(p);
+    // الأساسي ونسخه الاحتياطية والمؤقتة مع بعض: مسح الأساسي لوحده كان
+    // بيخلي القراءة ترجع من .bak فالنتايج تظهر تاني بعد فتح التطبيق.
+    for (final suf in ['', '.bak', '.tmp', '.bad']) {
+      final f = File('$p$suf');
+      if (f.existsSync()) delFile(f);
+    }
+  }
+  // اللوج: الملف ونسخه، والنسخة اللي في الذاكرة كمان
+  for (final suf in ['', '.bak', '.tmp', '.bad']) {
+    final f = File('$_autoLogPath$suf');
     if (f.existsSync()) delFile(f);
   }
+  autoLogG.clear();
+  autoLogTick.value++;
   try {
     final cfg = _readCfg();
     cfg.remove('doneM');
@@ -20036,10 +20048,12 @@ Map<String, dynamic>? loadClosingState() {
 }
 
 void deleteClosingState() {
-  try {
-    final f = File(closingStatePath);
-    if (f.existsSync()) f.deleteSync();
-  } catch (_) {}
+  for (final suf in ['', '.bak', '.tmp', '.bad']) {
+    try {
+      final f = File('$closingStatePath$suf');
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
 }
 
 // Repeated scans reuse the selected output. Never overwrite an existing PDF.
@@ -20459,6 +20473,19 @@ Object? readJsonSafe(String path) {
       _dbg('safe-json: ${baseName(path)}.bak بايظ برضه ($e2)');
     }
     return null;
+  }
+}
+
+// مسح ملف حالة نهائي: الأساسي ونسخه (.bak/.tmp/.bad) مع بعض.
+// من غير كده «مسح كل حاجة» كان بيمسح الأساسي بس، والقراءة ترجع من .bak
+// فالنتايج والتصحيحات تظهر تاني زي ما هي بعد قفل التطبيق وفتحه.
+void deleteJsonSafe(String path) {
+  _jsonMainBad.remove(path);
+  for (final suf in ['', '.bak', '.tmp', '.bad']) {
+    try {
+      final f = File('$path$suf');
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
   }
 }
 
@@ -36947,7 +36974,9 @@ class _MachinesPageState extends State<MachinesPage>
       r.ctl.dispose();
     }
     results.clear();
-    saveMState(results);
+    // مسح نهائي لملف النتايج ونسخه: حفظ قايمة فاضية كان بيسيب .bak
+    // بالنتايج القديمة، ولو الأساسي ضاع أو باظ ترجع تاني.
+    deleteJsonSafe(mStatePath);
     setState(() => status = 'تم مسح $n ملف ونتيجة الفحص.');
   }
 
