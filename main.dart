@@ -11012,26 +11012,64 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
   }
 
   final cardCy = cardLine?.cy;
-  // سطور EGP الأول (أدق من كلمة AMOUNT)، وكلها تحت سطر الكارت بتاع
-  // الإيصال نفسه — مبلغ الإيصال اللي فوق بيظهر فوق سطر الكارت فبيترفض.
-  for (var i = 0; i < texts.length && r.amount == null; i++) {
-    if (cardCy != null && cell[i].cy <= cardCy) continue;
-    if (RegExp(r'E[CGQ6]P', caseSensitive: false).hasMatch(texts[i])) {
-      final v = amtBound(texts[i]);
-      if (v != null && v >= 1) r.amount = v;
-    }
+  // المبلغ: القيمة نفسها مطبوعة على سطرها («400.07 EGP» مصفوفة على يمين
+  // الإيصال) والليبل AMOUNT تحتها أو جنبها — مش على سطر الليبل. فالأولوية
+  // لسطر EGP نفسه، وبعده أقرب سطر مبلغ لسطر EGP (لو ML Kit قسم الكلمة
+  // سطرين)، والليبل يبقى احتياطي أخير. وكل مرشح لازم يكون تحت سطر الكارت
+  // بتاع الإيصال نفسه، عشان مبلغ الإيصال اللي فوق ما يتاخدش.
+  bool belowCard(int i) => cardCy == null || cell[i].cy > cardCy;
+  bool egpIn(String t) =>
+      RegExp(r'E[CGQ6O0]P', caseSensitive: false).hasMatch(_pcConfuse(t));
+  // سطر إصدار البرنامج («App Version 1.06 …») في آخر الإيصال بيتقرا
+  // رقم وياخد مكان المبلغ — مش مبلغ.
+  bool versionLine(String t) {
+    final u = t.toUpperCase();
+    return u.contains('VERSION') || u.contains('APP V');
   }
-  // وبعدها حوالين كلمة AMOUNT (نفس السطر وقبله وبعده بسطرين، تحسّبًا
-  // لميلان الإيصال)، من غير ما نطلع فوق سطر الكارت.
+
+  double? amountAt(int i) => versionLine(texts[i]) ? null : amtBound(texts[i]);
+
+  // 1) سطر فيه EGP ورقم: هو المبلغ.
+  for (var i = 0; i < texts.length && r.amount == null; i++) {
+    if (!belowCard(i) || !egpIn(texts[i])) continue;
+    final v = amountAt(i);
+    if (v != null && v >= 1) r.amount = v;
+  }
+  // 2) سطر فيه EGP من غير رقم (الكلمة والقيمة اتقسموا سطرين): أقرب سطر
+  //    مبلغ جنبه، من غير ما نطلع فوق سطر الكارت.
   if (r.amount == null) {
     for (var i = 0; i < texts.length && r.amount == null; i++) {
-      if (cardCy != null && cell[i].cy <= cardCy) continue;
-      final up2 = texts[i].toUpperCase().replaceAll('0', 'O');
-      if (!up2.contains('AMOUNT')) continue;
+      if (!belowCard(i) || !egpIn(texts[i]) || amountAt(i) != null) continue;
+      for (final d in [-1, 1, -2, 2]) {
+        final j = i + d;
+        if (j < 0 || j >= texts.length || !belowCard(j)) continue;
+        final v = amountAt(j);
+        if (v != null && v >= 1) {
+          r.amount = v;
+          break;
+        }
+      }
+    }
+  }
+  // 3) الليبل: أول مبلغ من سطر AMOUNT (أو اللي قبله) لحد الليبل اللي بعده،
+  //    تحسّبًا لميلان الإيصال، ومن غير ما نطلع فوق سطر الكارت.
+  if (r.amount == null) {
+    for (var i = 0; i < texts.length && r.amount == null; i++) {
+      if (!belowCard(i)) continue;
+      if (!texts[i].toUpperCase().replaceAll('0', 'O').contains('AMOUNT')) {
+        continue;
+      }
+      var stop = texts.length;
+      for (var k = i + 1; k < texts.length; k++) {
+        if (texts[k].toUpperCase().replaceAll('0', 'O').contains('AMOUNT')) {
+          stop = k;
+          break;
+        }
+      }
       for (final j in [i, i - 1, i + 1, i + 2]) {
-        if (j < 0 || j >= texts.length) continue;
-        if (j == i - 1 && cardCy != null && cell[j].cy <= cardCy) continue;
-        final v = amtBound(texts[j]);
+        if (j < 0 || j >= stop) continue;
+        if (j == i - 1 && !belowCard(j)) continue;
+        final v = amountAt(j);
         if (v != null && v >= 1) {
           r.amount = v;
           break;
@@ -11163,12 +11201,13 @@ const pcCatMissing = 'بيانات ناقصة';
 const pcCatOrder = [pcCatDup, pcCatSame, pcCatUnknown, pcCatSeq, pcCatMissing];
 
 // ترتيب الإيصالات حسب طريقة لزقها في الصفحة: في ناس بتبدأ من الشمال
-// وناس بتبدأ من اليمين (ملف 19/12 كان البداية من اليمين، فالفحص اللي
-// افترض الشمال علّم 69 إيصال «تسلسل مش في مكانه» والملف صح). الاتجاه
-// بيتكشف لكل صفحة لوحده من أرقام الإيصالات المطبوعة والوقت: بنجرّب
-// الأربع طرق (صف صف من الشمال/اليمين، عمود عمود من الشمال/اليمين)
-// والطريقة اللي أرقامها ماشية +1 ورا بعضها والوقت بيزيد هي الصح.
-// لو الدليل ضعيف أو متعادل يفضل الترتيب الأصلي زي ما هو من غير تخمين.
+// وناس بتبدأ من اليمين (ملف 19/12 وملف 24/12 البداية فيهما من اليمين).
+// الاتجاه بيتقرر مرة واحدة للملف كله مش لكل صفحة: صفحة فيها أرقام
+// إيصالات قليلة كانت بتصوّت غلط وتقلب نفسها (صفحة 1 في ملف 24/12
+// اتقلبت من اليمين للشمال وأرقامها بقت ماشية بالعكس). كل صفحة فيها
+// أرقام كفاية بتصوّت بالاتجاه اللي أرقامها ووقتها ماشيين فيه لقدام،
+// والتصويت بوزن قوة الدليل وبحارس قوي، والصفحة الضعيفة تمشي على اتجاه
+// الملف — وصفحة الإيصال الواحد (زي صفحة 6) ما بتصوّتش أصلًا.
 void _pcOrderByLayout(List<PcReceipt> list) {
   if (list.length < 3) return;
   final pages = <int, List<PcReceipt>>{};
@@ -11182,7 +11221,7 @@ void _pcOrderByLayout(List<PcReceipt> list) {
       final b = int.tryParse(rs[i].receiptNo);
       if (a != null && b != null) {
         // الزيادة بتبقى +1 غالبًا، وبتبقى أكتر لما يكون فيه إيصال مش في
-        // الملف — الاتجاه لقدام لازم يتحسب برضه عشان ترتيب الصفحة يتحدد.
+        // الملف — الاتجاه لقدام لازم يتحسب برضه عشان الاتجاه يتحدد.
         if (b > a) {
           s += b == a + 1 ? 3 : 1;
         } else if (b < a) {
@@ -11197,65 +11236,107 @@ void _pcOrderByLayout(List<PcReceipt> list) {
     return s;
   }
 
-  final ordered = <PcReceipt>[];
-  pages.forEach((page, rs) {
-    // ترتيب ثابت: مكان الشبكة أولًا، والترتيب الأصلي يكسر التعادل
-    List<PcReceipt> sortedBy(int Function(PcReceipt, PcReceipt) cmp) {
-      final idx = {for (var i = 0; i < rs.length; i++) rs[i]: i};
-      return [...rs]..sort((a, b) {
-        final c = cmp(a, b);
-        return c != 0 ? c : idx[a]!.compareTo(idx[b]!);
-      });
+  // ترتيب ثابت: مكان الشبكة أولًا، والترتيب الأصلي يكسر التعادل
+  List<PcReceipt> orderedBy(List<PcReceipt> rs, bool rtl, bool byColumn) {
+    final idx = {for (var i = 0; i < rs.length; i++) rs[i]: i};
+    int cmp(PcReceipt a, PcReceipt b) {
+      if (byColumn) {
+        if (a.gridCol != b.gridCol) {
+          return rtl ? b.gridCol - a.gridCol : a.gridCol - b.gridCol;
+        }
+        return a.gridRow - b.gridRow;
+      }
+      if (a.gridRow != b.gridRow) return a.gridRow - b.gridRow;
+      return rtl ? b.gridCol - a.gridCol : a.gridCol - b.gridCol;
     }
 
-    final cands = <(String, List<PcReceipt>)>[
-      (
-        'البداية من الشمال (صف صف)',
-        sortedBy(
-          (a, b) => a.gridRow != b.gridRow
-              ? a.gridRow - b.gridRow
-              : a.gridCol - b.gridCol,
-        ),
-      ),
-      (
-        'البداية من اليمين (صف صف)',
-        sortedBy(
-          (a, b) => a.gridRow != b.gridRow
-              ? a.gridRow - b.gridRow
-              : b.gridCol - a.gridCol,
-        ),
-      ),
-      (
-        'البداية من الشمال (عمود عمود)',
-        sortedBy(
-          (a, b) => a.gridCol != b.gridCol
-              ? a.gridCol - b.gridCol
-              : a.gridRow - b.gridRow,
-        ),
-      ),
-      (
-        'البداية من اليمين (عمود عمود)',
-        sortedBy(
-          (a, b) => a.gridCol != b.gridCol
-              ? b.gridCol - a.gridCol
-              : a.gridRow - b.gridRow,
-        ),
-      ),
-    ];
-    final scores = [for (final c in cands) scoreOf(c.$2)];
-    var best = 0;
-    for (var i = 1; i < cands.length; i++) {
-      if (scores[i] > scores[best]) best = i;
+    return [...rs]..sort((a, b) {
+      final c = cmp(a, b);
+      return c != 0 ? c : idx[a]!.compareTo(idx[b]!);
+    });
+  }
+
+  String labelOf(bool rtl, bool byColumn) =>
+      'البداية من ${rtl ? 'اليمين' : 'الشمال'} '
+      '(${byColumn ? 'عمود عمود' : 'صف صف'})';
+
+  // تصويت الاتجاه بوزن قوة الدليل، مش بعدد الصفحات: الصفحة اللي فيها
+  // 6 أرقام إيصالات مقروءة على الأقل ودليلها قوي (أحسن نتيجة 9 على
+  // الأقل وفرقها عن الاتجاه التاني 8 على الأقل، زي الحارس القديم) بس هي
+  // اللي تصوّت، ووزن صوتها هو الفرق نفسه. صفحة دليلها ضعيف ما تصوّتش
+  // وتمشي على اتجاه الملف، فما تقلبش نفسها لوحدها. وصفحة دليلها قوي
+  // عكس باقي الملف (لزق مختلف فعلًا) تفضل على اتجاهها هي.
+  // «عمود عمود» بيتصوّت عليه للملف كله بنفس الطريقة.
+  final pageScores = <int, Map<(bool, bool), int>>{};
+  var rtlWeight = 0, ltrWeight = 0;
+  pages.forEach((page, rs) {
+    final scores = <(bool, bool), int>{
+      for (final rtl in [false, true])
+        for (final byColumn in [false, true])
+          (rtl, byColumn): scoreOf(orderedBy(rs, rtl, byColumn)),
+    };
+    pageScores[page] = scores;
+    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
+    if (readable < 6) return;
+    final bestLtr = [
+      scores[(false, false)]!,
+      scores[(false, true)]!,
+    ].reduce((a, b) => a > b ? a : b);
+    final bestRtl = [
+      scores[(true, false)]!,
+      scores[(true, true)]!,
+    ].reduce((a, b) => a > b ? a : b);
+    if (bestRtl >= 9 && bestRtl - bestLtr >= 8) {
+      rtlWeight += bestRtl - bestLtr;
+    } else if (bestLtr >= 9 && bestLtr - bestRtl >= 8) {
+      ltrWeight += bestLtr - bestRtl;
     }
-    final second = ([...scores]..sort()).reversed.elementAt(1);
-    // دليل قوي وواضح بس: غير كده الترتيب الأصلي (صف صف من الشمال)
-    final chosen = (scores[best] >= 9 && scores[best] - second >= 8)
-        ? cands[best]
-        : cands[0];
-    for (final r in chosen.$2) {
-      r.layout = chosen.$1;
+  });
+  // من غير دليل قوي في أي اتجاه: الأصل (من الشمال) زي الأول.
+  final fileRtl = rtlWeight > ltrWeight;
+  var colWeight = 0, rowWeight = 0;
+  pages.forEach((page, rs) {
+    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
+    if (readable < 6) return;
+    final scores = pageScores[page]!;
+    final sRow = scores[(fileRtl, false)]!;
+    final sCol = scores[(fileRtl, true)]!;
+    if (sCol >= 9 && sCol - sRow >= 8) {
+      colWeight += sCol - sRow;
+    } else if (sRow >= 9 && sRow - sCol >= 8) {
+      rowWeight += sRow - sCol;
     }
-    ordered.addAll(chosen.$2);
+  });
+  final fileByColumn = colWeight > rowWeight;
+
+  final ordered = <PcReceipt>[];
+  pages.forEach((page, rs) {
+    final scores = pageScores[page]!;
+    // أحسن ترتيب للصفحة لوحده: لو دليله قوي وواضح عن اللي بعده، الصفحة
+    // تمشي عليه حتى لو عكس اتجاه الملف؛ غير كده تمشي على اتجاه الملف.
+    var bestKey = (fileRtl, fileByColumn);
+    var bestScore = scores[bestKey]!;
+    var secondScore = -1 << 30;
+    scores.forEach((key, score) {
+      if (score > bestScore) {
+        secondScore = bestScore;
+        bestScore = score;
+        bestKey = key;
+      } else if (score > secondScore) {
+        secondScore = score;
+      }
+    });
+    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
+    final strongOwn =
+        readable >= 6 && bestScore >= 9 && bestScore - secondScore >= 8;
+    final rtl = strongOwn ? bestKey.$1 : fileRtl;
+    final byColumn = strongOwn ? bestKey.$2 : fileByColumn;
+    final chosen = orderedBy(rs, rtl, byColumn);
+    final label = labelOf(rtl, byColumn);
+    for (final r in chosen) {
+      r.layout = label;
+    }
+    ordered.addAll(chosen);
   });
   list
     ..clear()
@@ -12023,65 +12104,6 @@ int _pcAmountLabels(List<PcLine> lines) {
   return n > appr ? n : appr;
 }
 
-// حدود أعمدة الإيصالات من امتداد سطور كل عمود (أول وآخر حبر)، وبعدها
-// منتصف المسافة بين آخر حبر في عمود وأول حبر في اللي بعده. بيرجّع null
-// لو الدليل ضعيف عشان الكود يرجع للطريقة القديمة.
-List<double>? _pcColBounds(
-  List<PcLine> lines,
-  List<double> rowC,
-  List<double> colC,
-  double w,
-  double pitch,
-) {
-  if (colC.isEmpty) return null;
-  final gap = colC.length > 1
-      ? (colC.last - colC.first) / (colC.length - 1)
-      : w / 5;
-  var lo = rowC.first, hi = rowC.first;
-  for (final y in rowC) {
-    if (y < lo) lo = y;
-    if (y > hi) hi = y;
-  }
-  lo -= pitch * 0.5;
-  hi += pitch * 0.9;
-  final left = List<double?>.filled(colC.length, null);
-  final right = List<double?>.filled(colC.length, null);
-  final count = List<int>.filled(colC.length, 0);
-  for (final l in lines) {
-    if (l.cy < lo || l.cy > hi) continue;
-    if (l.r - l.l > gap * 0.95) continue; // سطر طويل مدمج بين عمودين
-    var i = 0;
-    var best = (l.cx - colC[0]).abs();
-    for (var k = 1; k < colC.length; k++) {
-      final d = (l.cx - colC[k]).abs();
-      if (d < best) {
-        best = d;
-        i = k;
-      }
-    }
-    if (best > gap * 0.62) continue;
-    count[i]++;
-    if (left[i] == null || l.l < left[i]!) left[i] = l.l;
-    if (right[i] == null || l.r > right[i]!) right[i] = l.r;
-  }
-  final out = <double>[0];
-  for (var i = 1; i < colC.length; i++) {
-    final a = right[i - 1], b = left[i];
-    if (count[i - 1] < 2 || count[i] < 2 || a == null || b == null) {
-      return null;
-    }
-    // الحد ما يبعدش كتير عن منتصف مراكز الكروت، عشان خط إيد أو سطر
-    // شاذ ممتد ما يزحّش الحد ويقص من العمود اللي جنبه.
-    final mid = (colC[i - 1] + colC[i]) / 2;
-    out.add(((a + b) / 2).clamp(mid - gap * 0.3, mid + gap * 0.3).toDouble());
-  }
-  out.add(w);
-  for (var i = 1; i < out.length; i++) {
-    if (out[i] - out[i - 1] < gap * 0.45) return null;
-  }
-  return out;
-}
-
 Future<List<PcReceipt>> pcReadPage(
   List<int> bytes,
   int pageNo,
@@ -12143,20 +12165,12 @@ Future<List<PcReceipt>> pcReadPage(
     }
   }
   if (rowC.length > 3) rowC = rowC.sublist(0, 3);
-  // أعمدة: الحدود من امتداد سطور كل عمود نفسه (أول وآخر حبر في العمود)
-  // مش من منتصفات سطر الكارت: رقم الكارت مش في نص الإيصال، فمنتصفاته
-  // بتزحّ الحدود لليسار والمبلغ (مصفوف على اليمين) بيتقص من حد العمود.
-  // لو الدليل ضعيف: منتصفات مراكز الكروت، وبعدها أخماس العرض.
-  // حدود الحبر بس لما عدد الأعمدة مظبوط (5) أو الصفحة جزئية أصلًا:
-  // صفحة كاملة تجميعها ناقص عمود لازم ترجع لأخماس العرض زي قبل كده،
-  // وإلا عمود كامل بيندمج في اللي جنبه وإيصالاته بتضيع.
-  final colBoundsFit = (colC.length == 5 || anchorLines.length < 10)
-      ? _pcColBounds(full, rowC, colC, w, pitch)
-      : null;
+  // أعمدة: حدود من منتصفات مراكز الكروت، ولو التجميع ناقص في صفحة
+  // كاملة نرجع لأخماس العرض. (حدود الحبر من امتداد سطور كل عمود اتجربت
+  // على الموبايل في ملف 24/12: ما زوّدتش مبالغ، وضيّعت خلية كاملة من
+  // أول صف، فرجعنا لمنتصفات الكروت.)
   final List<double> colBounds;
-  if (colBoundsFit != null) {
-    colBounds = colBoundsFit;
-  } else if (colC.length == 5) {
+  if (colC.length == 5) {
     colBounds = [0, for (var i = 1; i < 5; i++) (colC[i - 1] + colC[i]) / 2, w];
   } else if (anchorLines.length >= 10) {
     colBounds = [for (var i = 0; i <= 5; i++) w * i / 5];
