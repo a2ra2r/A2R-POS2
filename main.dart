@@ -10907,6 +10907,52 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
   return out;
 }
 
+// مبلغ من نص سطر واحد: مبلغ صريح جنب EGP، وإلا رقم عشري، مع رفض
+// القيم الثابتة اللي بتتلقط غلط. برّه _pcParseCell عشان التمريرة
+// المكبّرة تستخدمه على سطر واحد لوحده.
+double? _pcAmountIn(String t) {
+  final tt = _pcConfuse(t);
+  // مبلغ صريح جنب EGP (من كونسول المشرف): بيتعامل مع النقطة الساقطة
+  // (40970EGP = 409.70) والآلاف بنقطة أو فاصلة أو مسافة، وEGP ممكن
+  // تتقرا ECP/EQP/EG6.
+  final egpM = RegExp(
+    r'(\d[\d,.\s]{0,10}?)\s*E[CGQ6]P',
+    caseSensitive: false,
+  ).firstMatch(tt);
+  if (egpM != null) {
+    final raw = egpM.group(1)!.trim();
+    final m2 = RegExp(r'(\d{1,3}(?:[.,]\d{3})+|\d+)[.,\s](\d{2})$')
+        .firstMatch(raw);
+    if (m2 != null) {
+      return double.tryParse(
+        '${m2.group(1)!.replaceAll(RegExp(r'[.,\s]'), '')}.${m2.group(2)}',
+      );
+    }
+    final tail = RegExp(r'(\d{1,3}(?:,\d{3})*|\d+)[.,](\d{2})$')
+        .firstMatch(raw);
+    if (tail != null) {
+      return double.tryParse(
+        '${tail.group(1)!.replaceAll(',', '')}.${tail.group(2)}',
+      );
+    }
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length >= 3 && digits.length <= 7) {
+      return double.tryParse(
+        '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}',
+      );
+    }
+  }
+  // مبلغ عشري عادي، مع رفض قيم ثابتة بتتلقط غلط (1.06 / سنة)
+  if (tt.contains('1.06') || RegExp(r'202\d').hasMatch(tt)) return null;
+  final m = RegExp(
+    r'(?<![\d.,])(\d{1,3}(?:,\d{3})*|\d+)\s*[.,]\s*(\d{2})(?!\d)',
+  ).firstMatch(tt);
+  if (m != null) {
+    return double.tryParse('${m.group(1)!.replaceAll(',', '')}.${m.group(2)}');
+  }
+  return null;
+}
+
 PcReceipt? _pcParseCell(List<PcLine> cellIn) {
   // ترتيب السطور من فوق لتحت دايمًا (ترتيب ML Kit الخام مش مضمون،
   // واختيار أول مبلغ كان بيلقط مبلغ الإيصال اللي فوق)
@@ -10966,50 +11012,7 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
   // المبلغ مربوط بسطر AMOUNT أو EGP، ولازم يكون تحت سطر الكارت بتاع
   // الإيصال نفسه — مبلغ الإيصال اللي فوق بيظهر فوق سطر الكارت فبيترفض.
   // وبناخد أول مرشح تحت الكارت (مبلغ الإيصال نفسه قبل أي جار تحت).
-  double? amtBound(String t) {
-    final tt = _pcConfuse(t);
-    // مبلغ صريح جنب EGP (من كونسول المشرف): بيتعامل مع النقطة الساقطة
-    // (40970EGP = 409.70) والآلاف بنقطة أو فاصلة أو مسافة، وEGP ممكن
-    // تتقرا ECP/EQP/EG6.
-    final egpM = RegExp(
-      r'(\d[\d,.\s]{0,10}?)\s*E[CGQ6]P',
-      caseSensitive: false,
-    ).firstMatch(tt);
-    if (egpM != null) {
-      final raw = egpM.group(1)!.trim();
-      final m2 = RegExp(r'(\d{1,3}(?:[.,]\d{3})+|\d+)[.,\s](\d{2})$')
-          .firstMatch(raw);
-      if (m2 != null) {
-        return double.tryParse(
-          '${m2.group(1)!.replaceAll(RegExp(r'[.,\s]'), '')}.${m2.group(2)}',
-        );
-      }
-      final tail = RegExp(r'(\d{1,3}(?:,\d{3})*|\d+)[.,](\d{2})$')
-          .firstMatch(raw);
-      if (tail != null) {
-        return double.tryParse(
-          '${tail.group(1)!.replaceAll(',', '')}.${tail.group(2)}',
-        );
-      }
-      final digits = raw.replaceAll(RegExp(r'\D'), '');
-      if (digits.length >= 3 && digits.length <= 7) {
-        return double.tryParse(
-          '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}',
-        );
-      }
-    }
-    // مبلغ عشري عادي، مع رفض قيم ثابتة بتتلقط غلط (1.06 / سنة)
-    if (tt.contains('1.06') || RegExp(r'202\d').hasMatch(tt)) return null;
-    final m = RegExp(
-      r'(?<![\d.,])(\d{1,3}(?:,\d{3})*|\d+)\s*[.,]\s*(\d{2})(?!\d)',
-    ).firstMatch(tt);
-    if (m != null) {
-      return double.tryParse(
-        '${m.group(1)!.replaceAll(',', '')}.${m.group(2)}',
-      );
-    }
-    return null;
-  }
+  double? amtBound(String t) => _pcAmountIn(t);
 
   final cardCy = cardLine?.cy;
   // المبلغ: القيمة نفسها مطبوعة على سطرها («400.07 EGP» مصفوفة على يمين
@@ -11206,8 +11209,8 @@ const pcCatOrder = [pcCatDup, pcCatSame, pcCatUnknown, pcCatSeq, pcCatMissing];
 // إيصالات قليلة كانت بتصوّت غلط وتقلب نفسها (صفحة 1 في ملف 24/12
 // اتقلبت من اليمين للشمال وأرقامها بقت ماشية بالعكس). كل صفحة فيها
 // أرقام كفاية بتصوّت بالاتجاه اللي أرقامها ووقتها ماشيين فيه لقدام،
-// والتصويت بوزن قوة الدليل وبحارس قوي، والصفحة الضعيفة تمشي على اتجاه
-// الملف — وصفحة الإيصال الواحد (زي صفحة 6) ما بتصوّتش أصلًا.
+// والأغلبية هي اللي تتطبق على كل الصفحات — وصفحة الإيصال الواحد
+// (زي صفحة 6) ما بتصوّتش أصلًا.
 void _pcOrderByLayout(List<PcReceipt> list) {
   if (list.length < 3) return;
   final pages = <int, List<PcReceipt>>{};
@@ -11260,78 +11263,40 @@ void _pcOrderByLayout(List<PcReceipt> list) {
       'البداية من ${rtl ? 'اليمين' : 'الشمال'} '
       '(${byColumn ? 'عمود عمود' : 'صف صف'})';
 
-  // تصويت الاتجاه بوزن قوة الدليل، مش بعدد الصفحات: الصفحة اللي فيها
-  // 6 أرقام إيصالات مقروءة على الأقل ودليلها قوي (أحسن نتيجة 9 على
-  // الأقل وفرقها عن الاتجاه التاني 8 على الأقل، زي الحارس القديم) بس هي
-  // اللي تصوّت، ووزن صوتها هو الفرق نفسه. صفحة دليلها ضعيف ما تصوّتش
-  // وتمشي على اتجاه الملف، فما تقلبش نفسها لوحدها. وصفحة دليلها قوي
-  // عكس باقي الملف (لزق مختلف فعلًا) تفضل على اتجاهها هي.
-  // «عمود عمود» بيتصوّت عليه للملف كله بنفس الطريقة.
-  final pageScores = <int, Map<(bool, bool), int>>{};
-  var rtlWeight = 0, ltrWeight = 0;
-  pages.forEach((page, rs) {
-    final scores = <(bool, bool), int>{
-      for (final rtl in [false, true])
-        for (final byColumn in [false, true])
-          (rtl, byColumn): scoreOf(orderedBy(rs, rtl, byColumn)),
-    };
-    pageScores[page] = scores;
+  // تصويت الاتجاه: الصفحة اللي فيها 6 أرقام إيصالات مقروءة على الأقل
+  // بتصوّت للاتجاه اللي ترتيبه أعلى. دليل ضعيف أو متعادل = ما تصوّتش.
+  var rtlVotes = 0, ltrVotes = 0, rtlScore = 0, ltrScore = 0;
+  for (final rs in pages.values) {
     final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
-    if (readable < 6) return;
+    if (readable < 6) continue;
     final bestLtr = [
-      scores[(false, false)]!,
-      scores[(false, true)]!,
+      scoreOf(orderedBy(rs, false, false)),
+      scoreOf(orderedBy(rs, false, true)),
     ].reduce((a, b) => a > b ? a : b);
     final bestRtl = [
-      scores[(true, false)]!,
-      scores[(true, true)]!,
+      scoreOf(orderedBy(rs, true, false)),
+      scoreOf(orderedBy(rs, true, true)),
     ].reduce((a, b) => a > b ? a : b);
-    if (bestRtl >= 9 && bestRtl - bestLtr >= 8) {
-      rtlWeight += bestRtl - bestLtr;
-    } else if (bestLtr >= 9 && bestLtr - bestRtl >= 8) {
-      ltrWeight += bestLtr - bestRtl;
+    if (bestRtl > bestLtr) {
+      rtlVotes++;
+      rtlScore += bestRtl;
+    } else if (bestLtr > bestRtl) {
+      ltrVotes++;
+      ltrScore += bestLtr;
     }
-  });
-  // من غير دليل قوي في أي اتجاه: الأصل (من الشمال) زي الأول.
-  final fileRtl = rtlWeight > ltrWeight;
-  var colWeight = 0, rowWeight = 0;
-  pages.forEach((page, rs) {
-    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
-    if (readable < 6) return;
-    final scores = pageScores[page]!;
-    final sRow = scores[(fileRtl, false)]!;
-    final sCol = scores[(fileRtl, true)]!;
-    if (sCol >= 9 && sCol - sRow >= 8) {
-      colWeight += sCol - sRow;
-    } else if (sRow >= 9 && sRow - sCol >= 8) {
-      rowWeight += sRow - sCol;
-    }
-  });
-  final fileByColumn = colWeight > rowWeight;
+  }
+  // تعادل في عدد الأصوات يرجع لمجموع الأدلة، ولو لسه متعادل: الأصل
+  // (من الشمال) زي الأول.
+  final rtl = rtlVotes != ltrVotes ? rtlVotes > ltrVotes : rtlScore > ltrScore;
 
   final ordered = <PcReceipt>[];
   pages.forEach((page, rs) {
-    final scores = pageScores[page]!;
-    // أحسن ترتيب للصفحة لوحده: لو دليله قوي وواضح عن اللي بعده، الصفحة
-    // تمشي عليه حتى لو عكس اتجاه الملف؛ غير كده تمشي على اتجاه الملف.
-    var bestKey = (fileRtl, fileByColumn);
-    var bestScore = scores[bestKey]!;
-    var secondScore = -1 << 30;
-    scores.forEach((key, score) {
-      if (score > bestScore) {
-        secondScore = bestScore;
-        bestScore = score;
-        bestKey = key;
-      } else if (score > secondScore) {
-        secondScore = score;
-      }
-    });
-    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
-    final strongOwn =
-        readable >= 6 && bestScore >= 9 && bestScore - secondScore >= 8;
-    final rtl = strongOwn ? bestKey.$1 : fileRtl;
-    final byColumn = strongOwn ? bestKey.$2 : fileByColumn;
-    final chosen = orderedBy(rs, rtl, byColumn);
+    final row = orderedBy(rs, rtl, false);
+    final col = orderedBy(rs, rtl, true);
+    final sRow = scoreOf(row), sCol = scoreOf(col);
+    // عمود عمود بس لما يبقى أحسن بوضوح، وإلا صف صف (الترتيب الطبيعي).
+    final byColumn = sCol >= 9 && sCol - sRow >= 8;
+    final chosen = byColumn ? col : row;
     final label = labelOf(rtl, byColumn);
     for (final r in chosen) {
       r.layout = label;
@@ -11480,19 +11445,7 @@ void pcJudge(List<PcReceipt> list) {
     // أول أرقام الكارت مش مطابقة لنوعه (AID/المطبوع) = احتمال غلطة
     // قراءة رقم، فالإيصال محتاج مراجعة بدل ما يعدّي «تمام» بصمت.
     if (r.card.isNotEmpty && r.brand.isNotEmpty) {
-      final p2 = int.tryParse(r.card.substring(0, 2)) ?? 0;
-      final p4 = int.tryParse(r.card.substring(0, 4)) ?? 0;
-      final binOk = switch (r.brand) {
-        'VISA' => r.card.startsWith('4'),
-        'MASTER' ||
-        'MASTERCARD' => (p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720),
-        'MEZZA' || 'MEEZA' =>
-          r.card.startsWith('5078') ||
-              r.card.startsWith('6068') ||
-              r.card.startsWith('639') ||
-              r.card.startsWith('506'),
-        _ => true,
-      };
+      final binOk = _pcCardBinOk(r.card, r.brand);
       if (!binOk) {
         r.review = true;
         r.notes.add(
@@ -12104,6 +12057,325 @@ int _pcAmountLabels(List<PcLine> lines) {
   return n > appr ? n : appr;
 }
 
+// ───────── التمريرة التانية: شريط الكارت وشريط المبلغ ─────────
+// القص الكامل للخلية بيتكبّر لحد 1100 بكسل عرض، وجواه كل حاجة: الليبلات
+// ورقم الإيصال والتاريخ وخط الإيد. التمريرة دي بتقص شريط رفيع حوالين
+// سطر واحد بس — سطر الكارت أو سطر المبلغ — من نفس صورة الصفحة، بتكبّره
+// 3.5× وبتقراه لوحده. الرقم بيتقرا أحسن لما ميكونش حواليه نص تاني،
+// والطباعة الحرارية الباهتة بتحتاج تكبير أكتر من اللي القص الكامل بيديه.
+// مفيش رقم متظبّط على ملف معيّن: مكان الشريط بيتاخد من سطر الصفحة نفسه
+// (سطر الكارت أو سطر AMOUNT) وطوله من طول سطر الصفحة، ولو السطر ما
+// اتقراش بيرجع لشبكة الصفوف اللي الصفحة نفسها طلّعتها.
+// التمريرة ما بتمسحش قراءة سليمة: بتاخد قيمتها بس لو القراءة القديمة
+// ناقصة أو فاشلة في فحص معقولية، أو لو تمريرتين مستقلتين في الشريط
+// اتفقوا على قيمة والقراءة القديمة كانت من تمريرة واحدة.
+const double _pcStripScale = 3.5; // تكبير الشريط فوق بكسل الصفحة
+// true = التمريرة بتشتغل لكل إيصال (المبلغ والكارت أهم حقلين، والقراءة
+// اللي عدّت كل الفحوصين ممكن تكون غلط برضه). false = للناقص/المشكوك بس.
+const bool pcStripEveryCell = true;
+
+double _pcMedianOf(List<double> v) {
+  if (v.isEmpty) return 0;
+  final s = [...v]..sort();
+  return s[s.length ~/ 2];
+}
+
+double _pcClampD(double v, double lo, double hi) =>
+    v < lo ? lo : (v > hi ? hi : v);
+
+// طول سطر الصفحة: وسيط ارتفاعات سطور القصّة (مش رقم ثابت).
+double _pcLineH(List<PcLine> ls) =>
+    _pcMedianOf([for (final l in ls) l.b - l.t]);
+
+// سطور القصّة (بإحداثيات صورة القص) -> إحداثيات الصفحة. نفس تحويل
+// _pcOcrCrop: الصورة اتكبّرت بـ scale وحواليها حاشية pad.
+List<PcLine> _pcPageLines(
+  List<PcLine> crop,
+  double x0,
+  double y0,
+  double scale,
+) {
+  const pad = 28.0;
+  return [
+    for (final l in crop)
+      PcLine(
+        l.text,
+        x0 + (l.cx - pad) / scale,
+        y0 + (l.cy - pad) / scale,
+        x0 + (l.l - pad) / scale,
+        x0 + (l.r - pad) / scale,
+        y0 + (l.t - pad) / scale,
+        y0 + (l.b - pad) / scale,
+      ),
+  ];
+}
+
+bool _pcIsAmountLabel(String t) {
+  final u = _pcConfuse(t.toUpperCase()).replaceAll(' ', '');
+  return u.contains('AMOUNT') || RegExp(r'E[CGQ6O0]P').hasMatch(u);
+}
+
+// مركز سطر المبلغ: سطر الليبل اللي معاه قيمة على نفس السطر أولًا، وبعده
+// أول سطر ليبلا مبلغ من فوق (الطباعة الصغيرة تحت فيها كلمة AMOUNT برضه).
+double? _pcAmtLineCy(List<PcLine> ls) {
+  double? top;
+  for (final l in ls) {
+    if (!_pcIsAmountLabel(l.text)) continue;
+    if (_pcAmountIn(l.text) != null) return l.cy;
+    if (top == null || l.cy < top) top = l.cy;
+  }
+  return top;
+}
+
+String _pcCardOfLines(List<PcLine> ls) {
+  for (final l in ls) {
+    final c = _pcCardIn(l.text);
+    if (c.isNotEmpty) return c;
+  }
+  return '';
+}
+
+double? _pcAmountOfLines(List<PcLine> ls) {
+  for (final l in ls) {
+    final v = _pcAmountIn(l.text);
+    if (v != null && v >= 1) return v;
+  }
+  return null;
+}
+
+// أول أرقام الكارت لازم تطابق النوع المطبوع على نفس الإيصال (BIN):
+// 4 = فيزا، 51-55 و2221-2720 = ماستر، 5078/6068/639/506 = ميزة.
+bool _pcCardBinOk(String card, String brand) {
+  if (card.length < 6) return false;
+  final p2 = int.tryParse(card.substring(0, 2)) ?? 0;
+  final p4 = int.tryParse(card.substring(0, 4)) ?? 0;
+  return switch (brand) {
+    'VISA' => card.startsWith('4'),
+    'MASTER' ||
+    'MASTERCARD' => (p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720),
+    'MEZZA' || 'MEEZA' =>
+      card.startsWith('5078') ||
+          card.startsWith('6068') ||
+          card.startsWith('639') ||
+          card.startsWith('506'),
+    _ => true,
+  };
+}
+
+// نوع الكارت من أول أرقامه — نفس قواعد _pcParseCell لما النوع المطبوع
+// ما يتقراش. بتتستخدم لما التمريرة المكبّرة تصلّح رقم كارت والنوع فاضي.
+String _pcBrandOfCard(String card) {
+  if (card.length < 6) return '';
+  final p2 = int.tryParse(card.substring(0, 2)) ?? 0;
+  final p4 = int.tryParse(card.substring(0, 4)) ?? 0;
+  if (card.startsWith('4')) return 'VISA';
+  if (card.startsWith('5078') ||
+      card.startsWith('6068') ||
+      card.startsWith('639') ||
+      card.startsWith('506')) {
+    return 'MEZZA';
+  }
+  if ((p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720)) return 'MASTER';
+  return '';
+}
+
+// آخر 4 أصفار: اللي الـ OCR ما قراهوش بيتحولوا أصفار، فده دليل إن الرقم
+// محتاج قراءة تانية — مش حكم إن الرقم غلط.
+bool _pcCardTailZero(String card) => card.length >= 4 && card.endsWith('0000');
+
+// مبلغ معقول: من 1 لـ 100000 جنيه بخانتين عشريتين. فحص معقولية مش تصحيح.
+bool _pcAmtOk(double? v) => v != null && v >= 1 && v <= 100000;
+
+Future<List<PcLine>> _pcStripOcr(
+  ui.Image page,
+  double x0,
+  double y0,
+  double x1,
+  double y1,
+  String tmpPath,
+  Future<List<PcLine>> Function(String path) ocr, {
+  int enhance = 0,
+}) {
+  final w = (x1 - x0).abs();
+  return _pcOcrCrop(
+    page,
+    x0,
+    y0,
+    x1,
+    y1,
+    tmpPath,
+    ocr,
+    enhance: enhance,
+    targetW: _pcClampD(w * _pcStripScale, 200, 4000),
+  );
+}
+
+// تمريرة تانية مقصّة على شريط الكارت وشريط المبلغ لإيصال واحد.
+// بتعدّل rec في مكانه (كارت/مبلغ/ملاحظات/مراجعة) وبترجع عدد الأشيار
+// اللي اتقرت (للتقرير والتشخيص).
+Future<int> _pcStripSecondPass(
+  ui.Image page,
+  PcReceipt rec,
+  List<PcReceipt> passes,
+  List<PcLine> cellLines,
+  List<PcLine> pageLines,
+  String tmpPath,
+  Future<List<PcLine>> Function(String path) ocr, {
+  required double x0,
+  required double y0,
+  required double x1,
+  required double y1,
+  required double rowCy,
+  required double pitch,
+}) async {
+  final pageH = page.height.toDouble();
+  final inCell = [
+    for (final l in pageLines)
+      if (l.cx >= x0 && l.cx <= x1 && l.cy >= y0 - pitch && l.cy <= y1 + pitch)
+        l,
+  ];
+  // سطر الكارت: من القص الكامل، وإلا من سطور الصفحة جوه الخلية، وإلا
+  // من مركز صف الكروت اللي الصفحة طلّعته.
+  final cardCy =
+      _pcLineCyWhereCard(cellLines) ?? _pcLineCyWhereCard(inCell) ?? rowCy;
+  final amtCy = _pcAmtLineCy(cellLines) ?? _pcAmtLineCy(inCell);
+  final lh = _pcLineH(cellLines) > 0 ? _pcLineH(cellLines) : pitch * 0.035;
+  final cardH = _pcClampD(lh * 2.4, pitch * 0.06, pitch * 0.30);
+  final amtH = _pcClampD(lh * 2.4, pitch * 0.06, pitch * 0.30);
+  // لو سطر المبلغ ما اتقراش خالص: الشريط بيتحط تحت سطر الكارت بالمسافة
+  // اللي الإيصالات دي بتطبعها بينهم (حوالي تلت المسافة بين الصفوف).
+  final amtCenter = amtCy ?? (cardCy + pitch * 0.345);
+  var touched = 0;
+  // ── شريط الكارت ──
+  final cTop = _pcClampD(cardCy - cardH / 2, 0, pageH);
+  final cBot = _pcClampD(cardCy + cardH / 2, 0, pageH);
+  try {
+    final s1 = _pcCardOfLines(
+      await _pcStripOcr(page, x0, cTop, x1, cBot, tmpPath, ocr),
+    );
+    touched++;
+    if (s1.isNotEmpty) {
+      final oldCard = rec.card;
+      if (oldCard.isEmpty || s1 != oldCard) {
+        final wellFormed = s1.length >= 16 && !_pcCardTailZero(s1);
+        final okNew = _pcCardBinOk(s1, rec.brand) && wellFormed;
+        final okOld =
+            oldCard.isNotEmpty &&
+            _pcCardBinOk(oldCard, rec.brand) &&
+            !_pcCardTailZero(oldCard);
+        final oldVotes = passes
+            .where((p) => p.card.isNotEmpty && p.card == oldCard)
+            .length;
+        var take = okNew && (!okOld || oldVotes < 2);
+        // كارت ناقص والقراءة الجديدة شكلها كارت كامل بس أول أرقامها مش
+        // مطابقة للنوع المطبوع (النوع نفسه ممكن يكون اتقرا من إيصال جاره):
+        // بناخد الرقم ونعلّمه للمراجعة بدل ما يفضل «مش معروف».
+        var flagged = false;
+        if (!take && oldCard.isEmpty && wellFormed) {
+          take = true;
+          flagged = true;
+        }
+        if (!take && okNew && okOld) {
+          // الاتنين معقولين: قراءة تالتة مستقلة بتحسم لو وافقت الشريط
+          final s2 = _pcCardOfLines(
+            await _pcStripOcr(
+              page,
+              x0,
+              cTop,
+              x1,
+              cBot,
+              tmpPath,
+              ocr,
+              enhance: 1,
+            ),
+          );
+          touched++;
+          if (s2 == s1) take = true;
+        }
+        if (take) {
+          rec.card = s1;
+          if (rec.brand.isEmpty) rec.brand = _pcBrandOfCard(s1);
+          rec.notes.add(
+            oldCard.isEmpty
+                ? 'رقم الكارت اتقرا في التمريرة المكبّرة'
+                : 'رقم الكارت اتصلح في التمريرة المكبّرة: كان $oldCard',
+          );
+          if (flagged) {
+            rec.review = true;
+            rec.notes.add(
+              'أول أرقام الكارت مش مطابقة لنوع ${rec.brand} — راجع من الصورة',
+            );
+          }
+        } else if (oldCard.isNotEmpty && okNew && okOld) {
+          rec.review = true;
+          rec.notes.add(
+            'رقم الكارت اتقرا مرتين مختلفين ($oldCard و $s1) — راجع من الصورة',
+          );
+        }
+      }
+    }
+  } catch (_) {}
+  // ── شريط المبلغ ──
+  final aTop = _pcClampD(amtCenter - amtH / 2, 0, pageH);
+  final aBot = _pcClampD(amtCenter + amtH / 2, 0, pageH);
+  try {
+    final s1 = _pcAmountOfLines(
+      await _pcStripOcr(page, x0, aTop, x1, aBot, tmpPath, ocr),
+    );
+    touched++;
+    if (s1 != null) {
+      final oldAmt = rec.amount;
+      if (oldAmt == null || (s1 - oldAmt).abs() > 0.004) {
+        final okNew = _pcAmtOk(s1);
+        final okOld = _pcAmtOk(oldAmt);
+        final oldVotes = passes
+            .where((p) => p.amount != null && p.amount == oldAmt)
+            .length;
+        var take = okNew && (!okOld || oldVotes < 2);
+        if (!take && okNew && okOld) {
+          // خط الإيد فوق المبلغ (توقيع/رقم) بيتشال بمسح الحبر الأزرق
+          final s2 = _pcAmountOfLines(
+            await _pcStripOcr(
+              page,
+              x0,
+              aTop,
+              x1,
+              aBot,
+              tmpPath,
+              ocr,
+              enhance: 3,
+            ),
+          );
+          touched++;
+          if (s2 == s1) take = true;
+        }
+        if (take) {
+          rec.amount = s1;
+          rec.notes.add(
+            oldAmt == null
+                ? 'المبلغ اتقرا في التمريرة المكبّرة'
+                : 'المبلغ اتصلح في التمريرة المكبّرة: كان ${oldAmt.toStringAsFixed(2)}',
+          );
+        } else if (oldAmt != null && okNew && okOld) {
+          rec.review = true;
+          rec.notes.add(
+            'المبلغ اتقرا مرتين مختلفين '
+            '(${oldAmt.toStringAsFixed(2)} و ${s1.toStringAsFixed(2)}) — راجع من الصورة',
+          );
+        }
+      }
+    }
+  } catch (_) {}
+  return touched;
+}
+
+double? _pcLineCyWhereCard(List<PcLine> ls) {
+  for (final l in ls) {
+    if (_pcCardIn(l.text).isNotEmpty) return l.cy;
+  }
+  return null;
+}
+
 Future<List<PcReceipt>> pcReadPage(
   List<int> bytes,
   int pageNo,
@@ -12200,10 +12472,12 @@ Future<List<PcReceipt>> pcReadPage(
       final y1 = (rowC[row] + pitch * 0.76).clamp(0.0, h);
       onProgress?.call('صفحة $pageNo — إيصال $cellNo من $totalCells…');
       final passes = <PcReceipt>[];
+      var cellLines = const <PcLine>[];
+      final cellScale = _pcClampD(1100 / (x1 - x0), 1, 4);
       try {
-        final p1 = _pcParseCell(
-          await _pcOcrCrop(page, x0, y0, x1, y1, tmpPath, ocr),
-        );
+        final l1 = await _pcOcrCrop(page, x0, y0, x1, y1, tmpPath, ocr);
+        cellLines = _pcPageLines(l1, x0, y0, cellScale);
+        final p1 = _pcParseCell(l1);
         if (p1 != null) passes.add(p1);
       } catch (_) {}
       if (passes.isEmpty) continue; // مكان فاضي
@@ -12266,6 +12540,34 @@ Future<List<PcReceipt>> pcReadPage(
         } catch (_) {}
       }
       final rec = _pcVoteMerge(passes);
+      // تمريرة تانية مقصّة على شريط الكارت وشريط المبلغ: قراءة مستقلة
+      // بمقياس أكبر للرقم لوحده. بتشتغل لكل إيصال (pcStripEveryCell) أو
+      // للناقص/المشكوك بس.
+      final suspect =
+          rec.card.isEmpty ||
+          rec.amount == null ||
+          _pcCardTailZero(rec.card) ||
+          (rec.card.isNotEmpty && !_pcCardBinOk(rec.card, rec.brand)) ||
+          rec.review;
+      if (pcStripEveryCell || suspect) {
+        try {
+          await _pcStripSecondPass(
+            page,
+            rec,
+            passes,
+            cellLines,
+            full,
+            tmpPath,
+            ocr,
+            x0: x0,
+            y0: y0,
+            x1: x1,
+            y1: y1,
+            rowCy: rowC[row],
+            pitch: pitch,
+          );
+        } catch (_) {}
+      }
       rec.page = pageNo;
       rec.gridRow = row;
       rec.gridCol = col;
