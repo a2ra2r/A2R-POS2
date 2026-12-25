@@ -10707,6 +10707,7 @@ class PcReceipt {
   bool seqNote = false; // ملاحظة تسلسل/وقت مش في مكانه
   bool missing = false; // بيانات ناقصة (رقم إيصال/وقت/تاريخ مش معروف)
   bool review = false; // تمريرات القراءة اختلفت على حقل — محتاج مراجعة
+  bool dupPrinted = false; // مطبوع عليه DUPLICATE/REPRINT على الإيصال نفسه
   String category = ''; // تصنيف المشكلة (فاضي = تمام)
 }
 
@@ -11139,6 +11140,15 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
   if (markers < 2 && card.isEmpty) return null; // مش إيصال (عنوان/فراغ)
   final r = PcReceipt();
   r.card = card;
+  // إيصال مطبوع عليه DUPLICATE RECEIPT / REPRINT: دي نسخة تانية من عملية
+  // أصلها ممكن يكون في ملف تاني، فما تعدّيش «تمام» بصمت حتى لو رقمها مش
+  // مكرر جوه الملف ده. (في ملف 24/12 أبو 48 إيصال كان فيه واحد كده
+  // ورقمه مش مكرر في الملف، فاتحسب مرة واتعلّم للمراجعة.)
+  final squashed = up.replaceAll(RegExp(r'[^A-Z]'), '').replaceAll('0', 'O');
+  r.dupPrinted =
+      squashed.contains('DUPLICATERECEIPT') ||
+      squashed.contains('DUPLICATE') ||
+      squashed.contains('REPRINT');
   // نوع الكارت (من كونسول المشرف): AID أولًا لأنه أدق من الاسم المطبوع
   // اللي ممكن يتاخد من إيصال مجاور، وبعده الاسم، وبعده أول الأرقام.
   final aidClean = _pcConfuse(up).replaceAll(' ', '');
@@ -11533,6 +11543,33 @@ void pcJudge(List<PcReceipt> list) {
       r.handwritten = '';
     }
   }
+  // تصليح رقم إيصال من تسلسل جيرانه: اللي قبله واللي بعده معروفين
+  // وبينهم رقم واحد بس، والإيصال اللي في النص رقمه ناقص أو قريب من
+  // المتوقع بغلطة خانة واحدة ووقته بين وقتيهم — ده الرقم المتوقع،
+  // بيتكتب بملاحظة بدل ما يفضل «مش معروف» أو غلط. (القراءة اليدوية
+  // للملف بتعمل كده بعينها على التسلسل كله، مش كل إيصال لوحده.)
+  for (var i = 1; i + 1 < list.length; i++) {
+    final a = int.tryParse(list[i - 1].receiptNo);
+    final b = int.tryParse(list[i + 1].receiptNo);
+    if (a == null || b == null || b != a + 2) continue;
+    final expected = (a + 1).toString().padLeft(6, '0');
+    final cur = list[i].receiptNo;
+    if (cur == expected) continue;
+    if (cur.isNotEmpty && _pcEdit(cur, expected) > 1) continue;
+    final t = list[i].time, ta = list[i - 1].time, tb = list[i + 1].time;
+    if (t.isNotEmpty &&
+        ta.isNotEmpty &&
+        tb.isNotEmpty &&
+        (t.compareTo(ta) < 0 || t.compareTo(tb) > 0)) {
+      continue;
+    }
+    list[i].receiptNo = expected;
+    list[i].notes.add(
+      cur.isEmpty
+          ? 'رقم الإيصال اتاخد من تسلسل اللي قبله واللي بعده'
+          : 'رقم الإيصال اتصلح من التسلسل: كان $cur',
+    );
+  }
   // مكرر بالظبط: نفس رقم الإيصال (أو RRN) ونفس الكارت والمبلغ، والمبلغ
   // لازم يكون معروف — الحكم ما يتبنيش على بيانات ناقصة.
   final seen = <String, PcReceipt>{};
@@ -11625,6 +11662,10 @@ void pcJudge(List<PcReceipt> list) {
     final majCount = list.where((r) => r.date == majDate).length;
     if (majCount >= list.length * 0.6) {
       for (final r in list) {
+        if (r.date.isEmpty) {
+          r.date = majDate;
+          r.notes.add('التاريخ اتاخد من تاريخ باقي الملف');
+        }
         if (r.date.isNotEmpty && r.date != majDate) {
           r.seqNote = true;
           r.notes.add('التاريخ مختلف عن تاريخ باقي الملف ($majDate)');
@@ -11647,6 +11688,21 @@ void pcJudge(List<PcReceipt> list) {
           'أول أرقام الكارت مش مطابقة لنوع ${r.brand} — احتمال خطأ قراءة رقم، راجع من الصورة',
         );
       }
+    }
+    if (r.dupPrinted && !r.dupExact) {
+      r.review = true;
+      r.notes.add(
+        'مطبوع عليه DUPLICATE RECEIPT — اتحسب مرة واحدة، اتأكد إن الأصل مش موجود في ملف تاني',
+      );
+    }
+    // آخر 6 أرقام RRN هي رقم الإيصال في إيصالات البنك الأهلي: لو الاتنين
+    // معروفين ومختلفين بغلطة خانة أو اتنين، واحدة من القراءتين غلط.
+    if (r.rrn.length == 12 &&
+        r.receiptNo.isNotEmpty &&
+        r.rrn.substring(6) != r.receiptNo &&
+        _pcEdit(r.rrn.substring(6), r.receiptNo) <= 2) {
+      r.review = true;
+      r.notes.add('رقم الإيصال مش مطابق لآخر أرقام RRN — راجع من الصورة');
     }
     if (r.review) r.unknown = true;
     if (r.card.isEmpty || r.amount == null) {
@@ -12073,6 +12129,40 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
         k('• محتاج مراجعة (قراءات مختلفة)'),
         PcCell(list.where((r) => r.review).length),
       ],
+    if (list.any((r) => r.dupPrinted))
+      [
+        k('• مطبوع عليه DUPLICATE'),
+        PcCell(list.where((r) => r.dupPrinted).length),
+      ],
+    // أرقام إيصالات ناقصة من التسلسل: معلومة في الملخص بس، مش مشكلة على
+    // إيصال بعينه (ممكن إيصالات مش في الملف أصلًا)، بس عدد كبير منها
+    // معناه عمود/صفحة ضاعت من القراءة زي ما حصل في أول صفحة 24/12.
+    if (() {
+      final nos = {
+        for (final r in list)
+          if (!r.dupExact && int.tryParse(r.receiptNo) != null)
+            int.parse(r.receiptNo),
+      };
+      if (nos.length < 3) return false;
+      final lo = nos.reduce((a, b) => a < b ? a : b);
+      final hi = nos.reduce((a, b) => a > b ? a : b);
+      return hi - lo + 1 - nos.length > 0 && hi - lo < list.length * 3;
+    }())
+      [
+        k('أرقام إيصالات ناقصة في التسلسل'),
+        PcCell(() {
+          final nos = {
+            for (final r in list)
+              if (!r.dupExact && int.tryParse(r.receiptNo) != null)
+                int.parse(r.receiptNo),
+          };
+          final lo = nos.reduce((a, b) => a < b ? a : b);
+          final hi = nos.reduce((a, b) => a > b ? a : b);
+          return '${hi - lo + 1 - nos.length} رقم بين '
+              '${lo.toString().padLeft(6, '0')} و${hi.toString().padLeft(6, '0')}'
+              ' — ممكن إيصالات مش في الملف، ولو العدد كبير راجع إن مفيش عمود أو صفحة ضاعت';
+        }()),
+      ],
     [k('الملف'), PcCell(srcName)],
     [
       k('الألوان'),
@@ -12183,6 +12273,7 @@ void _pcMergeMissing(PcReceipt r, PcReceipt? o) {
   if (r.rrn.isEmpty) r.rrn = o.rrn;
   if (r.brand.isEmpty) r.brand = o.brand;
   if (r.handwritten.isEmpty) r.handwritten = o.handwritten;
+  r.dupPrinted = r.dupPrinted || o.dupPrinted;
 }
 
 // دمج تمريرات قراءة نفس الإيصال بالتصويت على الكارت والمبلغ ورقم
@@ -12410,6 +12501,24 @@ Future<List<PcLine>> _pcStripOcr(
   );
 }
 
+// رقم إيصال من سطور شريط: رقم واقف لوحده 4-7 خانات (مش رقم الباتش
+// اللي على الشمال، فبيتاخد اللي على اليمين لو فيه أكتر من واحد).
+String _pcReceiptNoOfLines(List<PcLine> ls) {
+  PcLine? best;
+  var bestNo = '';
+  for (final l in ls) {
+    final t = _pcConfuse(pcNormDigits(l.text))
+        .trim()
+        .replaceAll(RegExp(r'^[:.,]+|[:.,]+$'), '');
+    if (!RegExp(r'^\d{4,7}$').hasMatch(t) || t.startsWith('000')) continue;
+    if (best == null || l.cx > best.cx) {
+      best = l;
+      bestNo = t.padLeft(6, '0');
+    }
+  }
+  return bestNo;
+}
+
 // تمريرة تانية مقصّة على شريط الكارت وشريط المبلغ لإيصال واحد.
 // بتعدّل rec في مكانه (كارت/مبلغ/ملاحظات/مراجعة) وبترجع عدد الأشيار
 // اللي اتقرت (للتقرير والتشخيص).
@@ -12614,6 +12723,31 @@ Future<int> _pcStripSecondPass(
       }
     }
   } catch (_) {}
+  // ── شريط رقم الإيصال (لو ناقص بس) ──
+  if (rec.receiptNo.isEmpty) {
+    double? labelCy;
+    for (final l in [...cellLines, ...inCell]) {
+      final t = l.text.toUpperCase().replaceAll('1', 'I');
+      if (t.contains('RECEIPT')) {
+        labelCy = l.cy;
+        break;
+      }
+    }
+    if (labelCy != null) {
+      try {
+        final top = _pcClampD(labelCy - lh * 0.6, 0, pageH);
+        final bot = _pcClampD(labelCy + lh * 2.2, 0, pageH);
+        final no = _pcReceiptNoOfLines(
+          await _pcStripOcr(page, x0, top, x1, bot, tmpPath, ocr),
+        );
+        touched++;
+        if (no.isNotEmpty) {
+          rec.receiptNo = no;
+          rec.notes.add('رقم الإيصال اتقرا في التمريرة المكبّرة');
+        }
+      } catch (_) {}
+    }
+  }
   return touched;
 }
 
@@ -12843,9 +12977,24 @@ Future<List<PcReceipt>> pcReadPage(
       // تمريرة تانية مقصّة على شريط الكارت وشريط المبلغ: قراءة مستقلة
       // بمقياس أكبر للرقم لوحده. بتشتغل لكل إيصال (pcStripEveryCell) أو
       // للناقص/المشكوك بس.
+      // المشكوك أوسع: قيمة جت من تمريرة واحدة بس (التمريرة التانية ما
+      // قرتهاش) ما حدش تحدّاها، فالشريط المكبّر يتحداها. القراءة
+      // اليدوية بتقرا كل إيصال مكبّر لوحده، وده أقرب حاجة ليها من غير
+      // ما الشريط يشتغل لكل إيصال ويبطّأ الفحص كله.
+      bool agreed(List<Object?> vals) {
+        final v = [
+          for (final x in vals)
+            if (x != null && x != '') x,
+        ];
+        return v.any((x) => v.where((y) => y == x).length >= 2);
+      }
+
       final suspect =
           rec.card.isEmpty ||
           rec.amount == null ||
+          rec.receiptNo.isEmpty ||
+          !agreed([for (final p in passes) p.card]) ||
+          !agreed([for (final p in passes) p.amount]) ||
           _pcCardTailZero(rec.card) ||
           (rec.card.isNotEmpty && !_pcCardBinOk(rec.card, rec.brand)) ||
           rec.review;
