@@ -11263,40 +11263,73 @@ void _pcOrderByLayout(List<PcReceipt> list) {
       'البداية من ${rtl ? 'اليمين' : 'الشمال'} '
       '(${byColumn ? 'عمود عمود' : 'صف صف'})';
 
-  // تصويت الاتجاه: الصفحة اللي فيها 6 أرقام إيصالات مقروءة على الأقل
-  // بتصوّت للاتجاه اللي ترتيبه أعلى. دليل ضعيف أو متعادل = ما تصوّتش.
-  var rtlVotes = 0, ltrVotes = 0, rtlScore = 0, ltrScore = 0;
-  for (final rs in pages.values) {
+  // تصويت الاتجاه بوزن قوة الدليل، مش بعدد الصفحات: الصفحة اللي فيها
+  // 6 أرقام إيصالات مقروءة على الأقل ودليلها قوي (أحسن نتيجة 9 على
+  // الأقل وفرقها عن الاتجاه التاني 8 على الأقل) بس هي اللي تصوّت،
+  // ووزن صوتها هو الفرق نفسه. الصفحة الضعيفة تمشي على اتجاه الملف،
+  // وصفحة دليلها قوي عكس باقي الملف تفضل على اتجاهها هي.
+  final pageScores = <int, Map<(bool, bool), int>>{};
+  var rtlWeight = 0, ltrWeight = 0;
+  pages.forEach((page, rs) {
+    final scores = <(bool, bool), int>{
+      for (final rtl in [false, true])
+        for (final byColumn in [false, true])
+          (rtl, byColumn): scoreOf(orderedBy(rs, rtl, byColumn)),
+    };
+    pageScores[page] = scores;
     final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
-    if (readable < 6) continue;
+    if (readable < 6) return;
     final bestLtr = [
-      scoreOf(orderedBy(rs, false, false)),
-      scoreOf(orderedBy(rs, false, true)),
+      scores[(false, false)]!,
+      scores[(false, true)]!,
     ].reduce((a, b) => a > b ? a : b);
     final bestRtl = [
-      scoreOf(orderedBy(rs, true, false)),
-      scoreOf(orderedBy(rs, true, true)),
+      scores[(true, false)]!,
+      scores[(true, true)]!,
     ].reduce((a, b) => a > b ? a : b);
-    if (bestRtl > bestLtr) {
-      rtlVotes++;
-      rtlScore += bestRtl;
-    } else if (bestLtr > bestRtl) {
-      ltrVotes++;
-      ltrScore += bestLtr;
+    if (bestRtl >= 9 && bestRtl - bestLtr >= 8) {
+      rtlWeight += bestRtl - bestLtr;
+    } else if (bestLtr >= 9 && bestLtr - bestRtl >= 8) {
+      ltrWeight += bestLtr - bestRtl;
     }
-  }
-  // تعادل في عدد الأصوات يرجع لمجموع الأدلة، ولو لسه متعادل: الأصل
-  // (من الشمال) زي الأول.
-  final rtl = rtlVotes != ltrVotes ? rtlVotes > ltrVotes : rtlScore > ltrScore;
+  });
+  final fileRtl = rtlWeight > ltrWeight;
+  var colWeight = 0, rowWeight = 0;
+  pages.forEach((page, rs) {
+    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
+    if (readable < 6) return;
+    final scores = pageScores[page]!;
+    final sRow = scores[(fileRtl, false)]!;
+    final sCol = scores[(fileRtl, true)]!;
+    if (sCol >= 9 && sCol - sRow >= 8) {
+      colWeight += sCol - sRow;
+    } else if (sRow >= 9 && sRow - sCol >= 8) {
+      rowWeight += sRow - sCol;
+    }
+  });
+  final fileByColumn = colWeight > rowWeight;
 
   final ordered = <PcReceipt>[];
   pages.forEach((page, rs) {
-    final row = orderedBy(rs, rtl, false);
-    final col = orderedBy(rs, rtl, true);
-    final sRow = scoreOf(row), sCol = scoreOf(col);
-    // عمود عمود بس لما يبقى أحسن بوضوح، وإلا صف صف (الترتيب الطبيعي).
-    final byColumn = sCol >= 9 && sCol - sRow >= 8;
-    final chosen = byColumn ? col : row;
+    final scores = pageScores[page]!;
+    var bestKey = (fileRtl, fileByColumn);
+    var bestScore = scores[bestKey]!;
+    var secondScore = -1 << 30;
+    scores.forEach((key, score) {
+      if (score > bestScore) {
+        secondScore = bestScore;
+        bestScore = score;
+        bestKey = key;
+      } else if (score > secondScore) {
+        secondScore = score;
+      }
+    });
+    final readable = rs.where((r) => int.tryParse(r.receiptNo) != null).length;
+    final strongOwn =
+        readable >= 6 && bestScore >= 9 && bestScore - secondScore >= 8;
+    final rtl = strongOwn ? bestKey.$1 : fileRtl;
+    final byColumn = strongOwn ? bestKey.$2 : fileByColumn;
+    final chosen = orderedBy(rs, rtl, byColumn);
     final label = labelOf(rtl, byColumn);
     for (final r in chosen) {
       r.layout = label;
@@ -12072,7 +12105,7 @@ int _pcAmountLabels(List<PcLine> lines) {
 const double _pcStripScale = 3.5; // تكبير الشريط فوق بكسل الصفحة
 // true = التمريرة بتشتغل لكل إيصال (المبلغ والكارت أهم حقلين، والقراءة
 // اللي عدّت كل الفحوصين ممكن تكون غلط برضه). false = للناقص/المشكوك بس.
-const bool pcStripEveryCell = true;
+const bool pcStripEveryCell = false;
 
 double _pcMedianOf(List<double> v) {
   if (v.isEmpty) return 0;
@@ -12136,6 +12169,11 @@ String _pcCardOfLines(List<PcLine> ls) {
 }
 
 double? _pcAmountOfLines(List<PcLine> ls) {
+  for (final l in ls) {
+    if (!_pcIsAmountLabel(l.text)) continue;
+    final v = _pcAmountIn(l.text);
+    if (v != null && v >= 1) return v;
+  }
   for (final l in ls) {
     final v = _pcAmountIn(l.text);
     if (v != null && v >= 1) return v;
@@ -12231,8 +12269,7 @@ Future<int> _pcStripSecondPass(
   final pageH = page.height.toDouble();
   final inCell = [
     for (final l in pageLines)
-      if (l.cx >= x0 && l.cx <= x1 && l.cy >= y0 - pitch && l.cy <= y1 + pitch)
-        l,
+      if (l.cx >= x0 && l.cx <= x1 && l.cy >= y0 && l.cy <= y1) l,
   ];
   // سطر الكارت: من القص الكامل، وإلا من سطور الصفحة جوه الخلية، وإلا
   // من مركز صف الكروت اللي الصفحة طلّعته.
@@ -12263,10 +12300,8 @@ Future<int> _pcStripSecondPass(
             oldCard.isNotEmpty &&
             _pcCardBinOk(oldCard, rec.brand) &&
             !_pcCardTailZero(oldCard);
-        final oldVotes = passes
-            .where((p) => p.card.isNotEmpty && p.card == oldCard)
-            .length;
-        var take = okNew && (!okOld || oldVotes < 2);
+        // لا تستبدل كارت سليم بصمت: لو القديم سليم ومختلف، التمريرة التالتة بتحسم أو يتعلّم مراجعة
+        var take = okNew && !okOld;
         // كارت ناقص والقراءة الجديدة شكلها كارت كامل بس أول أرقامها مش
         // مطابقة للنوع المطبوع (النوع نفسه ممكن يكون اتقرا من إيصال جاره):
         // بناخد الرقم ونعلّمه للمراجعة بدل ما يفضل «مش معروف».
@@ -12275,6 +12310,8 @@ Future<int> _pcStripSecondPass(
           take = true;
           flagged = true;
         }
+        var confirmedOld = false;
+        var stripWon = false;
         if (!take && okNew && okOld) {
           // الاتنين معقولين: قراءة تالتة مستقلة بتحسم لو وافقت الشريط
           final s2 = _pcCardOfLines(
@@ -12290,7 +12327,12 @@ Future<int> _pcStripSecondPass(
             ),
           );
           touched++;
-          if (s2 == s1) take = true;
+          if (s2 == s1) {
+            take = true;
+            stripWon = true;
+          } else if (s2 == oldCard) {
+            confirmedOld = true;
+          }
         }
         if (take) {
           rec.card = s1;
@@ -12306,7 +12348,19 @@ Future<int> _pcStripSecondPass(
               'أول أرقام الكارت مش مطابقة لنوع ${rec.brand} — راجع من الصورة',
             );
           }
-        } else if (oldCard.isNotEmpty && okNew && okOld) {
+          // قراءتين الشريط غلبوا قيمة مصوّت عليها من تمريرتين: الاستبدال
+          // ما يعدّيش «تمام» بصمت.
+          if (stripWon &&
+              passes
+                      .where((p) => p.card.isNotEmpty && p.card == oldCard)
+                      .length >=
+                  2) {
+            rec.review = true;
+            rec.notes.add(
+              'رقم الكارت اتبدل بالتمريرة المكبّرة ضد قراءة مصوّت عليها — راجع من الصورة',
+            );
+          }
+        } else if (oldCard.isNotEmpty && okNew && okOld && !confirmedOld) {
           rec.review = true;
           rec.notes.add(
             'رقم الكارت اتقرا مرتين مختلفين ($oldCard و $s1) — راجع من الصورة',
@@ -12319,19 +12373,32 @@ Future<int> _pcStripSecondPass(
   final aTop = _pcClampD(amtCenter - amtH / 2, 0, pageH);
   final aBot = _pcClampD(amtCenter + amtH / 2, 0, pageH);
   try {
-    final s1 = _pcAmountOfLines(
-      await _pcStripOcr(page, x0, aTop, x1, aBot, tmpPath, ocr),
+    final amtStripLines = await _pcStripOcr(
+      page,
+      x0,
+      aTop,
+      x1,
+      aBot,
+      tmpPath,
+      ocr,
     );
+    // مكان احتياطي بنسبة ثابتة (سطر المبلغ ما اتقراش): ما ناخدش رقم
+    // عشري من الشريط إلا لو فيه ليبل EGP/AMOUNT، عشان ما نملاش المبلغ
+    // من سطر تاني وقع عليه الشريط.
+    final s1 =
+        (amtCy == null && !amtStripLines.any((l) => _pcIsAmountLabel(l.text)))
+        ? null
+        : _pcAmountOfLines(amtStripLines);
     touched++;
     if (s1 != null) {
       final oldAmt = rec.amount;
       if (oldAmt == null || (s1 - oldAmt).abs() > 0.004) {
         final okNew = _pcAmtOk(s1);
         final okOld = _pcAmtOk(oldAmt);
-        final oldVotes = passes
-            .where((p) => p.amount != null && p.amount == oldAmt)
-            .length;
-        var take = okNew && (!okOld || oldVotes < 2);
+        // لا تستبدل مبلغ سليم بصمت: لو القديم سليم ومختلف، التمريرة التالتة بتحسم أو يتعلّم مراجعة
+        var take = okNew && !okOld;
+        var confirmedOld = false;
+        var stripWon = false;
         if (!take && okNew && okOld) {
           // خط الإيد فوق المبلغ (توقيع/رقم) بيتشال بمسح الحبر الأزرق
           final s2 = _pcAmountOfLines(
@@ -12347,7 +12414,12 @@ Future<int> _pcStripSecondPass(
             ),
           );
           touched++;
-          if (s2 == s1) take = true;
+          if (s2 == s1) {
+            take = true;
+            stripWon = true;
+          } else if (s2 != null && (s2 - oldAmt!).abs() <= 0.004) {
+            confirmedOld = true;
+          }
         }
         if (take) {
           rec.amount = s1;
@@ -12356,7 +12428,21 @@ Future<int> _pcStripSecondPass(
                 ? 'المبلغ اتقرا في التمريرة المكبّرة'
                 : 'المبلغ اتصلح في التمريرة المكبّرة: كان ${oldAmt.toStringAsFixed(2)}',
           );
-        } else if (oldAmt != null && okNew && okOld) {
+          if (stripWon &&
+              passes
+                      .where(
+                        (p) =>
+                            p.amount != null &&
+                            (p.amount! - oldAmt!).abs() <= 0.004,
+                      )
+                      .length >=
+                  2) {
+            rec.review = true;
+            rec.notes.add(
+              'المبلغ اتبدل بالتمريرة المكبّرة ضد قراءة مصوّت عليها — راجع من الصورة',
+            );
+          }
+        } else if (oldAmt != null && okNew && okOld && !confirmedOld) {
           rec.review = true;
           rec.notes.add(
             'المبلغ اتقرا مرتين مختلفين '
