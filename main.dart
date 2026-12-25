@@ -10791,6 +10791,158 @@ String _pcCardIn(String text) {
 
 bool _pcIsAnchor(PcLine l) => _pcCardIn(l.text).isNotEmpty;
 
+// ───────── شبكة الصفحة من كل العلامات المطبوعة، مش سطور الكارت بس ─────────
+// في نتيجة 24/12 أول صفحة طلعت 12 إيصال بدل 15: العمود اللي في النص
+// ضاع كله (المبالغ الناقصة هي مبالغ العمود التالت بالظبط)، لأن الشبكة
+// كانت بتتبني من سطور الكارت اللي اتعرفت في قراءة الصفحة الكاملة بس —
+// عمود سطور كارته ما اتعرفتش كمراسي (النجوم بتتقرا غلط) بيختفي من
+// الشبكة، وإيصالاته بتندمج في قصّة العمود اللي جنبه بصمت. سطور
+// APPROVED وAMOUNT وTERMINAL مكانها ثابت جوه كل إيصال زي سطر الكارت،
+// فالشبكة بتتبني منهم كلهم: أي مجموعة علامات تطلّع أعمدة/صفوف أكتر
+// من سطور الكارت بتكمّل الشبكة (بمحاذاة طورها على مراكز الكارت عشان
+// القص يفضل مربوط بسطر الكارت)، ولو لسه ناقص عمود/صف في النص أو على
+// الطرف بيتكمّل من مسافة الشبكة نفسها بشرط يكون فيه سطور فعلًا في
+// مكانه — صفحة جزئية آخرها فاضي ما بيتزودلهاش أعمدة وهمية.
+List<PcLine> _pcMarkerLines(List<PcLine> lines, String word) => [
+  for (final l in lines)
+    if (l.text.toUpperCase().replaceAll('0', 'O').contains(word)) l,
+];
+
+List<PcLine> _pcAmountLabelLines(List<PcLine> lines) => [
+  for (final l in lines)
+    if (l.text.trim().length <= 8 &&
+        l.text.toUpperCase().replaceAll('0', 'O').contains('AMOUNT'))
+      l,
+];
+
+double _pcMedianDiff(List<double> centers) {
+  if (centers.length < 2) return 0;
+  final diffs = [
+    for (var i = 1; i < centers.length; i++) centers[i] - centers[i - 1],
+  ]..sort();
+  return diffs[diffs.length ~/ 2];
+}
+
+// مراكز شبكة في بُعد واحد (أعمدة أو صفوف): مراكز الكارت أساس، ومجموعات
+// العلامات التانية بتكمّلها لو طلّعت مراكز أكتر، وبعدين تكميل حسابي
+// للفجوات والأطراف بدليل سطور في المكان.
+List<double> _pcAxisCenters(
+  List<double> cardCenters,
+  List<List<double>> markerCenters,
+  double size,
+  int maxCount,
+  double minPitch,
+  double maxPitch,
+  bool Function(double center, double pitch) hasEvidence,
+) {
+  var best = [...cardCenters]..sort();
+  if (best.length > maxCount) best = best.sublist(0, maxCount);
+  for (final m in markerCenters) {
+    if (m.length <= best.length || m.length > maxCount) continue;
+    final pitch = _pcMedianDiff(m);
+    if (pitch < minPitch || pitch > maxPitch) continue;
+    // محاذاة الطور على مراكز الكارت: سطر APPROVED تحت سطر الكارت
+    // بمسافة ثابتة، فمراكزه لوحدها تزحّ القص لتحت؛ الإزاحة الوسيطة
+    // بين كل مركز كارت وأقرب مركز علامة بترجع الشبكة لمكان الكارت.
+    var offset = 0.0;
+    if (cardCenters.isNotEmpty) {
+      final offs = <double>[];
+      for (final c in cardCenters) {
+        var nearest = m.first;
+        for (final x in m) {
+          if ((x - c).abs() < (nearest - c).abs()) nearest = x;
+        }
+        offs.add(c - nearest);
+      }
+      offs.sort();
+      offset = offs[offs.length ~/ 2];
+      if (offset.abs() > pitch * 0.5) continue;
+    }
+    final cand = [for (final x in m) x + offset];
+    if (cand.any((x) => x < 0 || x > size)) continue;
+    best = cand;
+  }
+  if (best.length >= maxCount || best.length < 2) return best;
+  // تكميل من مسافة الشبكة نفسها: أصغر فرق معقول هو المسافة (فجوة
+  // عمود ضايع فرقها ضعف المسافة)، والمكان المكمّل لازم يكون فيه سطور.
+  final diffs = [for (var i = 1; i < best.length; i++) best[i] - best[i - 1]]
+    ..sort();
+  var pitch = 0.0;
+  for (final d in diffs) {
+    if (d >= minPitch && d <= maxPitch) {
+      pitch = d;
+      break;
+    }
+  }
+  if (pitch <= 0) return best;
+  final filled = <double>[best.first];
+  for (var i = 1; i < best.length; i++) {
+    final steps = ((best[i] - best[i - 1]) / pitch).round();
+    for (var s = 1; s < steps && filled.length < maxCount; s++) {
+      final c = best[i - 1] + pitch * s;
+      if (hasEvidence(c, pitch)) filled.add(c);
+    }
+    if (filled.length < maxCount) filled.add(best[i]);
+  }
+  while (filled.length < maxCount) {
+    final c = filled.last + pitch;
+    if (c > size * 0.97 || !hasEvidence(c, pitch)) break;
+    filled.add(c);
+  }
+  while (filled.length < maxCount) {
+    final c = filled.first - pitch;
+    if (c < size * 0.03 || !hasEvidence(c, pitch)) break;
+    filled.insert(0, c);
+  }
+  return filled;
+}
+
+List<double> _pcColCenters(List<PcLine> lines, double w, List<PcLine> anchors) {
+  final tol = w * 0.06;
+  bool evidence(double center, double pitch) =>
+      lines.where((l) => (l.cx - center).abs() < pitch * 0.45).length >= 6;
+  return _pcAxisCenters(
+    _pcClusters([for (final a in anchors) a.cx], tol),
+    [
+      _pcClusters([
+        for (final l in _pcMarkerLines(lines, 'APPROVED')) l.cx,
+      ], tol),
+      _pcClusters([
+        for (final l in _pcMarkerLines(lines, 'TERMINAL')) l.cx,
+      ], tol),
+      _pcClusters([for (final l in _pcAmountLabelLines(lines)) l.cx], tol),
+    ],
+    w,
+    5,
+    w * 0.11,
+    w * 0.26,
+    evidence,
+  );
+}
+
+List<double> _pcRowCenters(List<PcLine> lines, double h, List<PcLine> anchors) {
+  final tol = h * 0.07;
+  bool evidence(double center, double pitch) =>
+      lines.where((l) => (l.cy - center).abs() < pitch * 0.45).length >= 6;
+  return _pcAxisCenters(
+    _pcClusters([for (final a in anchors) a.cy], tol),
+    [
+      _pcClusters([
+        for (final l in _pcMarkerLines(lines, 'APPROVED')) l.cy,
+      ], tol),
+      _pcClusters([
+        for (final l in _pcMarkerLines(lines, 'TERMINAL')) l.cy,
+      ], tol),
+      _pcClusters([for (final l in _pcAmountLabelLines(lines)) l.cy], tol),
+    ],
+    h,
+    3,
+    h * 0.20,
+    h * 0.40,
+    evidence,
+  );
+}
+
 // مسافة تعديل بين نصين (للمكرر المحتمل ورقم الإيصال القريب)
 int _pcEdit(String a, String b) {
   final d = List.generate(
@@ -10852,8 +11004,11 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
   }
   List<double> colC, rowC;
   if (anchors.length >= 2) {
-    colC = _pcClusters([for (final a in anchors) a.cx], w * 0.09);
-    rowC = _pcClusters([for (final a in anchors) a.cy], h * 0.09);
+    // الشبكة من كل العلامات المطبوعة، مش سطور الكارت بس: عمود سطور
+    // كارته ما اتعرفتش في قراءة الصفحة كان بيضيع كله (صفحة 1 في
+    // نتيجة 24/12 طلعت 12 بدل 15 والعمود اللي في النص هو اللي ضاع).
+    colC = _pcColCenters(lines, w, anchors);
+    rowC = _pcRowCenters(lines, h, anchors);
   } else {
     colC = [for (var i = 0; i < 5; i++) w * (i + 0.5) / 5];
     rowC = [for (var i = 0; i < 3; i++) h * (0.145 + (i + 0.5) * 0.285)];
@@ -10896,8 +11051,15 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
   for (final k in keys) {
     final cell = cells[k]!..sort((a, b) => a.cy.compareTo(b.cy));
     final parts = k.split(':');
-    final rec = _pcParseCell(cell);
-    if (rec == null) continue;
+    var rec = _pcParseCell(cell);
+    if (rec == null) {
+      // خلية في الشبكة فيها سطور بس ما اتقرتش: تتسجل «مش معروف» في
+      // مكانها بدل ما تضيع من العدد بصمت. الخلية الفاضية فعلًا سطورها
+      // قليلة فبتتخطى زي ما هي.
+      if (cell.length < 5) continue;
+      rec = PcReceipt()
+        ..notes.add('الإيصال ده في مكانه بس ما اتقراش — راجع من الصورة');
+    }
     rec.page = pageNo;
     rec.gridRow = int.parse(parts[0]);
     rec.gridCol = int.parse(parts[1]);
@@ -12492,8 +12654,13 @@ Future<List<PcReceipt>> pcReadPage(
   // النسب الثابتة القديمة كانت مزاحة لفوق فكل إيصال واخد مبلغ اللي فوقه
   // (9 من 11 مبلغ غلط في نتيجة 21/12) وشريط العنوان بيغيّر النسب.
   // إحداثيات OCR الصفحة الكاملة على نفس مقاس الصورة المرسومة.
-  var rowC = _pcClusters([for (final a in anchorLines) a.cy], h * 0.09);
-  var colC = _pcClusters([for (final a in anchorLines) a.cx], w * 0.09);
+  // الشبكة من كل العلامات المطبوعة (كارت/APPROVED/TERMINAL/AMOUNT)،
+  // مش سطور الكارت بس: عمود سطور كارته ما اتعرفتش في قراءة الصفحة
+  // الكاملة كان بيضيع كله وإيصالاته تندمج في العمود اللي جنبه — ده
+  // اللي خلّى أول صفحة في نتيجة 24/12 تطلع 12 بدل 15، والعمود اللي
+  // في النص هو اللي ضاع.
+  var rowC = _pcRowCenters(full, h, anchorLines);
+  var colC = _pcColCenters(full, w, anchorLines);
   // صف واحد وعمود واحد = إيصال واحد كبير على الصفحة (زي صفحة 6 في ملف
   // 24/12): تتقرا كلها إيصال واحد بدل ما تتقطّع شبكة.
   if (rowC.length < 2 && colC.length < 2 && _pcAmountLabels(full) <= 1) {
@@ -12516,30 +12683,17 @@ Future<List<PcReceipt>> pcReadPage(
     page.dispose();
     return pcExtractPage(full, pageNo);
   }
-  // صفحة كاملة (مراسي كتير) وصف ناقص من التجميع: نكمّل مراكز الصفوف
-  if (anchorLines.length >= 10 && rowC.length < 3) {
-    while (rowC.length < 3) {
-      rowC = [...rowC, rowC.last + pitch];
-    }
-  }
-  if (rowC.length > 3) rowC = rowC.sublist(0, 3);
-  // أعمدة: حدود من منتصفات مراكز الكروت، ولو التجميع ناقص في صفحة
-  // كاملة نرجع لأخماس العرض. (حدود الحبر من امتداد سطور كل عمود اتجربت
-  // على الموبايل في ملف 24/12: ما زوّدتش مبالغ، وضيّعت خلية كاملة من
-  // أول صف، فرجعنا لمنتصفات الكروت.)
-  final List<double> colBounds;
-  if (colC.length == 5) {
-    colBounds = [0, for (var i = 1; i < 5; i++) (colC[i - 1] + colC[i]) / 2, w];
-  } else if (anchorLines.length >= 10) {
-    colBounds = [for (var i = 0; i <= 5; i++) w * i / 5];
-    colC = [for (var i = 0; i < 5; i++) w * (i + 0.5) / 5];
-  } else {
-    colBounds = [
-      0,
-      for (var i = 1; i < colC.length; i++) (colC[i - 1] + colC[i]) / 2,
-      w,
-    ];
-  }
+  // أعمدة: حدود من منتصفات مراكز الشبكة الفعلية. الرجوع لأخماس العرض
+  // اتشال: الإيصالات مش واخدة عرض الصفحة كله (فيه هوامش، ومراكز
+  // الأعمدة على مسافة حوالي 0.15 من العرض مش 0.20)، فالأخماس كانت
+  // بتزحّ القص عن أماكن الإيصالات الحقيقية. (حدود الحبر من امتداد
+  // سطور كل عمود اتجربت على الموبايل في ملف 24/12: ما زوّدتش مبالغ،
+  // وضيّعت خلية كاملة من أول صف، فالحدود منتصفات المراكز.)
+  final List<double> colBounds = [
+    0,
+    for (var i = 1; i < colC.length; i++) (colC[i - 1] + colC[i]) / 2,
+    w,
+  ];
   final out = <PcReceipt>[];
   final totalCells = rowC.length * colC.length;
   var cellNo = 0;
@@ -12566,7 +12720,67 @@ Future<List<PcReceipt>> pcReadPage(
         final p1 = _pcParseCell(l1);
         if (p1 != null) passes.add(p1);
       } catch (_) {}
-      if (passes.isEmpty) continue; // مكان فاضي
+      if (passes.isEmpty) {
+        // أول تمريرة ما طلّعتش إيصال: ما نحكمش إن المكان فاضي من
+        // تمريرة واحدة (خلية في صفحة 3 من نتيجة 24/12 ضاعت كده).
+        // تمريرة محسّنة وتمريرة مسح حبر أزرق قبل الحكم.
+        for (final enh in [1, 3]) {
+          try {
+            final px = _pcParseCell(
+              await _pcOcrCrop(
+                page,
+                x0,
+                y0,
+                x1,
+                y1,
+                tmpPath,
+                ocr,
+                enhance: enh,
+                targetW: 1400,
+              ),
+            );
+            if (px != null) {
+              passes.add(px);
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+      if (passes.isEmpty) {
+        // لسه ما اتقراش: لو الخلية فيها سطور فعلًا في قراءة الصفحة
+        // الكاملة فده إيصال موجود ما اتقراش، يتسجل «مش معروف» في
+        // مكانه (والتمريرة المكبّرة تحاول تلقط كارته ومبلغه) بدل ما
+        // يضيع من العدد بصمت. المكان الفاضي فعلًا سطوره قليلة.
+        final inCell = full
+            .where((l) => l.cx >= x0 && l.cx <= x1 && l.cy >= y0 && l.cy <= y1)
+            .length;
+        if (inCell < 5) continue; // مكان فاضي
+        final rec = PcReceipt()
+          ..notes.add('الإيصال ده في مكانه بس ما اتقراش — راجع من الصورة');
+        try {
+          await _pcStripSecondPass(
+            page,
+            rec,
+            passes,
+            cellLines,
+            full,
+            tmpPath,
+            ocr,
+            x0: x0,
+            y0: y0,
+            x1: x1,
+            y1: y1,
+            rowCy: rowC[row],
+            pitch: pitch,
+          );
+        } catch (_) {}
+        rec.page = pageNo;
+        rec.gridRow = row;
+        rec.gridCol = col;
+        rec.place = 'صف ${row + 1} - عمود ${col + 1}';
+        out.add(rec);
+        continue;
+      }
       // تمريرة تانية محسّنة دايمًا (مش للناقص بس): القيمة الغلط الموجودة
       // لازم حد يتحداها، وتمريرة تالتة بمقياس وكونتراست مختلفين عند
       // الاختلاف للتصويت
