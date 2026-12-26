@@ -6178,7 +6178,18 @@ class _RootPageState extends State<RootPage> {
   Future<dynamic> _onNative(MethodCall call) async {
     if (call.method == 'onOpen') {
       final p = call.arguments;
-      if (p is String && p.isNotEmpty) requestOpenG(p);
+      if (p is String && p.startsWith('xlsx|')) {
+        // دوسة إشعار انتهاء فحص الكروت: افتح الإكسل نفسه على طول
+        try {
+          await _chan.invokeMethod<bool>('openFile', {
+            'path': p.substring(5),
+            'mime':
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          });
+        } catch (_) {}
+      } else if (p is String && p.isNotEmpty) {
+        requestOpenG(p);
+      }
       try {
         await _chan.invokeMethod(
           'getInitialOpen',
@@ -6195,7 +6206,17 @@ class _RootPageState extends State<RootPage> {
   Future<void> _pullOpen() async {
     try {
       final p = await _chan.invokeMethod<String>('getInitialOpen');
-      if (p != null && p.isNotEmpty) requestOpenG(p);
+      if (p != null && p.startsWith('xlsx|')) {
+        try {
+          await _chan.invokeMethod<bool>('openFile', {
+            'path': p.substring(5),
+            'mime':
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          });
+        } catch (_) {}
+      } else if (p != null && p.isNotEmpty) {
+        requestOpenG(p);
+      }
     } catch (_) {}
   }
 
@@ -13594,7 +13615,10 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
   void prog(String s) {
     progress = s;
     setDlg?.call(() {});
+    cardsNotifProgress('فحص الكروت: $s');
   }
+
+  cardsNotifProgress('فحص الكروت: ببدأ…', force: true);
 
   try {
     for (final path in paths) {
@@ -13650,6 +13674,17 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
     }
   } catch (e) {
     notes.add('حصلت مشكلة: $e');
+  }
+  await cardsDoneNotify(
+    made.isEmpty
+        ? 'فحص الكروت خلص: ما اتعملش أي إكسل.'
+        : '✅ فحص الكروت خلص: اتعمل ${made.length} إكسل.',
+    xlsxPath: made.length == 1 ? made.first.$2 : null,
+  );
+  if (homeAutoG || machAutoG) {
+    cardsNotifProgress('مراقبة الإيصالات الجديدة...', force: true);
+  } else {
+    await stopKeepAliveSafe();
   }
   if (!context.mounted) return;
   Navigator.of(context).pop(); // قفل التقدم
@@ -14103,6 +14138,55 @@ String pcShortenPageText(String s) {
 }
 // __CARDSTATS_PURE_END__
 
+// إشعار فحص الكروت: نفس نص الحالة اللي ظاهر في التطبيق بالظبط
+// (صفحة كام من كام، و«ص» اختصار لو النص كبير)، بيتحدّث مع التقدم
+// بدل ما يفضل «جاري فحص الكروت...» ثابت. التحديث متقارب بس مش
+// كل خلية عشان ما يزحمش النظام: آخر نص بيوصل دايمًا.
+String _cardsNotifLast = '';
+DateTime _cardsNotifAt = DateTime(2000);
+Timer? _cardsNotifTimer;
+String _cardsNotifPending = '';
+
+void cardsNotifProgress(String text, {bool force = false}) {
+  final t = pcShortenPageText(text);
+  if (t == _cardsNotifLast) return;
+  final now = DateTime.now();
+  if (!force && now.difference(_cardsNotifAt).inMilliseconds < 600) {
+    _cardsNotifPending = t;
+    _cardsNotifTimer ??= Timer(const Duration(milliseconds: 650), () {
+      _cardsNotifTimer = null;
+      if (_cardsNotifPending.isNotEmpty) {
+        final p = _cardsNotifPending;
+        _cardsNotifPending = '';
+        cardsNotifProgress(p, force: true);
+      }
+    });
+    return;
+  }
+  _cardsNotifLast = t;
+  _cardsNotifAt = now;
+  _cardsNotifPending = '';
+  _chan
+      .invokeMethod('startKeepAlive', {'title': 'A2R POS', 'text': t})
+      .catchError((_) => null);
+}
+
+// إشعار انتهاء فحص الكروت: بيقول خلص، والدوس عليه بيفتح الإكسل
+// نفسه على طول (طلب أحمد) عن طريق payload بيبدأ بـ xlsx|.
+Future<void> cardsDoneNotify(String text, {String? xlsxPath}) async {
+  try {
+    await _chan.invokeMethod('notify', {
+      'title': tr('A2R POS - فحص الكروت'),
+      'text': tr(
+        xlsxPath != null && xlsxPath.isNotEmpty
+            ? '$text — دوس عشان تفتح الإكسل'
+            : text,
+      ),
+      if (xlsxPath != null && xlsxPath.isNotEmpty) 'open': 'xlsx|$xlsxPath',
+    });
+  } catch (_) {}
+}
+
 // الوحدة والجهاز من رقم الماكينة («أبيس» / «أبيس 1»).
 (String, String) csUnitDeviceForOrder(int? orderNum) {
   if (orderNum == null) return ('', '');
@@ -14190,6 +14274,59 @@ Future<void> csRecordCheck(
     );
     tmp.renameSync(cardStatsPath);
   } catch (_) {}
+}
+
+// تقرير كل الكروت المكررة في مكان واحد مصنفة باسم الوحدة ثم اسم
+// الجهاز (طلب أحمد): الوحدة -> الجهاز -> الكروت اللي ظهرت عليه،
+// وكل كارت بعدد مراته على الجهاز ده وإجمالي مراته عمومًا. الكارت
+// اللي ظهر على أكتر من جهاز بيبان تحت كل جهاز بمراته اللي عليه.
+class CardStatClassified {
+  final String unit;
+  final String device;
+  final CardStatGroup group;
+  final List<CardStatEntry> items; // مرات الكارت على الجهاز ده بس
+  const CardStatClassified(this.unit, this.device, this.group, this.items);
+  int get count => items.length;
+  double get total => items.fold(0.0, (a, e) => a + e.amount);
+  int get exactCount =>
+      items.where((e) => group.exactKeys.contains(csExactKey(e))).length;
+}
+
+Map<String, Map<String, List<CardStatClassified>>> csClassified(
+  List<CardStatGroup> groups,
+) {
+  final out = <String, Map<String, List<CardStatClassified>>>{};
+  for (final g in groups) {
+    final byDev = <(String, String), List<CardStatEntry>>{};
+    for (final e in g.items) {
+      final unit = csEffectiveUnit(e);
+      final device = e.device.trim().isNotEmpty
+          ? e.device.trim()
+          : (unit.isNotEmpty ? unit : 'مش معروف');
+      byDev.putIfAbsent((unit.isEmpty ? 'مش معروف' : unit, device), () => []).add(e);
+    }
+    byDev.forEach((k, items) {
+      out
+          .putIfAbsent(k.$1, () => {})
+          .putIfAbsent(k.$2, () => [])
+          .add(CardStatClassified(k.$1, k.$2, g, items));
+    });
+  }
+  // ترتيب ثابت: الوحدات والأجهزة أبجدي، والكروت بالأكتر تكرارًا على الجهاز
+  final sorted = <String, Map<String, List<CardStatClassified>>>{};
+  final units = out.keys.toList()..sort();
+  for (final u in units) {
+    final devs = out[u]!.keys.toList()..sort();
+    sorted[u] = {
+      for (final d in devs)
+        d: out[u]![d]!
+          ..sort((a, b) {
+            final c = b.count.compareTo(a.count);
+            return c != 0 ? c : b.group.count.compareTo(a.group.count);
+          }),
+    };
+  }
+  return sorted;
 }
 
 // شيتات إكسل الإحصائية: ملخص لكل كارت + تفاصيل كل مرة + ملخص عام.
@@ -14286,8 +14423,38 @@ Map<String, List<List<PcCell>>> csStatsSheets(
       ),
     ],
   ];
+  final classifiedRows = <List<PcCell>>[
+    [
+      h('الوحدة'),
+      h('الجهاز'),
+      h('الكارت'),
+      h('مرات على الجهاز'),
+      h('إجمالي المرات'),
+      h('نفس الإيصال بالظبط'),
+      h('التواريخ على الجهاز'),
+      h('المبالغ على الجهاز'),
+      h('إجمالي الجهاز'),
+    ],
+    for (final unit in csClassified(groups).entries)
+      for (final dev in unit.value.entries)
+        for (final c in dev.value)
+          [
+            PcCell(unit.key),
+            PcCell(dev.key),
+            PcCell(c.group.card),
+            PcCell(c.count),
+            PcCell(c.group.count),
+            PcCell(c.exactCount, fill: c.exactCount > 0 ? 'F8696B' : ''),
+            PcCell(c.items.map((e) => e.date).toSet().join(' ، ')),
+            PcCell(
+              c.items.map((e) => e.amount.toStringAsFixed(2)).join(' ، '),
+            ),
+            PcCell(c.total, bold: true, money: true),
+          ],
+  ];
   return {
     'إحصائية الكروت المكررة': summaryRows,
+    'مصنفة بالوحدة والجهاز': classifiedRows,
     'تفاصيل الكروت المكررة': detailRows,
     'الملخص': info,
   };
@@ -14544,6 +14711,65 @@ class _CardStatsPageState extends State<CardStatsPage> {
               padding: EdgeInsets.all(12),
               child: w.Text('مفيش كروت مكررة في الفلاتر دي.'),
             ),
+          if (groups.isNotEmpty) ...[
+            Card(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ExpansionTile(
+                initiallyExpanded: true,
+                title: const w.Text(
+                  'تقرير كل الكروت المكررة مصنفة بالوحدة والجهاز',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: w.Text(
+                  '${groups.length} كارت مكرر — $totalTimes مرة في مكان واحد',
+                ),
+                children: [
+                  for (final unit in csClassified(groups).entries) ...[
+                    ListTile(
+                      dense: true,
+                      tileColor: cs.surfaceContainerHighest,
+                      title: w.Text(
+                        'الوحدة: ${unit.key}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: w.Text(
+                        '${unit.value.values.expand((l) => l).map((c) => c.group.card).toSet().length} كارت — '
+                        '${unit.value.values.expand((l) => l).fold<int>(0, (a, c) => a + c.count)} مرة',
+                      ),
+                    ),
+                    for (final dev in unit.value.entries) ...[
+                      ListTile(
+                        dense: true,
+                        title: w.Text(
+                          'الجهاز: ${dev.key}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: w.Text(
+                          '${dev.value.length} كارت — '
+                          '${dev.value.fold<int>(0, (a, c) => a + c.count)} مرة — '
+                          'الإجمالي ${dev.value.fold<double>(0, (a, c) => a + c.total).toStringAsFixed(2)}',
+                        ),
+                      ),
+                      for (final c in dev.value)
+                        ListTile(
+                          dense: true,
+                          contentPadding:
+                              const EdgeInsetsDirectional.only(start: 32, end: 16),
+                          title: w.Text(c.group.card),
+                          subtitle: w.Text(
+                            'على الجهاز ${c.count} مرة من إجمالي ${c.group.count} — '
+                            '${c.items.map((e) => e.date).toSet().join(' ، ')} — '
+                            'الإجمالي ${c.total.toStringAsFixed(2)}'
+                            '${c.exactCount > 0 ? '\n⚠️ منها ${c.exactCount} نفس الإيصال بالظبط' : ''}',
+                          ),
+                        ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
           for (final g in groups)
             Card(
               margin: const EdgeInsets.symmetric(vertical: 3),
@@ -37935,6 +38161,7 @@ class _MachinesPageState extends State<MachinesPage>
     final total = _cardsBgQueue.length;
     var done = 0;
     var stopped = false;
+    final madeExcels = <String>[];
     try {
       await _chan.invokeMethod('startKeepAlive', {
         'title': 'A2R POS',
@@ -37948,27 +38175,27 @@ class _MachinesPageState extends State<MachinesPage>
           break;
         }
         final (path, label, unit, device) = _cardsBgQueue.removeAt(0);
+        final startText =
+            'فحص الكروت في الخلفية (ملف ${done + 1} من $total): $label…';
+        cardsNotifProgress(startText, force: true);
         if (mounted && !busy) {
-          setState(
-            () => status = pcShortenPageText(
-              'فحص الكروت في الخلفية (ملف ${done + 1} من $total): $label…',
-            ),
-          );
+          setState(() => status = pcShortenPageText(startText));
         }
         try {
-          await pcMakeExcelForFile(
+          final (outXlsx, _) = await pcMakeExcelForFile(
             path,
             unit: unit,
             device: device,
             shouldStop: () => _cardsBgStop,
             onProgress: (t) {
+              final full =
+                  'فحص الكروت في الخلفية (ملف ${done + 1} من $total): '
+                  '$label — $t';
+              cardsNotifProgress(full);
               if (!mounted || busy) return;
               final m = RegExp(r'صفحة (\d+) من (\d+)').firstMatch(t);
               setState(() {
-                status = pcShortenPageText(
-                  'فحص الكروت في الخلفية (ملف ${done + 1} من $total): '
-                  '$label — $t',
-                );
+                status = pcShortenPageText(full);
                 if (m != null) {
                   final pg = int.parse(m.group(1)!);
                   final tp = int.parse(m.group(2)!);
@@ -37982,6 +38209,7 @@ class _MachinesPageState extends State<MachinesPage>
               });
             },
           );
+          madeExcels.add(outXlsx);
           done++;
         } on PcStopped {
           stopped = true;
@@ -38003,12 +38231,14 @@ class _MachinesPageState extends State<MachinesPage>
         text: text,
         kind: 'manual',
       );
-      try {
-        await _chan.invokeMethod('notify', {
-          'title': tr('A2R POS - فحص الكروت'),
-          'text': tr(text),
-        });
-      } catch (_) {}
+      await cardsDoneNotify(
+        madeExcels.length > 1 && !stopped
+            ? '$text افتح الإكسل من كارت الملف.'
+            : text,
+        xlsxPath: !stopped && madeExcels.length == 1
+            ? madeExcels.first
+            : null,
+      );
       if (autoScan) {
         await _watchService(true);
       } else if (!chainRunning && !busy) {
@@ -39774,7 +40004,7 @@ class _MachinesPageState extends State<MachinesPage>
     try {
       await _chan.invokeMethod('startKeepAlive', {
         'title': 'A2R POS',
-        'text': 'جاري فحص الكروت...',
+        'text': 'جاري فحص الكروت: ${r.newName ?? r.pdfName}…',
       });
     } catch (_) {}
     try {
@@ -39795,6 +40025,7 @@ class _MachinesPageState extends State<MachinesPage>
     );
     final sw = Stopwatch()..start();
     String? doneText;
+    String? outXlsxPath;
     var stopped = false;
     String? crashed;
     try {
@@ -39805,6 +40036,7 @@ class _MachinesPageState extends State<MachinesPage>
         device: csDevice,
         shouldStop: () => stopReq,
         onProgress: (s) {
+          cardsNotifProgress('فحص الكروت: $label — $s');
           if (!mounted) return;
           final m = RegExp(r'صفحة (\d+) من (\d+) — إيصال (\d+)').firstMatch(s);
           setState(() {
@@ -39820,6 +40052,7 @@ class _MachinesPageState extends State<MachinesPage>
           });
         },
       );
+      outXlsxPath = out;
       final problems = list.where((x) => x.category.isNotEmpty).length;
       final dup = list.where((x) => x.dupExact).length;
       final unk = list.where((x) => x.unknown).length;
@@ -39864,12 +40097,10 @@ class _MachinesPageState extends State<MachinesPage>
       bad: crashed != null,
       kind: 'manual',
     );
-    try {
-      await _chan.invokeMethod('notify', {
-        'title': tr('A2R POS - فحص الكروت'),
-        'text': tr('$finalText • ⏱ ${fmtElapsed(sw.elapsed)}'),
-      });
-    } catch (_) {}
+    await cardsDoneNotify(
+      '$finalText • ⏱ ${fmtElapsed(sw.elapsed)}',
+      xlsxPath: (!stopped && crashed == null) ? outXlsxPath : null,
+    );
     if (!mounted) {
       busy = false;
       return;
