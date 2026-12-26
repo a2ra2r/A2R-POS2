@@ -12193,7 +12193,7 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
         bold: true,
         money: r.amount != null,
       ),
-      PcCell(r.card.isEmpty ? 'مش معروف' : r.card, fill: fill),
+      PcCell(r.card.isEmpty ? 'مش معروف' : csCardDisplay(r.card), fill: fill),
       PcCell(r.brand, fill: fill),
       PcCell(r.receiptNo.isEmpty ? 'مش معروف' : r.receiptNo, fill: fill),
       PcCell(r.date.isEmpty ? 'مش معروف' : r.date, fill: fill),
@@ -13385,7 +13385,7 @@ Map<String, List<List<PcCell>>> pcDupReportSheets(
       final exact = r.receiptNo.isNotEmpty && !seenRec.add(r.receiptNo);
       if (exact) exactDups++;
       rows.add([
-        PcCell(r.card, fill: _pcOrange),
+        PcCell(csCardDisplay(r.card), fill: _pcOrange),
         PcCell(
           r.amount ?? 'مش معروف',
           fill: _pcOrange,
@@ -13818,6 +13818,30 @@ Future<void> pcOpenExcelForCard(
 
 // __CARDSTATS_PURE_START__
 const String cardStatsPath = '/storage/emulated/0/A2R@POS/A2R-CardStats.json';
+
+// رقم الكارت بصيغة واحدة زي المطبوع: أول6******آخر4. لو مدخل قديم
+// اتخزن معكوس المجموعات (آخر4******أول6) بيتصلح عند القراية، فالإحصائية
+// القديمة تتجمع على نفس الكارت بدل ما تتقسم اتنين.
+String csNormStoredCard(String s) {
+  final t = pcNormDigits(s).trim();
+  final ok = RegExp(r'(\d{6})[\s\*xX•·#-]{2,}(\d{4})(?!\d)').firstMatch(t);
+  if (ok != null) return '${ok.group(1)}******${ok.group(2)}';
+  final rev = RegExp(r'^(\d{4})[\s\*xX•·#-]{2,}(\d{6})$').firstMatch(t);
+  if (rev != null) return '${rev.group(2)}******${rev.group(1)}';
+  final digits = t.replaceAll(RegExp(r'\D'), '');
+  if (digits.length >= 10) {
+    return '${digits.substring(0, 6)}******'
+        '${digits.substring(digits.length - 4)}';
+  }
+  return t;
+}
+
+// عرض رقم الكارت بس: الشاشة عربي RTL، ومن غير تثبيت الاتجاه مجموعات
+// الأرقام حوالين النجوم بتتعرض معكوسة (آخر4 شمال وأول6 يمين) رغم إن
+// التخزين صح. علامات LRE/PDF بتخليه يبان زي المطبوع أول6 ثم نجوم ثم
+// آخر4، من غير ما تغير القيمة المخزنة ولا البحث.
+String csCardDisplay(String card) =>
+    card.isEmpty ? card : '\u202A${csNormStoredCard(card)}\u202C';
 // فحص الكروت شغال في الخلفية دلوقتي (بعد الفحص العادي): فحص كروت
 // تاني يدوي ما يبدأش فوقه عشان ملف الصفحة المؤقت واحد.
 bool cardsBgRunningG = false;
@@ -13859,7 +13883,7 @@ class CardStatEntry {
   static CardStatEntry? fromJson(Object? j) {
     if (j is! Map) return null;
     String str(String k) => '${j[k] ?? ''}'.trim();
-    final card = str('card');
+    final card = csNormStoredCard(str('card'));
     if (card.isEmpty) return null;
     final amt = j['amount'];
     return CardStatEntry(
@@ -14309,7 +14333,7 @@ Future<void> csRecordCheck(
           date: r.date.isNotEmpty ? r.date : majority,
           unit: u,
           device: d,
-          card: r.card,
+          card: csNormStoredCard(r.card),
           amount: r.amount ?? 0,
           receipt: r.receiptNo,
           time: r.time,
@@ -14405,7 +14429,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
     ],
     for (final g in groups)
       [
-        PcCell(g.card),
+        PcCell(csCardDisplay(g.card)),
         PcCell(g.count),
         PcCell(g.exactCount, fill: g.exactCount > 0 ? 'F8696B' : ''),
         PcCell(g.dates.length),
@@ -14443,7 +14467,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
     for (final g in groups)
       for (final e in g.items)
         [
-          PcCell(e.card),
+          PcCell(csCardDisplay(e.card)),
           PcCell(e.date),
           PcCell(csEffectiveUnit(e)),
           PcCell(e.device),
@@ -14498,7 +14522,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
           [
             PcCell(unit.key),
             PcCell(dev.key),
-            PcCell(c.group.card),
+            PcCell(csCardDisplay(c.group.card)),
             PcCell(c.count),
             PcCell(c.group.count),
             PcCell(c.exactCount, fill: c.exactCount > 0 ? 'F8696B' : ''),
@@ -14812,7 +14836,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
                           dense: true,
                           contentPadding:
                               const EdgeInsetsDirectional.only(start: 32, end: 16),
-                          title: w.Text(c.group.card),
+                          title: w.Text(csCardDisplay(c.group.card), textDirection: TextDirection.ltr),
                           subtitle: w.Text(
                             'على الجهاز ${c.count} مرة من إجمالي ${c.group.count} — '
                             '${c.items.map((e) => e.date).toSet().join(' ، ')} — '
@@ -14832,7 +14856,8 @@ class _CardStatsPageState extends State<CardStatsPage> {
               margin: const EdgeInsets.symmetric(vertical: 3),
               child: ExpansionTile(
                 title: w.Text(
-                  g.card,
+                  csCardDisplay(g.card),
+                  textDirection: TextDirection.ltr,
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 subtitle: w.Text(
