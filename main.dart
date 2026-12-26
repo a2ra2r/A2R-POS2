@@ -13599,6 +13599,7 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
   final cardFiles = <List<PcCardRow>>[];
   final notes = <String>[];
   var progress = 'ببدأ…';
+  var curWho = '';
   void Function(void Function())? setDlg;
   showDialog<void>(
     context: context,
@@ -13620,9 +13621,9 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
     ),
   );
   void prog(String s) {
-    progress = s;
+    progress = pcCardsProgressText('فحص الكروت', s, who: curWho);
     setDlg?.call(() {});
-    cardsNotifProgress('فحص الكروت: $s');
+    cardsNotifProgress(progress);
   }
 
   cardsNotifProgress('فحص الكروت: ببدأ…', force: true);
@@ -13630,6 +13631,8 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
   try {
     for (final path in paths) {
       final name = baseName(path);
+      final (mUnit, mDevice) = csUnitDeviceFromName(name);
+      curWho = pcCardsWhoLabel(device: mDevice, unit: mUnit, fileName: name);
       final lower = name.toLowerCase();
       if (lower.endsWith('.xlsx')) {
         prog('بقرا $name…');
@@ -13663,6 +13666,7 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
       }
     }
     if (cardFiles.length >= 2) {
+      curWho = '';
       prog('بعمل تقرير الكروت المكررة بين الأيام…');
       final sheets = pcDupReportSheets(cardFiles);
       final out = '$outputDir/الكروت المكررة بين الأيام.xlsx';
@@ -14149,12 +14153,42 @@ String pcShortenPageText(String s) {
   return t;
 }
 
-// نص تقدم فحص الكروت القصير من نص التقدم الخام: ملف وصفحة وإيصال
-// بس، من غير اسم الملف الطويل اللي كان بيكبّر الشريط.
-String pcCardsProgressText(String head, String raw) {
+// اسم الملف مختصر لو طويل: من غير الامتداد، وأول وآخر جزء بينهم
+// نقط، عشان يعرف بيفحص إيه والمكان ما يكبرش.
+String pcShortFileName(String name) {
+  var t = name.trim();
+  t = t.replaceAll(
+    RegExp(r'\.(pdf|jpg|jpeg|png|xlsx)$', caseSensitive: false),
+    '',
+  );
+  if (t.length <= 26) return t;
+  return '${t.substring(0, 16)}…${t.substring(t.length - 9)}';
+}
+
+// اللي بيبان في نص الحالة (طلب أحمد): الوحدة ورقم الجهاز زي
+// «أبيس 2» بدل اسم الملف الطويل، ولو مش معروفين اسم الملف مختصر.
+String pcCardsWhoLabel({
+  String device = '',
+  String unit = '',
+  String fileName = '',
+}) {
+  final d = device.trim();
+  if (d.isNotEmpty) return d;
+  final u = unit.trim();
+  if (u.isNotEmpty) return u;
+  return pcShortFileName(fileName);
+}
+
+// نص تقدم فحص الكروت القصير من نص التقدم الخام: مين (وحدة وجهاز
+// أو اسم ملف مختصر) وصفحة وإيصال بس، والمكان ثابت ما يكبرش.
+String pcCardsProgressText(String head, String raw, {String who = ''}) {
   final pg = RegExp(r'صفحة (\d+) من (\d+)').firstMatch(raw);
   final rc = RegExp(r'إيصال (\d+) من (\d+)').firstMatch(raw);
+  if (pg == null && rc == null && who.trim().isEmpty) {
+    return '$head: ${pcShortenPageText(raw)}';
+  }
   final parts = <String>[head];
+  if (who.trim().isNotEmpty) parts.add(who.trim());
   if (pg != null) parts.add('ص${pg.group(1)}/${pg.group(2)}');
   if (rc != null) parts.add('إيصال ${rc.group(1)}/${rc.group(2)}');
   return parts.join(' • ');
@@ -38254,7 +38288,12 @@ class _MachinesPageState extends State<MachinesPage>
           break;
         }
         final (path, label, unit, device) = _cardsBgQueue.removeAt(0);
-        final startText = 'فحص الكروت: ملف ${done + 1}/$total…';
+        final who = pcCardsWhoLabel(
+          device: device,
+          unit: unit,
+          fileName: label,
+        );
+        final startText = 'فحص الكروت: ملف ${done + 1}/$total • $who…';
         cardsNotifProgress(startText, force: true);
         if (mounted && !busy) {
           setState(() => status = pcShortenPageText(startText));
@@ -38269,6 +38308,7 @@ class _MachinesPageState extends State<MachinesPage>
               final full = pcCardsProgressText(
                 'فحص الكروت: ملف ${done + 1}/$total',
                 t,
+                who: who,
               );
               cardsNotifProgress(full);
               if (!mounted || busy) return;
@@ -40066,10 +40106,16 @@ class _MachinesPageState extends State<MachinesPage>
     try {
       await Permission.notification.request();
     } catch (_) {}
+    final (oneUnit0, oneDevice0) = csUnitDeviceForOrder(r.orderNum);
+    final oneWho = pcCardsWhoLabel(
+      device: oneDevice0,
+      unit: oneUnit0,
+      fileName: r.newName ?? r.pdfName,
+    );
     try {
       await _chan.invokeMethod('startKeepAlive', {
         'title': 'A2R POS',
-        'text': 'جاري فحص الكروت: ${r.newName ?? r.pdfName}…',
+        'text': 'فحص الكروت: $oneWho…',
       });
     } catch (_) {}
     try {
@@ -40080,7 +40126,7 @@ class _MachinesPageState extends State<MachinesPage>
       busy = true;
       stopReq = false;
       progressValue = 0;
-      status = 'فحص الكروت…';
+      status = 'فحص الكروت: $oneWho…';
     });
     logScan(
       tab: 'mach',
@@ -40101,11 +40147,13 @@ class _MachinesPageState extends State<MachinesPage>
         device: csDevice,
         shouldStop: () => stopReq,
         onProgress: (s) {
-          cardsNotifProgress(pcCardsProgressText('فحص الكروت', s));
+          cardsNotifProgress(
+            pcCardsProgressText('فحص الكروت', s, who: oneWho),
+          );
           if (!mounted) return;
           final m = RegExp(r'صفحة (\d+) من (\d+) — إيصال (\d+)').firstMatch(s);
           setState(() {
-            status = pcCardsProgressText('فحص الكروت', s);
+            status = pcCardsProgressText('فحص الكروت', s, who: oneWho);
             if (m != null) {
               final pg = int.parse(m.group(1)!);
               final tp = int.parse(m.group(2)!);
