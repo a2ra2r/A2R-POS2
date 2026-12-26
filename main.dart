@@ -14017,6 +14017,62 @@ List<CardStatGroup> csGroup(
   return out;
 }
 
+// فلاتر وترتيب عرض الإحصائية (من غير ما تغير البيانات):
+// الفلتر: 0 الكل، 1 على أكتر من جهاز، 2 على أكتر من وحدة،
+// 3 نفس الإيصال بالظبط، 4 اتكرر في نفس اليوم.
+// الترتيب: 0 أكتر كارت مكرر، 1 الأحدث، 2 الأعلى إجمالي، 3 أكتر أجهزة.
+List<CardStatGroup> csViewGroups(
+  List<CardStatGroup> groups, {
+  int filter = 0,
+  int sort = 0,
+}) {
+  bool sameDay(CardStatGroup g) {
+    final seen = <String>{};
+    for (final e in g.items) {
+      if (e.date.isNotEmpty && !seen.add(e.date)) return true;
+    }
+    return false;
+  }
+
+  final out = groups.where((g) {
+    switch (filter) {
+      case 1:
+        return g.devices.length >= 2;
+      case 2:
+        return g.items.map(csEffectiveUnit).where((u) => u.isNotEmpty).toSet().length >= 2;
+      case 3:
+        return g.exactCount > 0;
+      case 4:
+        return sameDay(g);
+      default:
+        return true;
+    }
+  }).toList();
+  String lastAt(CardStatGroup g) =>
+      g.items.isEmpty ? '' : '${g.items.last.date} ${g.items.last.time}';
+  out.sort((a, b) {
+    int c;
+    switch (sort) {
+      case 1:
+        c = lastAt(b).compareTo(lastAt(a));
+        break;
+      case 2:
+        c = b.total.compareTo(a.total);
+        break;
+      case 3:
+        c = b.devices.length.compareTo(a.devices.length);
+        break;
+      default:
+        c = b.count.compareTo(a.count);
+    }
+    if (c != 0) return c;
+    c = b.count.compareTo(a.count);
+    if (c != 0) return c;
+    return lastAt(b).compareTo(lastAt(a));
+  });
+  return out;
+}
+
 // دمج نتيجة فحص جديد: مدخلات نفس بصمة الملف القديمة بتتشال وتتحط
 // الجديدة مكانها، فإعادة فحص نفس الملف ما تعملش تكرار وهمي.
 List<CardStatEntry> csMerge(
@@ -14556,6 +14612,8 @@ class _CardStatsPageState extends State<CardStatsPage> {
   String unitSel = '';
   String deviceSel = '';
   int period = 0; // 0 الكل، 1 آخر 7 أيام، 2 آخر 30 يوم، 3 الشهر ده، 4 مخصصة
+  int viewFilter = 0; // 0 الكل، 1 أكتر من جهاز، 2 أكتر من وحدة، 3 نفس الإيصال، 4 نفس اليوم
+  int viewSort = 0; // 0 أكتر مكرر، 1 الأحدث، 2 الأعلى إجمالي، 3 أكتر أجهزة
   DateTimeRange? customRange;
 
   @override
@@ -14651,23 +14709,31 @@ class _CardStatsPageState extends State<CardStatsPage> {
     if (deviceSel.isNotEmpty && !devices.contains(deviceSel)) deviceSel = '';
     final (from, to, periodDesc) = _periodRange();
     final searching = csDigits(queryCtl.text).isNotEmpty;
-    final groups = csGroup(
-      csFilter(
-        entries,
-        query: queryCtl.text,
-        unit: unitSel,
-        device: deviceSel,
-        from: from,
-        to: to,
+    // الوحدة «الكل» (unitSel فاضية) بتجيب كل المكرر في كل الوحدات،
+    // ووحدة معينة بتجيب كل اللي اتكرر فيها هي بكل أجهزتها.
+    final groups = csViewGroups(
+      csGroup(
+        csFilter(
+          entries,
+          query: queryCtl.text,
+          unit: unitSel,
+          device: deviceSel,
+          from: from,
+          to: to,
+        ),
+        searching: searching,
       ),
-      searching: searching,
+      filter: viewFilter,
+      sort: viewSort,
     );
     final totalTimes = groups.fold<int>(0, (a, g) => a + g.count);
     final totalExact = groups.fold<int>(0, (a, g) => a + g.exactCount);
     final desc =
         '${searching ? 'بحث: ${queryCtl.text.trim()}، ' : ''}'
         'الوحدة: ${unitSel.isEmpty ? 'الكل' : unitSel}، '
-        'الجهاز: ${deviceSel.isEmpty ? 'الكل' : deviceSel}، $periodDesc';
+        'الجهاز: ${deviceSel.isEmpty ? 'الكل' : deviceSel}، $periodDesc، '
+        'النوع: ${const ['الكل', 'على أكتر من جهاز', 'على أكتر من وحدة', 'نفس الإيصال بالظبط', 'اتكرر في نفس اليوم'][viewFilter]}، '
+        'الترتيب: ${const ['أكتر كارت مكرر', 'الأحدث', 'الأعلى إجمالي', 'أكتر أجهزة'][viewSort]}';
 
     Widget drop(
       String label,
@@ -14710,13 +14776,39 @@ class _CardStatsPageState extends State<CardStatsPage> {
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 8),
+          const w.Text(
+            'المكرر في وحدة:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: kFsSm),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              ChoiceChip(
+                label: const w.Text('الكل'),
+                visualDensity: VisualDensity.compact,
+                selected: unitSel.isEmpty,
+                onSelected: (_) => setState(() {
+                  unitSel = '';
+                  deviceSel = '';
+                }),
+              ),
+              for (final u in units)
+                ChoiceChip(
+                  label: w.Text(u),
+                  visualDensity: VisualDensity.compact,
+                  selected: unitSel == u,
+                  onSelected: (_) => setState(() {
+                    unitSel = u;
+                    deviceSel = '';
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
-              drop('الوحدة (بكل أجهزتها)', unitSel, units, (v) {
-                unitSel = v;
-                deviceSel = '';
-              }),
-              const SizedBox(width: 8),
               drop('الجهاز', deviceSel, devices, (v) => deviceSel = v),
             ],
           ),
@@ -14753,6 +14845,55 @@ class _CardStatsPageState extends State<CardStatsPage> {
                       setState(() => period = i);
                     }
                   },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const w.Text(
+            'نوع التكرار:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: kFsSm),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final (i, label) in [
+                (0, 'الكل'),
+                (1, 'على أكتر من جهاز'),
+                (2, 'على أكتر من وحدة'),
+                (3, 'نفس الإيصال بالظبط'),
+                (4, 'اتكرر في نفس اليوم'),
+              ])
+                ChoiceChip(
+                  label: w.Text(label),
+                  visualDensity: VisualDensity.compact,
+                  selected: viewFilter == i,
+                  onSelected: (_) => setState(() => viewFilter = i),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const w.Text(
+            'الترتيب:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: kFsSm),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final (i, label) in [
+                (0, 'أكتر كارت مكرر'),
+                (1, 'الأحدث'),
+                (2, 'الأعلى إجمالي'),
+                (3, 'أكتر أجهزة'),
+              ])
+                ChoiceChip(
+                  label: w.Text(label),
+                  visualDensity: VisualDensity.compact,
+                  selected: viewSort == i,
+                  onSelected: (_) => setState(() => viewSort = i),
                 ),
             ],
           ),
