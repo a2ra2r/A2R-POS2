@@ -5634,8 +5634,10 @@ Widget _moreMenu(BuildContext context, {required bool busy}) {
         } else if (v == 'resetSettings') {
           resetAllSettings(context);
         } else if (v == 'payCardsWithScan') {
-          // علامة على الاختيار = فحص الكروت يتعمل بعد ما الفحص العادي
-          // يخلص كل الملفات تسمية وعد، ويشتغل في الخلفية. وشيل
+          // العلامة لوحدها ما تشغّلش حاجة: دوسة «فحص» بعدها هي اللي
+          // تشغّل. لو الفحص العادي مخلص، الكروت تشتغل على كل الملفات
+          // مرة واحدة في الخلفية من غير إعادة التسمية والعد، ولو لسه
+          // ما خلصش تستنى يخلص تسمية وعد وبعدين تفحص الكل. وشيل
           // العلامة = ما يتعملش. الفحص اليدوي من «يدوي».
           setPayCardsWithScan(!payCardsWithScan);
         } else if (v == 'reconcile') {
@@ -37471,8 +37473,67 @@ class _MachinesPageState extends State<MachinesPage>
     return l;
   }
 
+  // كل ملفات الدفع اللي مش مستبعدة وموجودة فعلًا، جاهزة لفحص
+  // الكروت مرة واحدة (مش كارت كارت).
+  List<(String, String, String, String)> _allCardTargets({
+    Set<String>? onlyKeys,
+  }) => [
+    for (final r in results)
+      if (!r.excluded && (onlyKeys == null || onlyKeys.contains(r.key)))
+        if (((r.srcPath.isNotEmpty && File(r.srcPath).existsSync())
+                ? r.srcPath
+                : (r.openPath ?? ''))
+            case final path
+            when path.isNotEmpty && File(path).existsSync())
+          (
+            path,
+            r.newName ?? r.pdfName,
+            csUnitDeviceForOrder(r.orderNum).$1,
+            csUnitDeviceForOrder(r.orderNum).$2,
+          ),
+  ];
+
   Future<void> _startCountAll({bool auto = false}) async {
-    _doneSig = _scanSig();
+    final sig = _scanSig();
+    _doneSig = sig;
+    // العلامة لوحدها ما تشغّلش حاجة (توضيح أحمد): دوسة «فحص» بعد
+    // العلامة والفحص العادي مخلص أصلًا (كل اللي مش مستبعد اتعدّ،
+    // ومفيش ملفات جديدة لسه ما دخلتش) تشغّل فحص الكروت على كل
+    // الملفات مرة واحدة في الخلفية، من غير إعادة التسمية والعد.
+    // لو العادي لسه ما خلصش أو فيه ملفات جديدة، الدوسة تعمل العادي
+    // الأول تسمية وعد، وبعده الكروت كلها زي ما هو.
+    if (!auto && payCardsWithScan && !busy && sig.isEmpty) {
+      final active = results.where((r) => !r.excluded).toList();
+      final targets = _allCardTargets();
+      if (active.isNotEmpty &&
+          targets.isNotEmpty &&
+          !active.any((r) => r.pending)) {
+        if (_cardsBgRunning) {
+          setState(
+            () => status = 'فحص الكروت شغال في الخلفية دلوقتي على كل الملفات.',
+          );
+          return;
+        }
+        final granted =
+            (await Permission.manageExternalStorage.request()).isGranted;
+        if (!granted) {
+          setState(() => status = 'لازم تسمح بالوصول لكل الملفات الأول.');
+          return;
+        }
+        try {
+          await Permission.notification.request();
+        } catch (_) {}
+        if (!mounted || busy) return;
+        setState(
+          () => status =
+              'الفحص العادي مخلص، فحص الكروت هيشتغل في الخلفية دلوقتي '
+              'على كل الملفات (${targets.length} ملف) من غير إعادة '
+              'التسمية والعد.',
+        );
+        _queueCardsBackground(targets);
+        return;
+      }
+    }
     if (!auto) {
       for (final r in results) {
         if (r.count <= 0 && r.verdict == 0) {
@@ -38443,21 +38504,7 @@ class _MachinesPageState extends State<MachinesPage>
       // بتتجمع بس، وبعد ما التسمية والعد يخلصوا خالص والفحص يقفل،
       // بيشتغل في الخلفية (طلب أحمد). الملف اللي يفشل هناك يتخطى.
       if (count && !lite && payCardsWithScan && !stopReq) {
-        cardTargets = [
-          for (final r in results)
-            if (!r.excluded && (onlyKeys == null || onlyKeys.contains(r.key)))
-              if (((r.srcPath.isNotEmpty && File(r.srcPath).existsSync())
-                      ? r.srcPath
-                      : (r.openPath ?? ''))
-                  case final path
-                  when path.isNotEmpty && File(path).existsSync())
-                (
-                  path,
-                  r.newName ?? r.pdfName,
-                  csUnitDeviceForOrder(r.orderNum).$1,
-                  csUnitDeviceForOrder(r.orderNum).$2,
-                ),
-        ];
+        cardTargets = _allCardTargets(onlyKeys: onlyKeys);
       }
     } catch (e, st) {
       // أي خطأ غير متوقع: نسجّله ونفك حالة "busy" علشان الزرار ما يفضلش واقف
