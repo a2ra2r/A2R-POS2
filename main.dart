@@ -23628,8 +23628,46 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {});
   }
 
+  // الناقص يتحسب لحظيًا من النتايج الحالية، مش من قيمة محفوظة قديمة:
+  // القيمة المحفوظة كانت ممكن تفضل صفر (اتحفظت قبل ما الفحص يخلص أو
+  // بعد حذف/نقل صورة) رغم إن فيه جهاز ناقص فعلًا.
+  List<int> _liveMissingTerminals() {
+    if (processedItems.isEmpty) return missingTerminals;
+    final dateCounts = <String, int>{};
+    for (final r in processedItems) {
+      if (r.counts && r.date != null) {
+        dateCounts[r.date!] = (dateCounts[r.date!] ?? 0) + 1;
+      }
+    }
+    final reportDate = dateCounts.isEmpty
+        ? null
+        : dateCounts.entries.reduce((a, b) => a.value > b.value ? a : b).key;
+    final found = processedItems
+        .where(
+          (e) =>
+              e.counts &&
+              e.amount > 0 &&
+              (e.date == null || reportDate == null || e.date == reportDate),
+        )
+        .map((e) => e.orderNum)
+        .whereType<int>()
+        .toSet();
+    final ign = loadIgnoredMachines();
+    return [
+      for (var i = 1; i <= machineCount; i++)
+        if (numToTid[i] != null &&
+            !(terminals[numToTid[i]]?.spare ?? true) &&
+            !found.contains(i) &&
+            !ign.contains(i))
+          i,
+    ];
+  }
+
   void _saveClosing({bool force = false}) {
     if (busy && !force) return;
+    if (processedItems.isNotEmpty) {
+      missingTerminals = _liveMissingTerminals();
+    }
     saveClosingState(
       items: processedItems,
       sys: [...sysReads, ...trashedSys],
@@ -23682,6 +23720,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       missingTerminals = [
         for (final e in (m['missing'] as List? ?? const [])) (e as num).toInt(),
       ];
+      // ما نثقش في الناقص المحفوظ: ممكن يكون اتحفظ صفر قبل ما الفحص
+      // يخلص. يتحسب من النتايج اللي رجعت فعلًا.
+      if (processedItems.isNotEmpty) {
+        missingTerminals = _liveMissingTerminals();
+      }
       warnings.addAll([
         for (final e in (m['warnings'] as List? ?? const [])) e.toString(),
       ]);
@@ -24693,9 +24736,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _statChip(
           Icons.warning_amber_rounded,
           'ناقص',
-          '${missingTerminals.length}',
+          '${_liveMissingTerminals().length}',
           kWarn,
-          onTap: missingTerminals.isEmpty ? null : _showHomeErrorsSheet,
+          onTap: _liveMissingTerminals().isEmpty ? null : _showHomeErrorsSheet,
           inline: true,
         ),
         _statChip(
@@ -24953,7 +24996,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!await confirmSend(
       context,
       review: processedItems.where((e) => e.needsReview).length,
-      missing: missingTerminals.length,
+      missing: _liveMissingTerminals().length,
     )) {
       return;
     }
@@ -26809,7 +26852,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _alertStrip() {
-    final nm = missingTerminals.length, nw = warnings.length;
+    final nm = _liveMissingTerminals().length, nw = warnings.length;
     if (nm == 0 && nw == 0) return const SizedBox.shrink();
     Widget chip(String label, MaterialColor c) => ActionChip(
       label: w.Text(
@@ -26835,7 +26878,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: _flagChip(
                 context,
                 '⚠️ ${_l(context, 'ماكينات ناقصة', 'Missing machines')} ($nm): '
-                '${missingTerminals.map((n) {
+                '${_liveMissingTerminals().map((n) {
                   final t = numToTid[n] != null ? terminals[numToTid[n]] : null;
                   return t != null ? '$n ${t.unitName}' : '$n';
                 }).join(' ، ')}',
@@ -29185,7 +29228,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _showHomeErrorsSheet() {
     final ar = AppSettings.of(context).isAr;
     final reviewItems = processedItems.where((e) => e.needsReview).toList();
-    final missing = List<String>.from(missingTerminals);
+    final missing = List<String>.from(_liveMissingTerminals());
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -29542,7 +29585,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onClose: () => setState(() => reportOpen = false),
               items: processedItems,
               sysReads: sysReads,
-              missing: missingTerminals,
+              missing: _liveMissingTerminals(),
               warnings: List<String>.from(warnings),
               subtitleOf: subtitleOf,
               onOpen: editReceipt,
