@@ -5118,7 +5118,12 @@ Widget _statusBox(
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(text, style: const TextStyle(fontSize: kFsSm)),
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: kFsSm),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         if (autoValue != null) ...[
           const SizedBox(width: 6),
@@ -13578,7 +13583,7 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
   if (cardsBgRunningG) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: w.Text('فحص الكروت شغال في الخلفية دلوقتي، استنى يخلص الأول.'),
+        content: w.Text('فحص الكروت شغال دلوقتي، استنى يخلص الأول.'),
       ),
     );
     return;
@@ -14129,14 +14134,30 @@ String csSha256Hex(List<int> data) {
   return h.map((x) => x.toRadixString(16).padLeft(8, '0')).join();
 }
 
-// شريط الحالة: «صفحة 3 من 7» ولو النص بقى كبير يبقى اختصار «ص»
-// بس بدل «صفحة» (طلب أحمد): «ص3/7».
+// شريط الحالة والإشعار (طلب أحمد): نص قصير ثابت المكان، من غير
+// «في الخلفية»، و«ص» اختصار صفحة دايمًا: «ملف 2/17 • ص1/10».
 String pcShortenPageText(String s) {
-  if (s.length <= 64) return s;
-  return s.replaceAllMapped(
+  var t = s.replaceAll(' في الخلفية', '').replaceAll(' اللي في الخلفية', '');
+  t = t.replaceAllMapped(
     RegExp(r'صفحة (\d+) من (\d+)'),
     (m) => 'ص${m.group(1)}/${m.group(2)}',
   );
+  t = t.replaceAllMapped(
+    RegExp(r'(ملف|إيصال) (\d+) من (\d+)'),
+    (m) => '${m.group(1)} ${m.group(2)}/${m.group(3)}',
+  );
+  return t;
+}
+
+// نص تقدم فحص الكروت القصير من نص التقدم الخام: ملف وصفحة وإيصال
+// بس، من غير اسم الملف الطويل اللي كان بيكبّر الشريط.
+String pcCardsProgressText(String head, String raw) {
+  final pg = RegExp(r'صفحة (\d+) من (\d+)').firstMatch(raw);
+  final rc = RegExp(r'إيصال (\d+) من (\d+)').firstMatch(raw);
+  final parts = <String>[head];
+  if (pg != null) parts.add('ص${pg.group(1)}/${pg.group(2)}');
+  if (rc != null) parts.add('إيصال ${rc.group(1)}/${rc.group(2)}');
+  return parts.join(' • ');
 }
 // __CARDSTATS_PURE_END__
 
@@ -37510,7 +37531,7 @@ class _MachinesPageState extends State<MachinesPage>
           !active.any((r) => r.pending)) {
         if (_cardsBgRunning) {
           setState(
-            () => status = 'فحص الكروت شغال في الخلفية دلوقتي على كل الملفات.',
+            () => status = 'فحص الكروت شغال على كل الملفات.',
           );
           return;
         }
@@ -37525,10 +37546,7 @@ class _MachinesPageState extends State<MachinesPage>
         } catch (_) {}
         if (!mounted || busy) return;
         setState(
-          () => status =
-              'الفحص العادي مخلص، فحص الكروت هيشتغل في الخلفية دلوقتي '
-              'على كل الملفات (${targets.length} ملف) من غير إعادة '
-              'التسمية والعد.',
+          () => status = 'فحص الكروت: ${targets.length} ملف…',
         );
         _queueCardsBackground(targets);
         return;
@@ -38211,7 +38229,7 @@ class _MachinesPageState extends State<MachinesPage>
     if (!_cardsBgRunning) return;
     _cardsBgStop = true;
     if (mounted) {
-      setState(() => status = 'بوقف فحص الكروت اللي في الخلفية…');
+      setState(() => status = 'بوقف فحص الكروت…');
     }
     await _cardsBgFuture;
   }
@@ -38226,7 +38244,7 @@ class _MachinesPageState extends State<MachinesPage>
     try {
       await _chan.invokeMethod('startKeepAlive', {
         'title': 'A2R POS',
-        'text': 'فحص الكروت في الخلفية...',
+        'text': 'فحص الكروت...',
       });
     } catch (_) {}
     try {
@@ -38236,8 +38254,7 @@ class _MachinesPageState extends State<MachinesPage>
           break;
         }
         final (path, label, unit, device) = _cardsBgQueue.removeAt(0);
-        final startText =
-            'فحص الكروت في الخلفية (ملف ${done + 1} من $total): $label…';
+        final startText = 'فحص الكروت: ملف ${done + 1}/$total…';
         cardsNotifProgress(startText, force: true);
         if (mounted && !busy) {
           setState(() => status = pcShortenPageText(startText));
@@ -38249,9 +38266,10 @@ class _MachinesPageState extends State<MachinesPage>
             device: device,
             shouldStop: () => _cardsBgStop,
             onProgress: (t) {
-              final full =
-                  'فحص الكروت في الخلفية (ملف ${done + 1} من $total): '
-                  '$label — $t';
+              final full = pcCardsProgressText(
+                'فحص الكروت: ملف ${done + 1}/$total',
+                t,
+              );
               cardsNotifProgress(full);
               if (!mounted || busy) return;
               final m = RegExp(r'صفحة (\d+) من (\d+)').firstMatch(t);
@@ -38284,11 +38302,11 @@ class _MachinesPageState extends State<MachinesPage>
       _cardsBgRunning = false;
       cardsBgRunningG = false;
       final text = stopped
-          ? 'اتوقف فحص الكروت اللي في الخلفية بعد $done ملف من $total.'
-          : '✅ فحص الكروت خلص في الخلفية: اتعمل إكسل لـ $done ملف من $total.';
+          ? 'اتوقف فحص الكروت: $done/$total ملف.'
+          : '✅ فحص الكروت خلص: إكسل $done/$total ملف.';
       logScan(
         tab: 'mach',
-        title: stopped ? '⏹ فحص الكروت في الخلفية' : '✅ فحص الكروت في الخلفية',
+        title: stopped ? '⏹ فحص الكروت' : '✅ فحص الكروت',
         text: text,
         kind: 'manual',
       );
@@ -38550,7 +38568,7 @@ class _MachinesPageState extends State<MachinesPage>
         status =
             'اكتمل العد: ${results.length} ملف، $named اتسمّى، إجمالي $total إيصال.'
             '${pend > 0 ? ' (فاضل $pend لسه)' : ''}'
-            '${cardTargets.isNotEmpty ? '\nفحص الكروت هيشتغل في الخلفية دلوقتي (${cardTargets.length} ملف).' : ''}';
+            '${cardTargets.isNotEmpty ? '\nفحص الكروت: ${cardTargets.length} ملف…' : ''}';
       }
     });
     return cardTargets;
@@ -40062,7 +40080,7 @@ class _MachinesPageState extends State<MachinesPage>
       busy = true;
       stopReq = false;
       progressValue = 0;
-      status = 'جاري فحص الكروت: $label…';
+      status = 'فحص الكروت…';
     });
     logScan(
       tab: 'mach',
@@ -40083,11 +40101,11 @@ class _MachinesPageState extends State<MachinesPage>
         device: csDevice,
         shouldStop: () => stopReq,
         onProgress: (s) {
-          cardsNotifProgress('فحص الكروت: $label — $s');
+          cardsNotifProgress(pcCardsProgressText('فحص الكروت', s));
           if (!mounted) return;
           final m = RegExp(r'صفحة (\d+) من (\d+) — إيصال (\d+)').firstMatch(s);
           setState(() {
-            status = pcShortenPageText('فحص الكروت: $label — $s');
+            status = pcCardsProgressText('فحص الكروت', s);
             if (m != null) {
               final pg = int.parse(m.group(1)!);
               final tp = int.parse(m.group(2)!);
