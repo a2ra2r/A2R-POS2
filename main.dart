@@ -21922,6 +21922,7 @@ class ReceiptItem {
       false; // العدد اتكتب يدوي في المراجعة (بيغلب القراءة الأوتوماتيك وبيتحفظ)
   bool reprintSummary;
   bool missingBatchClosed;
+  bool reviewOk = false; // علّمته «صح» في المراجعة: بره المراجعة ومتحفظ
   List<double> cands =
       <double>[]; // مبالغ مقترحة من الإيصال (للاختيار في المراجعة)
   String? multiNote; // v97: كذا باتش في نفس الصورة
@@ -21976,6 +21977,7 @@ class ReceiptItem {
     'ux': userExcluded,
     'nt': notToday,
     if (notTodayKeepDay != null) 'ntk': notTodayKeepDay,
+    'rok': reviewOk,
     'dd': dupDecision,
     'dof': dupOf,
     'unu': unusual,
@@ -22029,6 +22031,7 @@ class ReceiptItem {
     it.dateFix = m['dfix'] as String?;
     it.notToday = m['nt'] == true;
     it.notTodayKeepDay = m['ntk'] is String ? m['ntk'] as String : null;
+    it.reviewOk = m['rok'] == true;
     it.txn = (m['txn'] as num?)?.toInt();
     it.txnManual = m['txm'] == true;
     it.cands = ((m['cands'] as List?) ?? const [])
@@ -22054,6 +22057,7 @@ class ReceiptItem {
   // المستبعد بإيدك قراره اتاخد: مش «محتاج مراجعة» مهما كان عليه علامات تانية
   // (BATCH CLOSED ناقص/مكرر...)، فبيصغر لكارت صغير وبيطلع من عدّ المراجعة.
   bool get needsReview =>
+      !(reviewOk && amount > 0 && row != null) &&
       !notToday &&
       !userExcluded &&
       (ignoredDoc ||
@@ -22692,6 +22696,7 @@ void saveFix(ReceiptItem item) {
       if (item.txnManual) 'txn': item.txn,
       if (item.dateFix != null) 'date': item.dateFix,
       if (item.notTodayKeepDay != null) 'ntk': item.notTodayKeepDay,
+      'rok': item.reviewOk,
       'rep': item.reprintSummary,
       'nobc': item.missingBatchClosed,
       'ux': item
@@ -22766,6 +22771,18 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
       item.ok = false;
     } else if (fx['ux'] == false) {
       item.userExcluded = false;
+    }
+    // تعليم «صح» في المراجعة متحفظ: ما يرجعش للمراجعة مع إعادة الفحص
+    if (fx['rok'] == true) {
+      item.reviewOk = true;
+      item.ok = true;
+      item.alt = null;
+      item.unusual = null;
+      item.ignoredDoc = false;
+      item.reprintSummary = false;
+      item.missingBatchClosed = false;
+      item.dateOdd = false;
+      if (item.how != 'extra-batch') item.how = 'manual';
     }
   }
 }
@@ -25110,45 +25127,47 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  // تعليم «صح» على إيصال مراجعة: يخرج من المراجعة فعلاً، يعني كل
+  // أسباب المراجعة تتمسح مرة واحدة (تاريخ/مكرر/مستبعد/علامات) مش
+  // سبب واحد ويفضل الباقي. بيرجع false لو ناقصه مبلغ أو ماكينة.
+  bool _approveReceipt(ReceiptItem it) {
+    if (it.amount <= 0 || it.row == null) return false;
+    if (it.notToday) keepNotToday(it);
+    if (it.dupSuspect) keepAsExtraBatch(it, processedItems);
+    if (it.dateOdd) {
+      it.dateFix = it.date;
+      it.dateOdd = false;
+    }
+    it.ok = true;
+    it.reviewOk = true;
+    it.alt = null;
+    it.unusual = null;
+    it.userExcluded = false;
+    it.ignoredDoc = false;
+    it.reprintSummary = false;
+    it.missingBatchClosed = false;
+    if (it.how != 'extra-batch') it.how = 'manual';
+    saveFix(it);
+    return true;
+  }
+
   Future<void> _onSwipe(ReceiptItem it, bool approve) async {
     if (approve) {
-      if (it.notToday) {
-        keepNotToday(it);
-        await _refresh();
-      } else if (it.dupSuspect) {
-        keepAsExtraBatch(it, processedItems);
-        await _refresh();
-      } else if (it.dateOdd) {
-        it.dateFix = it.date;
-        it.dateOdd = false;
-        saveFix(it);
-        await _refresh();
-      } else {
-        if (it.amount <= 0 || it.row == null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: w.Text(
-                _l(
-                  context,
-                  'كمّل المبلغ والماكينة من زر القلم الأول.',
-                  'Fill in the amount and machine with the pencil button first.',
-                ),
+      if (!_approveReceipt(it)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: w.Text(
+              _l(
+                context,
+                'كمّل المبلغ والماكينة من زر القلم الأول.',
+                'Fill in the amount and machine with the pencil button first.',
               ),
             ),
-          );
-          return;
-        }
-        it.ok = true;
-        it.alt = null;
-        it.unusual = null;
-        it.userExcluded = false;
-        it.ignoredDoc = false;
-        it.reprintSummary = false;
-        it.missingBatchClosed = false;
-        if (it.how != 'extra-batch') it.how = 'manual';
-        saveFix(it);
-        await _refresh();
+          ),
+        );
+        return;
       }
+      await _refresh();
     } else {
       if (it.notToday) {
         setState(() {}); // مستبعد أصلاً: ✗ بتثبّته مستبعد
@@ -25167,6 +25186,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       } else {
         it.userExcluded = true;
         it.ok = false;
+        it.reviewOk = false;
         if (it.ignoredDoc) {
           // سحب صورة متجاهلة لـ "غلط" = تجاهلها نهائي (علشان ما تفضلش مانعة الإكسيل)
           it.ignoredDoc = false;
@@ -27246,8 +27266,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: busy ? null : () => _sysConfirm(s),
+                  // «صح» لازم تفضل شغالة حتى لو فيه فحص شغال في الخلفية:
+                  // التأكيد بيتحفظ بيومه، والفحص لما يخلص بيحترمه ومش
+                  // بيرجع يستبعد الملف تاني.
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(72, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: () => _sysConfirm(s),
                     child: const Text('صح ✓'),
                   ),
                 ],
@@ -27396,25 +27423,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (yes != true) return;
     var skipped = 0;
     for (final it in list) {
-      if (it.dupSuspect) {
-        keepAsExtraBatch(it, processedItems);
-      } else if (it.dateOdd) {
-        it.dateFix = it.date;
-        it.dateOdd = false;
-        saveFix(it);
-      } else if (it.amount <= 0 || it.row == null) {
-        skipped++;
-      } else {
-        it.ok = true;
-        it.alt = null;
-        it.unusual = null;
-        it.userExcluded = false;
-        it.ignoredDoc = false;
-        it.reprintSummary = false;
-        it.missingBatchClosed = false;
-        if (it.how != 'extra-batch') it.how = 'manual';
-        saveFix(it);
-      }
+      if (!_approveReceipt(it)) skipped++;
     }
     await _refresh();
     if (skipped > 0 && mounted) {
@@ -27803,12 +27812,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
-  // ✓ على كارت سيستم: تأكيد مراجعة بس (مبيمسحش فرق المبلغ/العدد). ناقص ترمنل/مبلغ: يفتح التعديل
+  // بصمة حالة صورة السيستم وقت تعليم «صح»: لو المبلغ/الترمنل/الأعداد
+  // أو مجموع الباتشات اتغير بعد كده، التأكيد يبطل وترجع للمراجعة.
+  String _sysOkSig(SysTotal s) {
+    final n = s.tid != null ? terminals[s.tid]?.orderNum : null;
+    return 'ok|${s.tid}|${s.amount}|${s.txn}|${s.txnAll}|${s.manualTotal}'
+        '|${_batchTotalFor(n)}|${_batchTxnFor(n)}|${s.review}';
+  }
+
+  bool _sysMarkedOk(SysTotal s) =>
+      s.reviewedMsg != null &&
+      s.reviewedMsg!.startsWith('ok|') &&
+      s.reviewedMsg == _sysOkSig(s);
+
+  // ✓ على كارت سيستم: تعليم صح يخرّجها من المراجعة فعلاً ويتحفظ،
+  // حتى لو فيه فرق مبلغ/عدد أو أعداد متناقضة. ناقص ترمنل/مبلغ: يفتح التعديل
   Future<void> _sysConfirm(SysTotal s) async {
     if (s.notToday) {
-      // علّمتها صح: ترجع محسوبة ومش هتستبعد تاني
+      // علّمتها صح: ترجع محسوبة ومش هتستبعد تاني، وتخرج من المراجعة
       s.notToday = false;
       s.notTodayKeepDay = todayStamp();
+      if (s.tid != null && s.amount != null) {
+        s.reviewedMsg = _sysOkSig(s);
+      }
       saveSysFix(s);
       _publishClosing(processedItems, sysReads);
       _saveClosing(force: true);
@@ -27819,10 +27845,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await editSysTotal(s);
       return;
     }
-    final m = _sysReviewMsg(s);
-    if (m == null) return;
-    s.reviewedMsg = m;
+    s.reviewedMsg = _sysOkSig(s);
     saveSysFix(s);
+    _publishClosing(processedItems, sysReads);
     _saveClosing(force: true);
     setState(() {});
   }
@@ -27852,20 +27877,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (yes != true) return;
     var skipped = 0;
     for (final s in list) {
-      if (s.notToday) {
+      if (s.tid == null || s.amount == null) {
+        if (s.notToday) {
+          s.notToday = false;
+          s.notTodayKeepDay = todayStamp();
+          saveSysFix(s);
+        } else {
+          skipped++;
+        }
+      } else {
         s.notToday = false;
         s.notTodayKeepDay = todayStamp();
+        s.reviewedMsg = _sysOkSig(s);
         saveSysFix(s);
-      } else if (s.tid == null || s.amount == null) {
-        skipped++;
-      } else {
-        final m = _sysReviewMsg(s);
-        if (m == null) {
-          skipped++;
-        } else {
-          s.reviewedMsg = m;
-          saveSysFix(s);
-        }
       }
     }
     _publishClosing(processedItems, sysReads);
@@ -27912,6 +27936,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // مشكلة رقمية لسه موجودة: فرق مبلغ عن الباتش، أو عدد معاملات مختلف، أو أعداد متناقضة
   bool _sysNumIssue(SysTotal s) {
     if (s.notToday) return false;
+    if (_sysMarkedOk(s)) return false; // علّمتها صح: خرجت من المراجعة
     if (s.manualTotal == null && s.txnAll != null && s.txn == null) return true;
     final n = s.tid != null ? terminals[s.tid]?.orderNum : null;
     final bt = _batchTotalFor(n);
@@ -27922,7 +27947,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return cnt != null && bx != null && bx != cnt;
   }
 
-  // محتاج انتباه في صفحة السيستم: مراجعة ماكينة/بيانات ناقصة أو مشكلة رقمية (✓ مبتخفيش الرقمية)
+  // محتاج انتباه في صفحة السيستم: مراجعة ماكينة/بيانات ناقصة أو مشكلة رقمية (تعليم صح بيخرّجها)
   bool _sysAttention(SysTotal s) => _sysNeedsReview(s) || _sysNumIssue(s);
 
   // ماكينات من غير صورة سيستم (من غير الاحتياطي والمتجاهل)
@@ -28035,7 +28060,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Padding(padding: const EdgeInsets.only(top: 3), child: txnNote),
             if (reviewMsg != null)
               w.Text(
-                '⚠️ $reviewMsg${s.reviewedMsg == reviewMsg ? ' (اتراجع ✓)' : ''}',
+                '⚠️ $reviewMsg${_sysMarkedOk(s) || s.reviewedMsg == reviewMsg ? ' (اتراجع ✓)' : ''}',
                 style: const TextStyle(fontSize: kFsSm),
               ),
           ],
@@ -31779,6 +31804,13 @@ class _SysReviewPageState extends State<SysReviewPage>
     widget.sys.amount = round2(v);
     widget.sys.cands = cands;
     widget.sys.manual = true;
+    // الحفظ من صفحة المراجعة تأكيد «صح» بإيدك: لو الصورة مستبعدة
+    // تلقائياً عشان تاريخها مش النهارده، ترجع محسوبة ومش هتستبعد
+    // تاني في فحص النهارده (من غير كده الحفظ كان بيرجعها مستبعدة).
+    if (widget.sys.notToday) {
+      widget.sys.notToday = false;
+      widget.sys.notTodayKeepDay = todayStamp();
+    }
     final ct = cntCtl.text.trim();
     if (ct != cnt0) {
       // إجمالي العمليات اتعدل يدوي (فاضي = يرجع للقراءة التلقائية)
@@ -31975,6 +32007,16 @@ class _SysReviewPageState extends State<SysReviewPage>
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           card([
+                            if (widget.sys.notToday) ...[
+                              const w.Text(
+                                '🚫 مستبعدة — مش بتاعة النهارده. دوس «حفظ وتحديث» علشان تعملها صح ✓ وتدخل الحساب.',
+                                style: TextStyle(
+                                  fontSize: kFsSm,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                            ],
                             DropdownButtonFormField<String?>(
                               value: tid,
                               isExpanded: true,
@@ -35160,6 +35202,17 @@ String? _sysReviewMsg(SysTotal s) =>
 bool _sysNeedsReview(SysTotal s) {
   if (s.notToday || s.trashed) return false;
   if (s.tid == null || s.amount == null) return true;
+  // علّمتها صح بنفس الترمنل والمبلغ: خرجت من المراجعة ومتحفظة.
+  // (فرق الباتشات بيتراجع في _sysNumIssue ببصمة الحالة الكاملة)
+  final rv = s.reviewedMsg;
+  if (rv != null && rv.startsWith('ok|')) {
+    final parts = rv.split('|');
+    if (parts.length > 2 &&
+        parts[1] == s.tid &&
+        double.tryParse(parts[2]) == s.amount) {
+      return false;
+    }
+  }
   // أعداد متناقضة = مشكلة رقمية: علامة "راجعته" مبتشيلهاش
   if (s.manualTotal == null && s.txnAll != null && s.txn == null) return true;
   return s.review != null && s.review != s.reviewedMsg;
