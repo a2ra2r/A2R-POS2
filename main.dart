@@ -13504,13 +13504,44 @@ String pcExcelPathFor(String srcName) {
   return '$outputDir/ايصلات الدفع - $stem.xlsx';
 }
 
+// إكسل جاهز فعلاً: موجود وحجمه معقول وبدايته ZIP سليمة، ومش أقدم من
+// الملف الأصلي. كده إعادة فحص اللي فاضل تتخطى اللي خلص وطلع له إكسل،
+// ولو الملف الأصلي اتغير بعد الإكسل يتعاد فحصه، والإكسل الناقص من
+// خروج مفاجئ ما يتحسبش جاهز.
+bool pcExcelReady(String path, {String? sourcePath}) {
+  try {
+    final f = File(path);
+    if (!f.existsSync() || f.lengthSync() < 200) return false;
+    final raf = f.openSync();
+    final head = raf.readSync(2);
+    raf.closeSync();
+    if (head.length < 2 || head[0] != 0x50 || head[1] != 0x4B) return false;
+    if (sourcePath != null && sourcePath.isNotEmpty) {
+      final src = File(sourcePath);
+      if (src.existsSync() &&
+          f.lastModifiedSync().isBefore(
+            src.lastModifiedSync().subtract(const Duration(seconds: 2)),
+          )) {
+        return false;
+      }
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 // يرجّع مسار إكسل الكروت لو اتعمل فعلاً (سواء بالاسم الأصلي أو الاسم الجديد).
-String? pcFindExistingExcel(String pdfName, {String? newName}) {
+String? pcFindExistingExcel(
+  String pdfName, {
+  String? newName,
+  String? sourcePath,
+}) {
   final p1 = pcExcelPathFor(pdfName);
-  if (File(p1).existsSync()) return p1;
+  if (pcExcelReady(p1, sourcePath: sourcePath)) return p1;
   if (newName != null && newName.trim().isNotEmpty && newName != pdfName) {
     final p2 = pcExcelPathFor(newName);
-    if (File(p2).existsSync()) return p2;
+    if (pcExcelReady(p2, sourcePath: sourcePath)) return p2;
   }
   return null;
 }
@@ -13574,7 +13605,12 @@ Future<void> _pcOpenXlsx(BuildContext context, String path) async {
 // بيانات (صورة أو PDF قديم) بيشتغل زي ما هو بالظبط.
 List<Map<String, dynamic>> pcEmbeddedMeta(List<int> bytes) {
   try {
-    final text = latin1.decode(bytes, allowInvalid: true);
+    // البيانات في Keywords قرب أول الملف أو آخره: ملف كبير ما يتفكش
+    // كله نص في الذاكرة عشان ندور عليها.
+    final text = bytes.length <= 8 * 1024 * 1024
+        ? latin1.decode(bytes, allowInvalid: true)
+        : '${latin1.decode(bytes.sublist(0, 3 * 1024 * 1024), allowInvalid: true)}'
+              '${latin1.decode(bytes.sublist(bytes.length - 3 * 1024 * 1024), allowInvalid: true)}';
     final m = RegExp(r'A2RRC1:([A-Za-z0-9\-_]+)').firstMatch(text);
     if (m == null) return const [];
     var payload = m.group(1)!;
@@ -13705,27 +13741,69 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
       try {
         totalPages = a2rPdfPageMap(Uint8List.fromList(bytes)).pageCount;
       } catch (_) {}
-      var page = 0;
-      await for (final pg in Printing.raster(bytes, dpi: 300)) {
+      // صفحة صفحة بـDPI آمن (الضلع الأطول ≤ ~2500 بكسل زي باقي POS2):
+      // فك الملف كله بـ300 من غير حد كان بيخلّي الذاكرة تخلص والتطبيق
+      // يخرج وهو بيفحص اللي فاضل، خصوصًا مع ملفات كتير ورا بعض.
+      // الصفحة التقيلة بتتعاد مرة بـDPI أخف، ولو فشلت بتتعلم مراجعة
+      // بدل ما توقع فحص الملف كله أو تخرج التطبيق.
+      final limit = totalPages > 0 ? totalPages : 500;
+      for (var pi = 0; pi < limit; pi++) {
         if (shouldStop?.call() == true) throw const PcStopped();
-        page++;
+        final page = pi + 1;
         onProgress?.call(
           totalPages > 0
               ? 'بقرا صفحة $page من $totalPages — $name…'
               : 'بقرا صفحة $page من $name…',
         );
-        final png = await pg.toPng();
-        all.addAll(
-          await pcReadPage(
-            png,
-            page,
-            tmp,
-            ocr,
-            onProgress: onProgress,
-            shouldStop: shouldStop,
-            totalPages: totalPages,
-          ),
-        );
+        var got = false;
+        Object? lastErr;
+        for (var attempt = 0; attempt < 2 && !got; attempt++) {
+          try {
+            var dpi = await _safeDpi(Uint8List.fromList(bytes), pi, 300);
+            if (attempt == 1 && dpi > 110) dpi *= 0.6;
+            await for (final pg in Printing.raster(
+              bytes,
+              pages: [pi],
+              dpi: dpi,
+            )) {
+              if (shouldStop?.call() == true) throw const PcStopped();
+              final png = await pg.toPng();
+              all.addAll(
+                await pcReadPage(
+                  png,
+                  page,
+                  tmp,
+                  ocr,
+                  onProgress: onProgress,
+                  shouldStop: shouldStop,
+                  totalPages: totalPages,
+                ),
+              );
+              got = true;
+            }
+          } on PcStopped {
+            rethrow;
+          } catch (e) {
+            lastErr = e;
+            if (e.toString().contains('Invalid page index')) break;
+          }
+        }
+        if (!got) {
+          if (totalPages <= 0 &&
+              lastErr.toString().contains('Invalid page index')) {
+            break;
+          }
+          final bad = PcReceipt()
+            ..page = page
+            ..place = 'صفحة $page'
+            ..unknown = true
+            ..review = true
+            ..status = 'محتاج مراجعة';
+          bad.notes.add('الصفحة دي ما اتفكتش للقراية — راجعها من الصورة');
+          all.add(bad);
+        }
+        // نفَس صغير بين الصفحات عشان الذاكرة تلحق تفضى
+        await Future.delayed(const Duration(milliseconds: 30));
       }
     } else {
       if (shouldStop?.call() == true) throw const PcStopped();
@@ -13745,6 +13823,7 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
     }
   } finally {
     await rec.close();
+    _ocrCache.clear();
     try {
       final tf = File(tmp);
       if (tf.existsSync()) tf.deleteSync();
@@ -13755,7 +13834,10 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   final out = pcExcelPathFor(excelName);
   final f = File(out);
   f.parent.createSync(recursive: true);
-  f.writeAsBytesSync(
+  // كتابة مؤقتة وبعدين نقل لمكانها: خروج مفاجئ أثناء الكتابة ما يسيبش
+  // إكسل ناقص يتحسب جاهز في إعادة الفحص.
+  final tmpOut = File('$out.tmp');
+  tmpOut.writeAsBytesSync(
     _pcZip(
       pcXlsxFiles(
         pcReceiptsSheets(all, srcName: excelName),
@@ -13763,7 +13845,14 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
         filters: pcFilterSheets,
       ),
     ),
+    flush: true,
   );
+  try {
+    tmpOut.renameSync(out);
+  } catch (_) {
+    if (f.existsSync()) f.deleteSync();
+    tmpOut.renameSync(out);
+  }
   // إحصائية الكروت المكررة: تسجيل نتيجة الفحص في الملف المشترك.
   // إضافة بس — لو التسجيل فشل لأي سبب الفحص والإكسل زي ما هم.
   await csRecordCheck(path, all, unit: unit, device: device);
@@ -13897,6 +13986,25 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
           lower.endsWith('.jpg') ||
           lower.endsWith('.jpeg') ||
           lower.endsWith('.png')) {
+        // إعادة الفحص تكمل اللي فاضل بس: اللي طلع له إكسل سليم يتخطى
+        // ويتاخد من إكسله، وإعادة فحص ملف بعينه من قائمته زي ما هي.
+        final existing = pcFindExistingExcel(name, sourcePath: path);
+        if (existing != null) {
+          notes.add('«$name» خلص قبل كده وطلع له إكسل، اتخطى.');
+          made.add(('${baseName(existing)} — جاهز من قبل', existing));
+          try {
+            final sheets = mxReadXlsx(File(existing).readAsBytesSync());
+            for (final e in sheets.entries) {
+              final rows = pcCardRowsOf(e.value, name);
+              if (rows != null && rows.isNotEmpty) {
+                cardFiles.add(rows);
+                break;
+              }
+            }
+          } catch (_) {}
+          setDlg?.call(() {});
+          continue;
+        }
         final (out, list) = await pcMakeExcelForFile(
           path,
           unit: mUnit,
@@ -14017,7 +14125,7 @@ Future<void> pcOpenExcelForCard(
   String unit = '',
   String device = '',
 }) async {
-  final existing = pcFindExistingExcel(srcName, newName: newName);
+  final existing = pcFindExistingExcel(srcName, newName: newName, sourcePath: srcPath);
   if (existing != null) {
     await _pcOpenXlsx(context, existing);
     return;
@@ -38665,8 +38773,11 @@ class _MachinesPageState extends State<MachinesPage>
 
   // كل ملفات الدفع اللي مش مستبعدة وموجودة فعلًا، جاهزة لفحص
   // الكروت مرة واحدة (مش كارت كارت).
+  // اللي فاضل بس: اللي طلع له إكسل سليم ما يدخلش فحص الكروت تاني،
+  // فإعادة الفحص بعد خروج أو إيقاف تكمل من مكانها مش من الأول.
   List<(String, String, String, String, String)> _allCardTargets({
     Set<String>? onlyKeys,
+    bool includeDone = false,
   }) => [
     for (final r in results)
       if (!r.excluded && (onlyKeys == null || onlyKeys.contains(r.key)))
@@ -38674,13 +38785,20 @@ class _MachinesPageState extends State<MachinesPage>
                 ? r.srcPath
                 : (r.openPath ?? ''))
             case final path when path.isNotEmpty && File(path).existsSync())
-          (
-            path,
-            r.newName ?? r.pdfName,
-            r.newName ?? r.pdfName,
-            csUnitDeviceForOrder(r.orderNum).$1,
-            csUnitDeviceForOrder(r.orderNum).$2,
-          ),
+          if (includeDone ||
+              pcFindExistingExcel(
+                    r.pdfName,
+                    newName: r.newName,
+                    sourcePath: path,
+                  ) ==
+                  null)
+            (
+              path,
+              r.newName ?? r.pdfName,
+              r.newName ?? r.pdfName,
+              csUnitDeviceForOrder(r.orderNum).$1,
+              csUnitDeviceForOrder(r.orderNum).$2,
+            ),
   ];
 
   Future<void> _startCountAll({bool auto = false}) async {
@@ -38695,6 +38813,15 @@ class _MachinesPageState extends State<MachinesPage>
     if (!auto && payCardsWithScan && !busy && sig.isEmpty) {
       final active = results.where((r) => !r.excluded).toList();
       final targets = _allCardTargets();
+      if (active.isNotEmpty &&
+          targets.isEmpty &&
+          !active.any((r) => r.pending) &&
+          _allCardTargets(includeDone: true).isNotEmpty) {
+        setState(
+          () => status = 'فحص الكروت خلص: كل الملفات طلع لها إكسل.',
+        );
+        return;
+      }
       if (active.isNotEmpty &&
           targets.isNotEmpty &&
           !active.any((r) => r.pending)) {
@@ -39386,6 +39513,12 @@ class _MachinesPageState extends State<MachinesPage>
     List<(String, String, String, String, String)> targets,
   ) {
     if (targets.isEmpty) return;
+    final queued = _cardsBgQueue.map((t) => '${t.$1}|${t.$3}').toSet();
+    targets = [
+      for (final t in targets)
+        if (!queued.contains('${t.$1}|${t.$3}')) t,
+    ];
+    if (targets.isEmpty) return;
     _cardsBgQueue.addAll(targets);
     if (_cardsBgRunning) {
       _cardsBgTotal += targets.length;
@@ -39430,6 +39563,12 @@ class _MachinesPageState extends State<MachinesPage>
           break;
         }
         final (path, label, outName, unit, device) = _cardsBgQueue.removeAt(0);
+        // خلص وطلع له إكسل سليم (من تشغيلة قبل الخروج مثلًا): يتخطى
+        if (pcFindExistingExcel(label, newName: outName, sourcePath: path) !=
+            null) {
+          done++;
+          continue;
+        }
         final who = pcCardsWhoLabel(
           device: device,
           unit: unit,
@@ -39486,8 +39625,10 @@ class _MachinesPageState extends State<MachinesPage>
           stopped = true;
           break;
         } catch (e) {
+          done++;
           _dbg('PAYCARDS_BG_ERROR $label $e');
         }
+        await Future.delayed(const Duration(milliseconds: 30));
       }
     } finally {
       final totalFinal = _cardsBgTotal;
