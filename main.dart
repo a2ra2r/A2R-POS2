@@ -13591,6 +13591,115 @@ List<PcCardRow> pcCardRowsFromReceipts(List<PcReceipt> list, String fileLabel) {
   ];
 }
 
+// مجموع مبالغ قراية فحص الكروت: (عدد المبالغ المعروفة، مجموعها).
+// دي القراية الأقوى (قص وتصويت ومقارنة ببيانات A2R)، فمقارنة المبلغ
+// في تقرير الإيصال بتتحدث منها بدل قراية العد العادي (طلب أحمد).
+(int, double) pcCardAmtTotals(List<PcReceipt> list) {
+  var n = 0;
+  var sum = 0.0;
+  for (final r in list) {
+    final a = r.amount;
+    if (a != null && a > 0) {
+      n++;
+      sum += a;
+    }
+  }
+  return (n, sum);
+}
+
+(int, double) pcCardRowAmtTotals(List<PcCardRow> rows) {
+  var n = 0;
+  var sum = 0.0;
+  for (final r in rows) {
+    final a = r.amount;
+    if (a != null && a > 0) {
+      n++;
+      sum += a;
+    }
+  }
+  return (n, sum);
+}
+
+// من إكسل كروت جاهز: مجموع مبالغه، عشان مقارنة المبلغ تتحدث من فحص
+// كروت خلص قبل كده من غير إعادة فحص. كاش بمسار الإكسل ووقت تعديله.
+final Map<String, (int, double)> _pcExcelAmtCache = {};
+(int, double)? pcExcelAmtTotals(String xlsxPath) {
+  try {
+    final f = File(xlsxPath);
+    if (!f.existsSync()) return null;
+    final key = '$xlsxPath|${f.lastModifiedSync().millisecondsSinceEpoch}';
+    final hit = _pcExcelAmtCache[key];
+    if (hit != null) return hit;
+    final sheets = mxReadXlsx(f.readAsBytesSync());
+    for (final e in sheets.entries) {
+      final rows = pcCardRowsOf(e.value, '');
+      if (rows != null && rows.isNotEmpty) {
+        final t = pcCardRowAmtTotals(rows);
+        if (t.$1 > 0) _pcExcelAmtCache[key] = t;
+        return t.$1 > 0 ? t : null;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+// تفاصيل فنية من قراية فحص الكروت: كاملة/ناقصة وتسلسل أرقام الإيصالات.
+// (عدد الإيصالات، كاملة، ناقصة، أول التسلسل، آخره) — التسلسل null لو
+// الأرقام مش منطقية كمدى واحد.
+(int, int, int, int?, int?) pcCardTechStats(
+  List<(double?, String, String, String)> rows,
+) {
+  var full = 0;
+  final nums = <int>[];
+  for (final (amt, rec, time, card) in rows) {
+    if (amt != null && amt > 0 && rec.isNotEmpty && time.isNotEmpty && card.isNotEmpty) {
+      full++;
+    }
+    final n = int.tryParse(rec.replaceAll(RegExp(r'\D'), ''));
+    if (n != null && n > 0) nums.add(n);
+  }
+  int? lo, hi;
+  if (nums.length >= 2) {
+    nums.sort();
+    lo = nums.first;
+    hi = nums.last;
+    if (hi - lo + 1 > rows.length * 2 + 10) {
+      lo = null;
+      hi = null;
+    }
+  }
+  return (rows.length, full, rows.length - full, lo, hi);
+}
+
+(int, int, int, int?, int?) pcCardTechOf(List<PcReceipt> list) =>
+    pcCardTechStats([
+      for (final r in list) (r.amount, r.receiptNo, r.time, r.card),
+    ]);
+
+// من إكسل كروت جاهز: التفاصيل الفنية، بنفس كاش المبالغ.
+final Map<String, (int, int, int, int?, int?)> _pcExcelTechCache = {};
+(int, int, int, int?, int?)? pcExcelTechStats(String xlsxPath) {
+  try {
+    final f = File(xlsxPath);
+    if (!f.existsSync()) return null;
+    final key = '$xlsxPath|${f.lastModifiedSync().millisecondsSinceEpoch}';
+    final hit = _pcExcelTechCache[key];
+    if (hit != null) return hit;
+    final sheets = mxReadXlsx(f.readAsBytesSync());
+    for (final e in sheets.entries) {
+      final rows = pcCardRowsOf(e.value, '');
+      if (rows != null && rows.isNotEmpty) {
+        final t = pcCardTechStats([
+          for (final r in rows) (r.amount, r.receiptNo, r.time, r.card),
+        ]);
+        _pcExcelTechCache[key] = t;
+        return t;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 List<int> _pcZip(Map<String, String> files) {
   final arc = Archive();
   files.forEach((name, content) {
@@ -35741,6 +35850,11 @@ class MResult {
       {}; // رقم الصفحة -> شرح (اتصحّحت / رقم ناقص / تعارض)
   double amtSum = 0; // مجموع المبالغ المقروءة من الإيصالات
   int amtRead = 0; // عدد الإيصالات اللي مبلغها اتقرا بوضوح
+  double cardAmtSum = 0; // مجموع مبالغ قراية فحص الكروت
+  int cardAmtRead = 0; // عدد مبالغ فحص الكروت المعروفة
+  int cardFull = -1; // إيصالات كاملة من فحص الكروت (-1 = لسه)
+  int cardPartial = 0;
+  int? cardSeqMin, cardSeqMax;
   String? tidUsed, dayUsed, monthUsed;
   bool idOk = true;
   bool cntOk = true;
@@ -35819,6 +35933,12 @@ class MResult {
     'pageNote': pageNote.map((k, v) => MapEntry('$k', v)),
     'amtSum': amtSum,
     'amtRead': amtRead,
+    'cardAmtSum': cardAmtSum,
+    'cardAmtRead': cardAmtRead,
+    'cardFull': cardFull,
+    'cardPartial': cardPartial,
+    'cardSeqMin': cardSeqMin,
+    'cardSeqMax': cardSeqMax,
   };
 
   static MResult fromJson(Map<String, dynamic> j) {
@@ -35871,6 +35991,12 @@ class MResult {
     }
     r.amtSum = ((j['amtSum'] as num?) ?? 0).toDouble();
     r.amtRead = (j['amtRead'] as num?)?.toInt() ?? 0;
+    r.cardAmtSum = ((j['cardAmtSum'] as num?) ?? 0).toDouble();
+    r.cardAmtRead = (j['cardAmtRead'] as num?)?.toInt() ?? 0;
+    r.cardFull = (j['cardFull'] as num?)?.toInt() ?? -1;
+    r.cardPartial = (j['cardPartial'] as num?)?.toInt() ?? 0;
+    r.cardSeqMin = (j['cardSeqMin'] as num?)?.toInt();
+    r.cardSeqMax = (j['cardSeqMax'] as num?)?.toInt();
     return r;
   }
 }
@@ -37190,36 +37316,74 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
       );
     }
 
+    // التفاصيل الفنية تتحدث من قراية فحص الكروت زي مقارنة المبلغ:
+    // مخزنة أو من إكسل كروت جاهز، وإلا أرقام العد العادي.
+    var techFull = stats.full;
+    var techPartial = stats.partial;
+    var techSeqMin = stats.seqMin;
+    var techSeqMax = stats.seqMax;
+    var techSeqLen = stats.seqLen;
+    var techFromCards = false;
+    if (r.cardFull >= 0) {
+      techFull = r.cardFull;
+      techPartial = r.cardPartial;
+      techSeqMin = r.cardSeqMin;
+      techSeqMax = r.cardSeqMax;
+      techSeqLen = (r.cardSeqMin != null && r.cardSeqMax != null)
+          ? r.cardSeqMax! - r.cardSeqMin! + 1
+          : null;
+      techFromCards = true;
+    } else {
+      final xl = pcFindExistingExcel(
+        r.pdfName,
+        newName: r.newName,
+        sourcePath: r.srcPath.isNotEmpty ? r.srcPath : r.openPath,
+      );
+      final t = xl == null ? null : pcExcelTechStats(xl);
+      if (t != null) {
+        techFull = t.$2;
+        techPartial = t.$3;
+        techSeqMin = t.$4;
+        techSeqMax = t.$5;
+        techSeqLen = (t.$4 != null && t.$5 != null) ? t.$5! - t.$4! + 1 : null;
+        techFromCards = true;
+      }
+    }
     final numbers = <Widget>[
+      if (techFromCards)
+        kv(
+          _l(context, 'مصدر القراية', 'Reading source'),
+          _l(context, 'فحص الكروت', 'Card check'),
+        ),
       kv(
         _l(context, 'عدد المعاملات المعدودة', 'Counted transactions'),
         r.pending ? '—' : '${r.count}',
       ),
       if (stats.pages != null)
         kv(_l(context, 'عدد الصفحات', 'Pages'), '${stats.pages}'),
-      if (stats.full != null)
+      if (techFull != null)
         kv(
           _l(context, 'إيصالات مقروءة كاملة', 'Fully read receipts'),
-          '${stats.full}',
+          '$techFull',
         ),
-      if (stats.partial != null)
+      if (techPartial != null)
         kv(
           _l(context, 'إيصالات ناقصة القراءة', 'Partially read receipts'),
-          '${stats.partial}',
-          color: stats.partial! > 0 ? kReviewTone : null,
+          '$techPartial',
+          color: techPartial! > 0 ? kReviewTone : null,
         ),
-      if (stats.seqMin != null)
+      if (techSeqMin != null)
         kv(
           _l(context, 'تسلسل الإيصالات', 'Receipt sequence'),
-          '${pad6(stats.seqMin)} ... ${pad6(stats.seqMax)}',
+          '${pad6(techSeqMin)} ... ${pad6(techSeqMax)}',
           color: _tone(context, kInfo),
         ),
-      if (stats.seqLen != null)
+      if (techSeqLen != null)
         kv(
           _l(context, 'العدد المتوقع من التسلسل', 'Expected from sequence'),
-          '${stats.seqLen}',
+          '$techSeqLen',
         ),
-      if (stats.seqLen != null && !r.pending && _seqLenReliable(r) == null)
+      if (techSeqLen != null && !r.pending && !techFromCards && _seqLenReliable(r) == null)
         kv(
           _l(context, 'الفرق عن التسلسل', 'Difference from sequence'),
           _l(
@@ -37228,13 +37392,13 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
             'Not computed: too few RRNs read (${stats.full ?? 0} of ${r.count})',
           ),
         ),
-      if (stats.seqLen != null && !r.pending && _seqLenReliable(r) != null)
+      if (techSeqLen != null && !r.pending && (techFromCards || _seqLenReliable(r) != null))
         kv(
           _l(context, 'الفرق عن التسلسل', 'Difference from sequence'),
-          r.count == stats.seqLen
+          r.count == techSeqLen
               ? _l(context, 'مطابق ✓', 'Match ✓')
-              : '${r.count - stats.seqLen!}  (الفعلي - المتوقع)',
-          color: r.count == stats.seqLen
+              : '${r.count - techSeqLen!}  (الفعلي - المتوقع)',
+          color: r.count == techSeqLen
               ? _tone(context, kOk)
               : _tone(context, kReviewTone),
         ),
@@ -37507,25 +37671,52 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                 ),
               ),
           ]),
-          // مقارنة المبالغ بمبلغ الباتش
-          if (!r.pending && r.amtRead > 0)
+          // مقارنة المبالغ بمبلغ الباتش: بتتحدث من قراية فحص الكروت
+          // لو موجودة (مخزنة أو من إكسل كروت جاهز)، وإلا قراية العد.
+          if (!r.pending && r.count > 0)
             Builder(
               builder: (context) {
+                var amtRead = r.cardAmtRead;
+                var amtSum = r.cardAmtSum;
+                var fromCards = amtRead > 0;
+                if (!fromCards) {
+                  final xl = pcFindExistingExcel(
+                    r.pdfName,
+                    newName: r.newName,
+                    sourcePath: r.srcPath.isNotEmpty ? r.srcPath : r.openPath,
+                  );
+                  final t = xl == null ? null : pcExcelAmtTotals(xl);
+                  if (t != null) {
+                    amtRead = t.$1;
+                    amtSum = t.$2;
+                    fromCards = true;
+                  }
+                }
+                if (!fromCards) {
+                  amtRead = r.amtRead;
+                  amtSum = r.amtSum;
+                }
                 final ba = r.orderNum == null
                     ? null
                     : batchAmtByNum[r.orderNum!];
-                final all = r.amtRead >= r.count && r.count > 0;
-                final diff = ba == null ? null : ba - r.amtSum;
+                final all = amtRead >= r.count && r.count > 0;
+                final diff = ba == null ? null : ba - amtSum;
                 final okAmt = diff != null && diff.abs() < 0.005;
+                if (amtRead <= 0) return const SizedBox.shrink();
                 return section(_l(context, 'مقارنة المبالغ', 'Amount check'), [
                   kv(
                     _l(context, 'مبالغ اتقرت بوضوح', 'Amounts read clearly'),
-                    '${r.amtRead} / ${r.count}',
+                    '$amtRead / ${r.count}',
                   ),
                   kv(
                     _l(context, 'مجموعها', 'Their sum'),
-                    r.amtSum.toStringAsFixed(2),
+                    amtSum.toStringAsFixed(2),
                   ),
+                  if (fromCards)
+                    kv(
+                      _l(context, 'مصدر القراية', 'Reading source'),
+                      _l(context, 'فحص الكروت', 'Card check'),
+                    ),
                   if (ba != null)
                     kv(
                       _l(context, 'مبلغ الباتش', 'Batch amount'),
@@ -39694,7 +39885,7 @@ class _MachinesPageState extends State<MachinesPage>
           });
         }
         try {
-          final (outXlsx, _) = await pcMakeExcelForFile(
+          final (outXlsx, cardList) = await pcMakeExcelForFile(
             path,
             unit: unit,
             device: device,
@@ -39728,6 +39919,25 @@ class _MachinesPageState extends State<MachinesPage>
             },
           );
           madeExcels.add(outXlsx);
+          // مقارنة المبلغ في تقرير الإيصال تتحدث من قراية فحص الكروت
+          for (final r in results) {
+            if (r.srcPath == path ||
+                r.openPath == path ||
+                (outName.isNotEmpty && r.newName == outName)) {
+              final t = pcCardAmtTotals(cardList);
+              if (t.$1 > 0) {
+                r.cardAmtRead = t.$1;
+                r.cardAmtSum = t.$2;
+              }
+              final tech = pcCardTechOf(cardList);
+              r.cardFull = tech.$2;
+              r.cardPartial = tech.$3;
+              r.cardSeqMin = tech.$4;
+              r.cardSeqMax = tech.$5;
+              break;
+            }
+          }
+          saveMState(results);
           done++;
           _readyXlsxCache.clear();
           if (mounted) setState(() {});
@@ -41576,6 +41786,17 @@ class _MachinesPageState extends State<MachinesPage>
         },
       );
       outXlsxPath = out;
+      final amtT = pcCardAmtTotals(list);
+      if (amtT.$1 > 0) {
+        r.cardAmtRead = amtT.$1;
+        r.cardAmtSum = amtT.$2;
+      }
+      final tech = pcCardTechOf(list);
+      r.cardFull = tech.$2;
+      r.cardPartial = tech.$3;
+      r.cardSeqMin = tech.$4;
+      r.cardSeqMax = tech.$5;
+      saveMState(results);
       final problems = list.where((x) => x.category.isNotEmpty).length;
       final dup = list.where((x) => x.dupExact).length;
       final unk = list.where((x) => x.unknown).length;
