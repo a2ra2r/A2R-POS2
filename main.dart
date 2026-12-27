@@ -10829,6 +10829,7 @@ class PcReceipt {
   bool missing = false; // بيانات ناقصة (رقم إيصال/وقت/تاريخ مش معروف)
   bool review = false; // تمريرات القراءة اختلفت على حقل — محتاج مراجعة
   bool dupPrinted = false; // مطبوع عليه DUPLICATE/REPRINT على الإيصال نفسه
+  bool a2rMeta = false; // ملفه فيه بيانات A2R الداخلية
   final List<String> receiptCands =
       []; // قيم رقم الإيصال من التمريرات لو اختلفت
   String category = ''; // تصنيف المشكلة (فاضي = تمام)
@@ -13660,6 +13661,9 @@ List<Map<String, dynamic>> pcEmbeddedMeta(List<int> bytes) {
 
 void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
   if (meta.isEmpty) return;
+  for (final r in list) {
+    r.a2rMeta = true;
+  }
   final byPlace = <String, Map<String, dynamic>>{};
   final byPageSeq = <String, Map<String, dynamic>>{};
   final metaPerPage = <int, int>{};
@@ -14296,6 +14300,7 @@ class CardStatEntry {
   final String time; // HH:MM
   final String sourceHash; // بصمة محتوى ملف الإيصالات
   final String app; // POS2 / A2R AI
+  final bool a2r; // ملفه فيه بيانات A2R الداخلية
   const CardStatEntry({
     required this.date,
     required this.unit,
@@ -14306,6 +14311,7 @@ class CardStatEntry {
     required this.time,
     required this.sourceHash,
     required this.app,
+    this.a2r = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -14318,6 +14324,7 @@ class CardStatEntry {
     'time': time,
     'sourceHash': sourceHash,
     'app': app,
+    if (a2r) 'a2r': 1,
   };
 
   static CardStatEntry? fromJson(Object? j) {
@@ -14336,6 +14343,7 @@ class CardStatEntry {
       time: str('time'),
       sourceHash: str('sourceHash'),
       app: str('app'),
+      a2r: j['a2r'] == 1 || j['a2r'] == true,
     );
   }
 }
@@ -14884,6 +14892,7 @@ Future<void> csRecordCheck(
           time: r.time,
           sourceHash: hash,
           app: 'POS2',
+          a2r: r.a2rMeta,
         ),
     ];
     final existing = csLoadEntries();
@@ -15386,6 +15395,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
                 tone: exact ? kErr : kWarn,
                 icon: exact ? Icons.warning_amber_rounded : Icons.credit_card,
               ),
+              if (e.a2r) _pill(context, 'A2R'),
             ],
           ),
         ],
