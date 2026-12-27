@@ -13513,6 +13513,102 @@ Future<void> _pcOpenXlsx(BuildContext context, String path) async {
 }
 
 // ملف إيصالات واحد (PDF/صورة) -> إكسل الكروت. بيرجع (مسار الإكسل، الإيصالات)
+
+// ───────── قراية A2R الأولية من بيانات الـPDF الداخلية ─────────
+// A2R بيكتب في Keywords مكان كل إيصال وترتيبه وقراية أولية. هنا بنقراها
+// ونقارنها بقراية الصورة: الاختلاف «محتاج مراجعة» مش «تمام». ملف من غير
+// بيانات (صورة أو PDF قديم) بيشتغل زي ما هو بالظبط.
+List<Map<String, dynamic>> pcEmbeddedMeta(List<int> bytes) {
+  try {
+    final text = latin1.decode(bytes, allowInvalid: true);
+    final m = RegExp(r'A2RRC1:([A-Za-z0-9\-_]+)').firstMatch(text);
+    if (m == null) return const [];
+    var payload = m.group(1)!;
+    while (payload.length % 4 != 0) {
+      payload += '=';
+    }
+    final decoded = jsonDecode(utf8.decode(base64Url.decode(payload)));
+    if (decoded is! Map || decoded['v'] != 1) return const [];
+    final rc = decoded['rc'];
+    if (rc is! List) return const [];
+    return [
+      for (final e in rc)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
+  if (meta.isEmpty) return;
+  final byPlace = <String, Map<String, dynamic>>{};
+  final byPageSeq = <String, Map<String, dynamic>>{};
+  final metaPerPage = <int, int>{};
+  for (final e in meta) {
+    final page = (e['p'] as num?)?.toInt() ?? 0;
+    metaPerPage[page] = (metaPerPage[page] ?? 0) + 1;
+    byPlace['$page:${e['r']}:${e['c']}'] = e;
+    byPageSeq['$page:${e['s']}'] = e;
+  }
+  final seenFp = <String, PcReceipt>{};
+  final seqPerPage = <int, int>{};
+  final listPerPage = <int, int>{};
+  for (final r in list) {
+    listPerPage[r.page] = (listPerPage[r.page] ?? 0) + 1;
+  }
+  for (final r in list) {
+    final seq = (seqPerPage[r.page] = (seqPerPage[r.page] ?? 0) + 1);
+    final e = byPlace['${r.page}:${r.gridRow}:${r.gridCol}'] ??
+        byPageSeq['${r.page}:$seq'];
+    final diffs = <String>[];
+    if (e == null) {
+      diffs.add('إيصال زيادة عن قراية A2R الأولية');
+    } else {
+      final card = '${e['card'] ?? ''}';
+      if (card.isNotEmpty && card != r.card) diffs.add('رقم الكارت');
+      final amt = (e['amt'] as num?)?.toDouble();
+      if (amt != null && (r.amount == null || (amt - r.amount!).abs() > 0.005)) {
+        diffs.add('المبلغ');
+      }
+      final no = '${e['no'] ?? ''}';
+      if (no.isNotEmpty && no != r.receiptNo) diffs.add('رقم الإيصال');
+      final time = '${e['time'] ?? ''}';
+      if (time.isNotEmpty && time != r.time) diffs.add('الوقت');
+    }
+    // بصمة الإيصال من A2R: نفس البصمة مرتين = نفس الإيصال بالظبط
+    // حتى لو قراية الصورة ناقصة حقل.
+    final fp = '${e?['fp'] ?? ''}';
+    if (fp.isNotEmpty) {
+      if (seenFp.containsKey(fp)) {
+        r.dupExact = true;
+        r.notes.add('نفس بصمة إيصال تاني في الملف — مكرر بالظبط');
+      } else {
+        seenFp[fp] = r;
+      }
+    }
+    if (e != null && e['q'] == 0) {
+      diffs.add('جودة قراية A2R الأولية ضعيفة');
+    }
+    if (diffs.isNotEmpty) {
+      r.review = true;
+      r.notes.add(
+          'اختلاف مع قراية A2R الأولية في ${diffs.join(' و')} — راجع من الصورة');
+    }
+  }
+  // عدد إيصالات الصفحة مختلف: أول إيصال في الصفحة يتعلم للمراجعة.
+  for (final page in metaPerPage.keys) {
+    if (metaPerPage[page] == listPerPage[page]) continue;
+    for (final r in list) {
+      if (r.page != page) continue;
+      r.review = true;
+      r.notes.add(
+          'عدد إيصالات الصفحة مختلف عن قراية A2R الأولية (${metaPerPage[page]} قصاد ${listPerPage[page] ?? 0}) — راجع من الصورة');
+      break;
+    }
+  }
+}
+
 Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   String path, {
   void Function(String)? onProgress,
@@ -13527,6 +13623,7 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
       : name;
   final rec = TextRecognizer(script: TextRecognitionScript.latin);
   final all = <PcReceipt>[];
+  var embeddedMeta = const <Map<String, dynamic>>[];
   _ensureMTmp();
   final tmp = '$mTmpDir/pc_page_${DateTime.now().microsecondsSinceEpoch}.png';
   Future<List<PcLine>> ocr(String p) async {
@@ -13548,6 +13645,7 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
   try {
     if (name.toLowerCase().endsWith('.pdf')) {
       final bytes = await File(path).readAsBytes();
+      embeddedMeta = pcEmbeddedMeta(bytes);
       // إجمالي صفحات الملف عشان شريط الحالة يقول «صفحة كام من كام»
       var totalPages = 0;
       try {
@@ -13598,6 +13696,7 @@ Future<(String, List<PcReceipt>)> pcMakeExcelForFile(
       if (tf.existsSync()) tf.deleteSync();
     } catch (_) {}
   }
+  pcCompareEmbedded(all, embeddedMeta);
   pcJudge(all);
   final out = pcExcelPathFor(excelName);
   final f = File(out);
