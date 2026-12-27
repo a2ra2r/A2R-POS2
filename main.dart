@@ -15102,7 +15102,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
 // صفحة الإحصائية: بحث برقم الكارت + فلاتر وحدة/جهاز/فترة + تصدير إكسل.
 const List<String> _kCsPeriodLabels = [
   'الكل',
-  'النهارده',
+  'اليوم',
   'آخر 7 أيام',
   'آخر 30 يوم',
   'الشهر ده',
@@ -15186,7 +15186,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
     final now = DateTime.now();
     switch (period) {
       case 1:
-        return (_dstr(now), _dstr(now), 'النهارده');
+        return (_dstr(now), _dstr(now), 'اليوم');
       case 2:
         return (
           _dstr(now.subtract(const Duration(days: 6))),
