@@ -15135,7 +15135,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
   bool loaded = false;
   bool corrupt = false;
   bool hasNewBgData = false;
-  bool filtersOpen = true;
+  bool filtersOpen = false; // الفلاتر مقفولة افتراضيًا عشان ما تزحمش الشكل (طلب أحمد)
   final queryCtl = TextEditingController();
   String unitSel = '';
   String deviceSel = '';
@@ -24934,6 +24934,7 @@ Widget _filterRowCompact(
   int? trash,
   bool trashSelected = false,
   void Function(bool)? onTrash,
+  VoidCallback? onStats,
 }) {
   const tight = VisualDensity(horizontal: -3, vertical: -3);
   const fs = TextStyle(fontSize: kFsSm);
@@ -25007,6 +25008,25 @@ Widget _filterRowCompact(
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             selected: trashSelected,
             onSelected: onTrash,
+          ),
+        ),
+      ],
+      // إحصائية الكروت بجوار السلة في وش إيصالات الدفع (طلب أحمد)،
+      // ومكانها جوه التقرير زي ما هو.
+      if (onStats != null) ...[
+        const SizedBox(width: 6),
+        chip(
+          ActionChip(
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+            avatar: Icon(
+              Icons.credit_card,
+              size: 15,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+            label: Text('إحصائية الكروت', style: fs),
+            visualDensity: tight,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onPressed: onStats,
           ),
         ),
       ],
@@ -42056,6 +42076,9 @@ class _MachinesPageState extends State<MachinesPage>
               trashOnly = v;
               if (v) reviewOnly = false;
             }),
+            onStats: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const CardStatsPage()),
+            ),
           ),
           _reviewTools(
             context,
