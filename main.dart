@@ -15019,7 +15019,6 @@ Map<String, List<List<PcCell>>> csStatsSheets(
       h('رقم الإيصال'),
       h('الوقت'),
       h('النوع'),
-      h('المصدر'),
     ],
     for (final g in groups)
       for (final e in g.items)
@@ -15035,7 +15034,6 @@ Map<String, List<List<PcCell>>> csStatsSheets(
             g.isExact(e) ? 'نفس الإيصال بالظبط' : 'نفس الكارت',
             fill: g.isExact(e) ? 'F8696B' : 'FFE699',
           ),
-          PcCell(e.app),
         ],
   ];
   final info = <List<PcCell>>[
@@ -15388,7 +15386,6 @@ class _CardStatsPageState extends State<CardStatsPage> {
                 tone: exact ? kErr : kWarn,
                 icon: exact ? Icons.warning_amber_rounded : Icons.credit_card,
               ),
-              if (e.app.isNotEmpty) _pill(context, e.app),
             ],
           ),
         ],
