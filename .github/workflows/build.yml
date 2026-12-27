@@ -143,6 +143,8 @@ jobs:
                                   val i = Intent(this, KeepAliveService::class.java)
                                   i.putExtra("title", call.argument<String>("title") ?: "A2R POS")
                                   i.putExtra("text", call.argument<String>("text") ?: "")
+                                  i.putExtra("actionLabel", call.argument<String>("actionLabel") ?: "")
+                                  i.putExtra("action", call.argument<String>("action") ?: "")
                                   try {
                                       if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                                       result.success(true)
@@ -1010,7 +1012,7 @@ jobs:
           import android.os.IBinder
 
           object NotifHelper {
-              fun build(ctx: Context, channelId: String, channelName: String, title: String, text: String, ongoing: Boolean, openPayload: String? = null, reqCode: Int = 0): Notification {
+              fun build(ctx: Context, channelId: String, channelName: String, title: String, text: String, ongoing: Boolean, openPayload: String? = null, reqCode: Int = 0, actionLabel: String? = null, actionPayload: String? = null): Notification {
                   val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                   if (Build.VERSION.SDK_INT >= 26) {
                       val imp = if (ongoing) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_HIGH
@@ -1047,6 +1049,14 @@ jobs:
                   b.setContentText(text)
                   b.setContentIntent(pi)
                   if (!ongoing) b.setStyle(Notification.BigTextStyle().bigText(text))
+                  if (!actionLabel.isNullOrEmpty() && !actionPayload.isNullOrEmpty()) {
+                      val ai = Intent(ctx, MainActivity::class.java)
+                      ai.action = "pos.toggle." + actionPayload
+                      ai.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                      ai.putExtra("open", actionPayload)
+                      val api = PendingIntent.getActivity(ctx, 7001, ai, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                      b.addAction(Notification.Action.Builder(ctx.applicationInfo.icon, actionLabel, api).build())
+                  }
                   b.setOngoing(ongoing)
                   b.setAutoCancel(!ongoing)
                   if (Build.VERSION.SDK_INT < 26 && (channelId == "pos_alert2" || channelId == "pos_ok3")) b.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
@@ -1097,7 +1107,7 @@ jobs:
                   }
                   val title = intent?.getStringExtra("title") ?: "A2R POS"
                   val text = intent?.getStringExtra("text") ?: ""
-                  val n = NotifHelper.build(this, "pos_progress", "جاري المعالجة", title, text, true)
+                  val n = NotifHelper.build(this, "pos_progress", "جاري المعالجة", title, text, true, null, 7, intent?.getStringExtra("actionLabel"), intent?.getStringExtra("action"))
                   var started = false
                   if (Build.VERSION.SDK_INT >= 34) {
                       // أندرويد 14+: specialUse (مفيهوش حد زمني زي dataSync)
