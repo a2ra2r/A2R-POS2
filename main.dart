@@ -5450,6 +5450,7 @@ Widget _scanBar({
   required bool busy,
   required bool stopReq,
   required VoidCallback onStop,
+  String busyLabel = 'إيقاف',
   required String thisLabel,
   required VoidCallback onScanThis,
   double? progress,
@@ -5491,7 +5492,7 @@ Widget _scanBar({
           ),
         ),
         icon: const Icon(Icons.stop),
-        label: Text(stopReq ? 'جاري الإيقاف...' : 'إيقاف$stepTxt$pct'),
+        label: Text(stopReq ? 'جاري الإيقاف...' : '$busyLabel$stepTxt$pct'),
       );
     } else if (!showScanAll) {
       // من غير «فحص الكل»: زرار فحص التاب بس بعرض الشاشة.
@@ -6193,6 +6194,8 @@ class _RootPageState extends State<RootPage> {
             'mime': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           });
         } catch (_) {}
+      } else if (p is String && p.startsWith('toggleScan|')) {
+        scanToggleHandlersG[p.substring(11)]?.call();
       } else if (p is String && p.isNotEmpty) {
         requestOpenG(p);
       }
@@ -6219,6 +6222,8 @@ class _RootPageState extends State<RootPage> {
             'mime': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           });
         } catch (_) {}
+      } else if (p != null && p.startsWith('toggleScan|')) {
+        scanToggleHandlersG[p.substring(11)]?.call();
       } else if (p != null && p.isNotEmpty) {
         requestOpenG(p);
       }
@@ -6825,6 +6830,20 @@ final ValueNotifier<int> wipeSignal = ValueNotifier<int>(
   0,
 ); // بيتغير لما "مسح كل حاجة" يخلص
 bool homeBusyG = false;
+// زر الإشعار الواحد اللي بيبدّل إيقاف/استكمال (طلب أحمد): كل تاب
+// بيسجّل معالج نوع فحصه، ودوسة الزر في الإشعار بتوصل هنا.
+final Map<String, VoidCallback> scanToggleHandlersG = {};
+Future<void> scanNotifShow(String kind, String text,
+    {bool stopped = false}) async {
+  try {
+    await _chan.invokeMethod('startKeepAlive', {
+      'title': 'A2R POS',
+      'text': text,
+      'actionLabel': stopped ? 'استكمال' : 'إيقاف',
+      'action': 'toggleScan|$kind',
+    });
+  } catch (_) {}
+}
 bool machBusyG = false;
 bool quickBusyG = false; // الفحص التلقائي الخفيف شغال دلوقتي (الفحص اليدوي بيستنى لحد ما يخلص)
 
@@ -6940,6 +6959,14 @@ Future<void> runAllScans() async {
     chainSummary.value = 'لازم تسمح بالوصول لكل الملفات الأول.';
     return;
   }
+  scanToggleHandlersG['chain'] = () {
+    if (chainRunning) {
+      chainAbort = true;
+      scanToggleHandlersG[chainStep.value == 2 ? 'pay' : 'home']?.call();
+    } else {
+      runAllScans();
+    }
+  };
   chainRunning = true;
   chainAbort = false;
   chainSummary.value = '';
@@ -6950,10 +6977,8 @@ Future<void> runAllScans() async {
   } catch (_) {}
   await askBatteryExempt();
   try {
-    await _chan.invokeMethod('startKeepAlive', {
-      'title': 'A2R POS',
-      'text': 'جاري الفحص الشامل (التقفيل + إيصالات الدفع)...',
-    });
+    await scanNotifShow(
+        'chain', 'جاري الفحص الشامل (التقفيل + إيصالات الدفع)...');
   } catch (_) {}
   try {
     await _chan.invokeMethod('keepScreenOn', {'on': true});
@@ -6973,7 +6998,9 @@ Future<void> runAllScans() async {
     chainRunning = false;
     chainStep.value = 0;
     try {
-      if (homeAutoG || machAutoG) {
+      if (aborted) {
+        await scanNotifShow('chain', 'اتوقف الفحص الشامل.', stopped: true);
+      } else if (homeAutoG || machAutoG) {
         await _chan.invokeMethod('startKeepAlive', {
           'title': 'A2R POS',
           'text': 'مراقبة الإيصالات الجديدة...',
@@ -6993,10 +7020,11 @@ Future<void> runAllScans() async {
         '• إيصالات الدفع: $ms\n'
         '⏱ الوقت المستغرق: ${fmtElapsed(chainSw.elapsed)}';
     try {
-      await _chan.invokeMethod('notify', {
-        'title': tr('A2R POS - انتهى الفحص الشامل'),
-        'text': tr('$hs • $ms • ⏱ ${fmtElapsed(chainSw.elapsed)}'),
-      });
+      if (!aborted)
+        await _chan.invokeMethod('notify', {
+          'title': tr('A2R POS - انتهى الفحص الشامل'),
+          'text': tr('$hs • $ms • ⏱ ${fmtElapsed(chainSw.elapsed)}'),
+        });
     } catch (_) {}
   }
 }
@@ -13942,7 +13970,7 @@ Future<void> pcRunPayCardsCheck(BuildContext context) async {
                       stopManual = true;
                       set(() {});
                     },
-              child: const w.Text('إيقاف'),
+              child: const w.Text('إيقاف فحص الكروت'),
             ),
           ],
         );
@@ -14726,9 +14754,7 @@ void cardsNotifProgress(String text, {bool force = false}) {
   _cardsNotifLast = t;
   _cardsNotifAt = now;
   _cardsNotifPending = '';
-  _chan
-      .invokeMethod('startKeepAlive', {'title': 'A2R POS', 'text': t})
-      .catchError((_) => null);
+  scanNotifShow('cards', t);
 }
 
 // إشعار انتهاء فحص الكروت: بيقول خلص، والدوس عليه بيفتح الإكسل
@@ -25219,6 +25245,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     autoScan = cfg0['autoScan'] == true;
     homeAutoG = autoScan;
     homeRunG = () => runFullPipeline();
+    scanToggleHandlersG['home'] = () {
+      if (busy) {
+        chainAbort = true;
+        if (mounted) setState(() => stopReq = true);
+      } else {
+        runFullPipeline();
+      }
+    };
     homeSumG = _countLine;
     openReqG.addListener(_onOpenReqHome);
     stopKeepAliveSafe();
@@ -25453,6 +25487,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _chan.invokeMethod('stopWatchDirs', {'tag': 'home'});
     } catch (_) {}
     homeRunG = null;
+    scanToggleHandlersG.remove('home');
     homeSumG = null;
     homeAutoG = false;
     openReqG.removeListener(_onOpenReqHome);
@@ -28704,10 +28739,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     if (!lite) {
       try {
-        await _chan.invokeMethod('startKeepAlive', {
-          'title': 'A2R POS',
-          'text': 'جاري فحص الإيصالات...',
-        });
+        await scanNotifShow('home', 'جاري فحص الإيصالات...');
       } catch (_) {}
       try {
         await _chan.invokeMethod('keepScreenOn', {'on': true});
@@ -28802,7 +28834,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         } catch (_) {}
       }
 
-      if (autoScan) {
+      if (!lite && !chainRunning && status.startsWith('اتوقف')) {
+        await scanNotifShow('home', 'اتوقف فحص التقفيل.', stopped: true);
+      } else if (autoScan) {
         await _watchService(true); // نفضل شغالين نراقب الإيصالات الجديدة
       } else if (!chainRunning) {
         await stopKeepAliveSafe(); // ما نقفلش الخدمة لو تاب تاني فيه فحص تلقائي
@@ -28817,7 +28851,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           () => status = '$status\n⏱ الوقت المستغرق: ${fmtElapsed(sw.elapsed)}',
         );
       }
-      if (!lite && !chainRunning) {
+      if (!lite && !chainRunning && !status.startsWith('اتوقف')) {
         final rv =
             processedItems.where((e) => e.needsReview).length +
             sysReads.where(_sysNeedsReview).length;
@@ -38877,6 +38911,30 @@ class _MachinesPageState extends State<MachinesPage>
     autoScan = cfgM['autoScanM'] == true;
     machAutoG = autoScan;
     machRunG = () => _startCountAll();
+    scanToggleHandlersG['pay'] = () {
+      if (busy) {
+        chainAbort = true;
+        if (mounted) setState(() => stopReq = true);
+      } else {
+        _startCountAll();
+      }
+    };
+    scanToggleHandlersG['cards'] = () {
+      if (_cardsBgRunning) {
+        _stopCardsBackgroundAndWait();
+      } else {
+        final targets = _allCardTargets();
+        if (targets.isEmpty) {
+          if (mounted) {
+            setState(
+                () => status = 'فحص الكروت خلص: كل الملفات طلع لها إكسل.');
+          }
+          stopKeepAliveSafe();
+        } else {
+          _queueCardsBackground(targets);
+        }
+      }
+    };
     machSumG = _countLine;
     openReqG.addListener(_onOpenReqM);
     days = sharedDays.value;
@@ -38937,6 +38995,8 @@ class _MachinesPageState extends State<MachinesPage>
       _chan.invokeMethod('stopWatchDirs', {'tag': 'mach'});
     } catch (_) {}
     machRunG = null;
+    scanToggleHandlersG.remove('pay');
+    scanToggleHandlersG.remove('cards');
     machSumG = null;
     machAutoG = false;
     openReqG.removeListener(_onOpenReqM);
@@ -39551,10 +39611,7 @@ class _MachinesPageState extends State<MachinesPage>
     var stopped = false;
     final madeExcels = <String>[];
     try {
-      await _chan.invokeMethod('startKeepAlive', {
-        'title': 'A2R POS',
-        'text': 'فحص الكروت...',
-      });
+      await scanNotifShow('cards', 'فحص الكروت...');
     } catch (_) {}
     try {
       while (_cardsBgQueue.isNotEmpty) {
@@ -39646,13 +39703,18 @@ class _MachinesPageState extends State<MachinesPage>
         text: text,
         kind: 'manual',
       );
-      await cardsDoneNotify(
-        madeExcels.length > 1 && !stopped
-            ? '$text افتح الإكسل من كارت الملف.'
-            : text,
-        xlsxPath: !stopped && madeExcels.length == 1 ? madeExcels.first : null,
-      );
-      if (autoScan) {
+      if (stopped) {
+        // زر واحد في الإشعار بيتحول «استكمال» (طلب أحمد)
+        await scanNotifShow('cards', text, stopped: true);
+      } else {
+        await cardsDoneNotify(
+          madeExcels.length > 1 ? '$text افتح الإكسل من كارت الملف.' : text,
+          xlsxPath: madeExcels.length == 1 ? madeExcels.first : null,
+        );
+      }
+      if (stopped) {
+        // الإشعار يفضل بزر الاستكمال، ما يتكتبش فوقه نص المراقبة
+      } else if (autoScan) {
         await _watchService(true);
       } else if (!chainRunning && !busy) {
         await stopKeepAliveSafe();
@@ -39698,10 +39760,7 @@ class _MachinesPageState extends State<MachinesPage>
         await Permission.notification.request();
       } catch (_) {}
       try {
-        await _chan.invokeMethod('startKeepAlive', {
-          'title': 'A2R POS',
-          'text': 'جاري فحص إيصالات الدفع...',
-        });
+        await scanNotifShow('pay', 'جاري فحص إيصالات الدفع...');
       } catch (_) {}
       try {
         await _chan.invokeMethod('keepScreenOn', {'on': true});
@@ -39753,7 +39812,10 @@ class _MachinesPageState extends State<MachinesPage>
         } catch (_) {}
       }
 
-      if (autoScan) {
+      if (!lite && !chainRunning && status.startsWith('اتوقف')) {
+        await scanNotifShow('pay', 'اتوقف فحص إيصالات الدفع.',
+            stopped: true);
+      } else if (autoScan) {
         await _watchService(true); // نفضل شغالين نراقب الملفات الجديدة
       } else if (!chainRunning) {
         await stopKeepAliveSafe(); // ما نقفلش الخدمة لو تاب التقفيل فيه فحص تلقائي
@@ -39768,7 +39830,7 @@ class _MachinesPageState extends State<MachinesPage>
           () => status = '$status\n⏱ الوقت المستغرق: ${fmtElapsed(sw.elapsed)}',
         );
       }
-      if (!lite && !chainRunning) {
+      if (!lite && !chainRunning && !status.startsWith('اتوقف')) {
         final total = results.fold<int>(
           0,
           (a, r) => a + (r.count > 0 && !r.excluded ? r.count : 0),
@@ -41753,12 +41815,19 @@ class _MachinesPageState extends State<MachinesPage>
         ],
       ),
       bottomNavigationBar: _scanBar(
-        busy: busy,
-        stopReq: stopReq,
-        onStop: () => setState(() {
-          chainAbort = true;
-          stopReq = true;
-        }),
+        busy: busy || _cardsBgRunning,
+        stopReq: busy ? stopReq : _cardsBgStop,
+        busyLabel: (!busy && _cardsBgRunning) ? 'إيقاف فحص الكروت' : 'إيقاف',
+        onStop: () {
+          if (busy) {
+            setState(() {
+              chainAbort = true;
+              stopReq = true;
+            });
+          } else {
+            _stopCardsBackgroundAndWait();
+          }
+        },
         thisLabel: 'فحص إيصالات الدفع',
         onScanThis: () => _startCountAll(),
         progress: progressValue,
