@@ -7017,8 +7017,8 @@ Widget _runAllCard() => ValueListenableBuilder<String>(
 class SysTotal {
   String? tid; // رقم الترمنل المقروء (قابل للتعديل من شاشة المراجعة)
   double? amount; // إجمالي مبالغ السيستم (قابل للتعديل)
-  final String? date; // بنفس صيغة تاريخ الإيصالات (يوم.شهر)
-  final String
+  String? date; // بنفس صيغة تاريخ الإيصالات (يوم.شهر) — بيتصحح لو اتقرا بكرة
+  String
   printed; // وقت الطباعة (لو فيه أكتر من صورة لنفس الترمنل ناخد الأحدث)
   final String file;
   int? txn; // إيصالات إلكترونية (ده الرقم اللي بنقارن بيه عدد إيصالات الدفع)
@@ -7821,6 +7821,59 @@ String _tidName(String t) {
 }
 // ── sysstrip:end ──
 
+// تاريخ التقرير المكتوب في الورقة نفسها جنب عنوان DATE (يوم.شهر.سنة).
+// ده تاريخ اليوم اللي السيستم بيخصّه، وهو الأساس مش سطر الطباعة اللي تحت:
+// غلطة رقم واحد في سطر الطباعة (27 تتقرا 28) كانت بتستبعد الصورة كلها
+// وما تنضمش للباتش بتاعها، مع إن تاريخ التقرير مقروء صح فوق.
+String? sysReportDateIn(List<OcrLine> lines) {
+  final dmy = RegExp(
+    r'(?<!\d)(\d{1,2})\s?[.\-/]\s?(\d{1,2})\s?[.\-/]\s?20\d{2}(?!\d)',
+  );
+  String? fmt(RegExpMatch m) {
+    final d = int.parse(m.group(1)!), mo = int.parse(m.group(2)!);
+    if (d < 1 || d > 31 || mo < 1 || mo > 12) return null;
+    return '$d.$mo';
+  }
+
+  final labelRe = RegExp(r'(?<![A-Z])D[A4]TE(?![A-Z])');
+  for (final l in lines) {
+    if (!labelRe.hasMatch(l.text.toUpperCase()) &&
+        !l.text.contains('تاريخ')) {
+      continue;
+    }
+    final same = dmy.firstMatch(l.text);
+    if (same != null) return fmt(same);
+    // القيمة على الشمال والعنوان على اليمين: ML Kit ساعات بيفصلهم سطرين
+    // على نفس الارتفاع، فناخد أقرب سطر فيه تاريخ على نفس الصف.
+    OcrLine? best;
+    var bestDy = double.infinity;
+    for (final o in lines) {
+      if (identical(o, l) || !dmy.hasMatch(o.text)) continue;
+      final dy = (o.cy - l.cy).abs();
+      if (dy <= math.max(l.h, o.h) * 0.8 && dy < bestDy) {
+        best = o;
+        bestDy = dy;
+      }
+    }
+    if (best != null) return fmt(dmy.firstMatch(best.text)!);
+  }
+  return null;
+}
+
+// التاريخ المقروء هو بكرة بالظبط؟ صورة وصلت النهارده ما ينفعش تكون
+// مطبوعة بكرة: دي غلطة قراءة رقم (7 تتقرا 8) أو ساعة جهاز الكونسول
+// مقدّمة، فما تستبعدش الصورة وما تمنعش انضمامها للباتش بتاع النهارده.
+bool sysDateIsTomorrow(String? date, [DateTime? now]) {
+  if (date == null) return false;
+  final parts = date.trim().split('.');
+  if (parts.length != 2) return false;
+  final d = int.tryParse(parts[0]), m = int.tryParse(parts[1]);
+  if (d == null || m == null) return false;
+  final n = now ?? DateTime.now();
+  final t = DateTime(n.year, n.month, n.day + 1);
+  return d == t.day && m == t.month;
+}
+
 SysTotal? parseSysConsole(
   String text,
   String file, {
@@ -7973,14 +8026,15 @@ SysTotal? parseSysConsole(
   // صورة سيستم قوية بس الترمنل مش مقروء: برضه مش باتش (بتتسجل بترمنل فاضي وبيطلع تحذير)
   if (tid == null && !strong && !force) return null;
 
-  // v118: تاريخ الطباعة هو الأساس. أول تاريخ في النص ممكن يكون اسم ملف
-  // باين فوق الشاشة ومتقص منه رقم (6-12 بدل 16-12)، فكان بيستبعد الصورة كلها
-  // ببوابة «النهارده بس» وتختفي من غير مراجعة. من غير طباعة: أكتر تاريخ متكرر،
-  // وتواريخ أسماء الملفات (_Summary/.pdf) بتتتجاهل.
-  String? date;
-  if (printedM != null) {
+  // تاريخ التقرير المكتوب جنب DATE هو الأساس: ده يوم الشغل اللي السيستم
+  // بيخصّه. سطر الطباعة اللي تحت غلطة رقم فيه (27 تتقرا 28) كانت بتستبعد
+  // الصورة وما تنضمش للباتش. من غير تاريخ تقرير: تاريخ الطباعة (v118:
+  // أول تاريخ في النص ممكن يكون اسم ملف باين فوق الشاشة ومتقص منه رقم)،
+  // ومن غير طباعة: أكتر تاريخ متكرر، وتواريخ أسماء الملفات بتتتجاهل.
+  String? date = sysReportDateIn(slipLines);
+  if (date == null && printedM != null) {
     date = '${int.parse(printedM.group(3)!)}.${int.parse(printedM.group(2)!)}';
-  } else {
+  } else if (date == null) {
     final counts = <String, int>{};
     for (final m in RegExp(
       r'(?<!\d)(\d{1,2})\s?[.\-/]\s?(\d{1,2})\s?[.\-/]\s?(20\d{2})(?!\d)',
@@ -22940,6 +22994,19 @@ bool applyReceiptNotToday(ReceiptItem it) {
 
 // بوابة المحتوى لصورة السيستم (إلا لو علّمتها صح قبل كده)
 bool applySysNotToday(SysTotal s) {
+  // تاريخها المقروء بكرة = غلطة قراءة رقم في سطر الطباعة (27 اتقرت 28)
+  // أو ساعة الكونسول مقدّمة: تتصحح لالنهارده قبل الحكم، فما تستبعدش
+  // وتنضم للباتش بتاعها. ده بيصلّح اللي في الكاش كمان من غير إعادة قراية.
+  final now = DateTime.now();
+  if (sysDateIsTomorrow(s.date, now)) {
+    s.date = '${now.day}.${now.month}';
+  }
+  final tomorrowStamp = todayStamp(
+    DateTime(now.year, now.month, now.day + 1),
+  );
+  if (s.printed.startsWith(tomorrowStamp)) {
+    s.printed = todayStamp(now) + s.printed.substring(10);
+  }
   // v118: مطبوعة النهارده = بتاعة النهارده مهما اتقرا تاريخ تاني غلط في الصورة
   final nt =
       s.notTodayKeepDay != todayStamp() &&
@@ -27655,7 +27722,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     SysTotal? best;
     for (final s in sysReads) {
       if (s.notToday || s.tid != tid) continue;
-      if (d != null && s.date != null && s.date != d) continue;
+      // تاريخ سيستم مقروء بكرة (غلطة رقم) ما يمنعش انضمامها لباتش النهارده
+      if (d != null &&
+          s.date != null &&
+          s.date != d &&
+          !sysDateIsTomorrow(s.date)) {
+        continue;
+      }
       if (best == null || s.printed.compareTo(best.printed) > 0) best = s;
     }
     return best;
