@@ -24949,8 +24949,12 @@ Widget _filterRowCompact(
   const tight = VisualDensity(horizontal: -3, vertical: -3);
   const fs = TextStyle(fontSize: kFsSm);
   // كل شيب في Flexible مع تصغير بسيط عند الحاجة عشان الصف يفضل واحد
-  // على عرض الموبايل من غير ما ينزل سطر تاني.
-  Widget chip(Widget c) => Flexible(
+  // على عرض الموبايل من غير ما ينزل سطر تاني. العرض بيتوزع على قد
+  // طول الاسم (flex) عشان التصغير يبقى بنفس النسبة على كل الشرائح،
+  // فشريحة «إحصائية الكروت» الأطول ما تبانش أصغر من اللي جنبها
+  // (طلب أحمد 2026-12-27).
+  Widget chip(Widget c, [int flex = 4]) => Flexible(
+    flex: flex,
     child: FittedBox(fit: BoxFit.scaleDown, child: c),
   );
   return Row(
@@ -25019,6 +25023,7 @@ Widget _filterRowCompact(
             selected: trashSelected,
             onSelected: onTrash,
           ),
+          5,
         ),
       ],
       // إحصائية الكروت بجوار السلة في وش إيصالات الدفع (طلب أحمد)،
@@ -25026,7 +25031,9 @@ Widget _filterRowCompact(
       if (onStats != null) ...[
         const SizedBox(width: 6),
         chip(
-          ActionChip(
+          // نفس نوع وحجم شرائح الفلتر اللي جنبها بالظبط (ChoiceChip)،
+          // مش ActionChip أصغر منها (طلب أحمد 2026-12-27).
+          ChoiceChip(
             labelPadding: const EdgeInsets.symmetric(horizontal: 4),
             avatar: Icon(
               Icons.credit_card,
@@ -25036,8 +25043,10 @@ Widget _filterRowCompact(
             label: Text('إحصائية الكروت', style: fs),
             visualDensity: tight,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            onPressed: onStats,
+            selected: false,
+            onSelected: (_) => onStats(),
           ),
+          6,
         ),
       ],
     ],
@@ -35698,6 +35707,16 @@ bool _sysCntMatch(MResult r) {
   return sysTxnByNum[n] == r.count;
 }
 
+// التلاتة نفس العدد: الإيصالات المعدودة = الباتش = السيستم.
+bool _tripleMatch(MResult r) {
+  if (r.excluded || r.pending || r.notVisa || r.count <= 0) return false;
+  final n = r.orderNum;
+  if (n == null) return false;
+  final batch = _mBatchShown(r);
+  final sys = sysTxnByNum[n];
+  return batch == r.count && sys == r.count;
+}
+
 // الفرق (في عدد الإيصالات) الأقل من الرقم ده = تحذير بس، مش مراجعة. لملفات إيصالات الدفع فقط
 const int kSoftGap = 6;
 
@@ -35750,7 +35769,11 @@ class MResult {
       trashed ||
       excluded ||
       verdict > 0 ||
-      (!notVisa && idOk && cntOk && (!seqBad || _sysCntMatch(this)));
+      (!notVisa && idOk && cntOk && (!seqBad || _sysCntMatch(this))) ||
+      // التلاتة نفس العدد (الإيصالات والباتش والسيستم): ما يدخلش
+      // مراجعة، والملاحظات تفضل باينة على الكارت زي ما هي
+      // (طلب أحمد 2026-12-27).
+      _tripleMatch(this);
   // فرق بسيط (أقل من kSoftGap إيصالات، ناقص أو زيادة): الملف سليم ومش بيدخل المراجعة، بس عليه علامة تحذير ⚠️
   bool get softWarn {
     if (excluded || pending || verdict != 0 || !ok) return false;
