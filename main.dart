@@ -15102,6 +15102,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
 // صفحة الإحصائية: بحث برقم الكارت + فلاتر وحدة/جهاز/فترة + تصدير إكسل.
 const List<String> _kCsPeriodLabels = [
   'الكل',
+  'النهارده',
   'آخر 7 أيام',
   'آخر 30 يوم',
   'الشهر ده',
@@ -15139,7 +15140,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
   final queryCtl = TextEditingController();
   String unitSel = '';
   String deviceSel = '';
-  int period = 0; // 0 الكل، 1 آخر 7 أيام، 2 آخر 30 يوم، 3 الشهر ده، 4 مخصصة
+  int period = 1; // الديفولت النهارده (طلب أحمد): 0 الكل، 1 النهارده، 2 آخر 7 أيام، 3 آخر 30 يوم، 4 الشهر ده، 5 مخصصة
   int viewFilter = 0;
   int viewSort = 0;
   DateTimeRange? customRange;
@@ -15185,24 +15186,26 @@ class _CardStatsPageState extends State<CardStatsPage> {
     final now = DateTime.now();
     switch (period) {
       case 1:
+        return (_dstr(now), _dstr(now), 'النهارده');
+      case 2:
         return (
           _dstr(now.subtract(const Duration(days: 6))),
           _dstr(now),
           'آخر 7 أيام',
         );
-      case 2:
+      case 3:
         return (
           _dstr(now.subtract(const Duration(days: 29))),
           _dstr(now),
           'آخر 30 يوم',
         );
-      case 3:
+      case 4:
         return (
           _dstr(DateTime(now.year, now.month, 1)),
           _dstr(now),
           'الشهر ده',
         );
-      case 4:
+      case 5:
         final r = customRange;
         if (r == null) return ('', '', 'فترة مخصصة');
         return (
@@ -15219,7 +15222,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
       queryCtl.text.trim().isNotEmpty ||
       unitSel.isNotEmpty ||
       deviceSel.isNotEmpty ||
-      period != 0 ||
+      period != 1 ||
       viewFilter != 0 ||
       viewSort != 0;
 
@@ -15228,7 +15231,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
       queryCtl.clear();
       unitSel = '';
       deviceSel = '';
-      period = 0;
+      period = 1;
       customRange = null;
       viewFilter = 0;
       viewSort = 0;
@@ -15714,7 +15717,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
                             visualDensity: VisualDensity.compact,
                             selected: period == i,
                             onSelected: (_) async {
-                              if (i == 4) {
+                              if (i == 5) {
                                 final r = await showDateRangePicker(
                                   context: context,
                                   firstDate: DateTime(2020),
@@ -15724,7 +15727,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
                                 if (r != null && mounted) {
                                   setState(() {
                                     customRange = r;
-                                    period = 4;
+                                    period = 5;
                                   });
                                 }
                               } else {
