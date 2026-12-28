@@ -24059,6 +24059,7 @@ class _StructPage {
       0; // الطريقة التانية: علامات إيصال الدفع بس (من غير الشعار/Terminal)
   int sm3 = 0; // الطريقة 3 (الأساسية): عدّ بالتسلسل الرأسي للعلامات جوه كل عمود
   int vote = 0, voteN = 0; // التصويت: العدد اللي أكتر أنواع علامات متفقة عليه (voteN = كام نوع اتفق)
+  int seqRaw = 0; // عدد طريقة التسلسل قبل التصحيح بالاتفاق (0 = ما اتصحّحش)
   double h = 3000;
   final Map<String, int> types = {};
   final List<double> amts = []; // مبالغ الإيصالات اللي اتقرت بوضوح في الصفحة
@@ -24068,7 +24069,7 @@ class _StructPage {
 // الطريقة 3: عدّ بالتسلسل الرأسي. كل إيصال علاماته بالترتيب من فوق لتحت: شعار ← Terminal ← RRN ← AMOUNT ← Approved.
 // بنمشي على علامات العمود من فوق، وكل ما الترتيب يرجع للأول (رتبة أقل أو زي اللي قبلها) يبقى ده إيصال جديد.
 // علامة ناقصة (قلم/تغطية/OCR) مش بتغيّر العدد، وعلامة زيادة قريبة جداً من نفس النوع (أقل من 0.7 من المسافة بين إيصالين) بتتدمج.
-int _seqCountCol(List<_SA> col, double h) {
+int _seqCountCol(List<_SA> col, double h, double w) {
   const rank = <String, int>{
     'logo': 0,
     'term': 1,
@@ -24095,17 +24096,29 @@ int _seqCountCol(List<_SA> col, double h) {
   final minP = 0.7 * pitch;
   var n = 0, last = -1;
   final lastCy = <String, double>{};
+  final lastCx = <String, double>{};
   for (final a in c) {
     final rk = rank[a.t] ?? 0;
     if (last < 0) {
       n = 1;
     } else if (rk <= last) {
       final prev = lastCy[a.t];
-      if (prev != null && a.cy - prev < minP) continue;
+      // العلامة المكررة بتتدمج بس لو في نفس العمود تقريباً. لو أعمدة
+      // الصفحة اندمجت في تقسيم الأعمدة، شعارات نفس الصف من أعمدة
+      // مختلفة بتيجي ورا بعض على نفس الارتفاع وبعيدة أفقياً، ودي
+      // إيصالات مختلفة مش تكرار، فكل شعار يتعدّ. باقي العلامات
+      // المتكررة على نفس الارتفاع هي تكملة نفس الإيصالات المتوازية
+      // اللي اتعدّت بشعاراتها، فبتتدمج زي ما هي.
+      if (prev != null &&
+          a.cy - prev < minP &&
+          (rk > 0 || (a.cx - (lastCx[a.t] ?? a.cx)).abs() < w * 0.09)) {
+        continue;
+      }
       n++;
     }
     last = rk;
     lastCy[a.t] = a.cy;
+    lastCx[a.t] = a.cx;
   }
   return n;
 }
@@ -24272,7 +24285,7 @@ _StructPage _structCount(RecognizedText res) {
       if (v > pay) pay = v;
     }
     n2 += pay;
-    n3 += _seqCountCol(c, h);
+    n3 += _seqCountCol(c, h, w);
   }
   // صفحة فيها إيصال أو اتنين كبار (غالباً آخر صفحة): علامات الإيصال الواحد (الشعار / Terminal / AMOUNT)
   // بتتوزع على أعمدة غلط فالعدد بيزيد (إيصال واحد اتعدّ 4). لو 3 علامات أو أكتر اتفقوا على نفس العدد
@@ -24285,6 +24298,21 @@ _StructPage _structCount(RecognizedText res) {
     if (n > out.mx) n = out.mx;
     if (n2 > out.mx) n2 = out.mx;
     if (n3 > out.mx) n3 = out.mx;
+  }
+  // طريقة التسلسل (3) بتقلّ لما أعمدة الصفحة تندمج في تقسيم الأعمدة
+  // (إيصالات مزحزحة/متداخلة): علامات نفس الصف من أعمدة مختلفة بتتدمج
+  // كأنها إيصال واحد، فالصفحة الكاملة 15 تتعدّ أقل بكتير (ملف القباري
+  // 28-12: صفحتين كاملين نزّلوا المجموع من 89 لـ 77). لو الطريقة 1 و2
+  // اتفقوا على عدد أكبر، أو 3 أنواع علامات أو أكتر اتفقوا عليه، يبقى
+  // العدد المتفق عليه هو الصح وطريقة التسلسل هي اللي غلطت في الصفحة دي.
+  // الطريقة 2 ما فيهاش شعار/Terminal، فاتفاقها مع 1 ما بيجيش من إيصال
+  // إقفال زايد. العدد الأصلي بيتحفظ في seqRaw علشان يظهر في الملاحظة.
+  final agreed = (n == n2 && n > n3)
+      ? n
+      : (out.voteN >= 3 && out.vote > n3 && out.vote <= n ? out.vote : 0);
+  if (agreed > 0) {
+    out.seqRaw = n3;
+    n3 = agreed;
   }
   out.sm = n;
   out.sm2 = n2;
@@ -41126,6 +41154,7 @@ class _MachinesPageState extends State<MachinesPage>
     final pageSm2 = <int, int>{}; // نفس الشيء بالطريقة 2
     final pageSm3 = <int, int>{}; // نفس الشيء بالطريقة 3 (الأساسية)
     final pageVote = <int, int>{}; // رقم الصفحة -> العدد اللي 3 أنواع علامات أو أكتر متفقين عليه (0 = مفيش اتفاق)
+    final pageSeqRaw = <int, int>{}; // صفحة اتصحّح عددها بالاتفاق -> عدد التسلسل الأصلي قبل التصحيح
     var total2 = 0;
     final pageAmt = <int, List<double>>{}; // رقم الصفحة -> المبالغ المقروءة
     final pageAmtN = <int, int>{}; // رقم الصفحة -> عدد علامات AMOUNT
@@ -41162,6 +41191,7 @@ class _MachinesPageState extends State<MachinesPage>
           pageSm2[i + 1] = sp.sm2;
           pageSm3[i + 1] = sp.sm3;
           pageVote[i + 1] = sp.voteN >= 3 ? sp.vote : 0;
+          if (sp.seqRaw > 0) pageSeqRaw[i + 1] = sp.seqRaw;
           pageAmt[i + 1] = sp.amts;
           pageAmtN[i + 1] = sp.types['amount'] ?? 0;
         }
@@ -41283,7 +41313,11 @@ class _MachinesPageState extends State<MachinesPage>
     // بنعيد بس الصفحات اللي طرق العد اختلفت فيها أو عددها مش زي باقي الصفحات (غير آخر صفحة).
     // البديل بيتقبل بس لو القراءة المنضّفة متفقة مع نفسها (الطرق التلاتة نفس الرقم) وعددها مش أقل من الأصلي
     // (إزالة الأحمر بتكشف إيصالات متغطية، ما بتخفيش إيصالات)، ولو المستطيلات خالفتها بنسيب الأصلي ونعلّم الصفحة.
-    final pageNote = <int, String>{};
+    final pageNote = <int, String>{
+      for (final e in pageSeqRaw.entries)
+        e.key:
+            'طريقة التسلسل عدّت ${e.value} والطريقتين التانيين اتفقوا على ${pageSm3[e.key]} فاتاخد المتفق عليه (راجع)',
+    };
     final sus = <int>{};
     final keysSorted = pageSm3.keys.toList()..sort();
     for (final k in keysSorted) {
