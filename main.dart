@@ -11066,8 +11066,11 @@ List<double> _pcAxisCenters(
 
 List<double> _pcColCenters(List<PcLine> lines, double w, List<PcLine> anchors) {
   final tol = w * 0.06;
+  // دليل العمود/الصف المكمّل لازم يكون سطر كارت أو علامة مطبوعة،
+  // مش أي سطور: ذيول إيصالات الصف اللي فوق كانت بتخترع صف فاضي
+  // كامل يتحسب إيصالات «مش معروف» (ملف 46 طلع 55).
   bool evidence(double center, double pitch) =>
-      lines.where((l) => (l.cx - center).abs() < pitch * 0.45).length >= 6;
+      anchors.where((l) => (l.cx - center).abs() < pitch * 0.45).isNotEmpty;
   return _pcAxisCenters(
     _pcClusters([for (final a in anchors) a.cx], tol),
     [
@@ -11090,7 +11093,7 @@ List<double> _pcColCenters(List<PcLine> lines, double w, List<PcLine> anchors) {
 List<double> _pcRowCenters(List<PcLine> lines, double h, List<PcLine> anchors) {
   final tol = h * 0.07;
   bool evidence(double center, double pitch) =>
-      lines.where((l) => (l.cy - center).abs() < pitch * 0.45).length >= 6;
+      anchors.where((l) => (l.cy - center).abs() < pitch * 0.3).isNotEmpty;
   return _pcAxisCenters(
     _pcClusters([for (final a in anchors) a.cy], tol),
     [
@@ -13218,10 +13221,21 @@ Future<List<PcReceipt>> pcReadPage(
         // الكاملة فده إيصال موجود ما اتقراش، يتسجل «مش معروف» في
         // مكانه (والتمريرة المكبّرة تحاول تلقط كارته ومبلغه) بدل ما
         // يضيع من العدد بصمت. المكان الفاضي فعلًا سطوره قليلة.
-        final inCell = full
+        final inCellLines = full
             .where((l) => l.cx >= x0 && l.cx <= x1 && l.cy >= y0 && l.cy <= y1)
-            .length;
-        if (inCell < 5) continue; // مكان فاضي
+            .toList();
+        // مكان فاضي: ذيول الإيصال اللي فوق سطورها كتير لكن مفيهاش
+        // سطر كارت ولا علامة مطبوعة، فما تتسجلش إيصال «مش معروف».
+        if (inCellLines.length < 5 ||
+            !inCellLines.any(
+              (l) =>
+                  _pcIsAnchor(l) ||
+                  _pcIsAmountLabel(l.text) ||
+                  l.text.toUpperCase().contains('APPROVED') ||
+                  l.text.toUpperCase().contains('TERMINAL'),
+            )) {
+          continue;
+        }
         final rec = PcReceipt()
           ..notes.add('الإيصال ده في مكانه بس ما اتقراش — راجع من الصورة');
         try {
