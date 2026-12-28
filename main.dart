@@ -26827,23 +26827,79 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         bad: bad,
       );
       if (!mounted) return;
-      String diffLine(OutputReviewRow r) {
+      String machineLine(OutputReviewRow r) {
         final name = machineLabel(r.orderNum);
+        if (!r.isDiff) {
+          final txn = r.firstTxn ?? r.reviewTxn;
+          return '• $name: ${(r.firstAmount ?? 0).toStringAsFixed(2)}'
+              '${txn == null ? '' : ' (معاملات $txn)'} ✅ مطابق';
+        }
         if (r.reviewAmount == null && r.firstAmount != null) {
-          return '• $name: موجودة في النتيجة الأولى (${r.firstAmount!.toStringAsFixed(2)}) ومش موجودة في المراجعة.';
+          return '• $name: موجودة في النتيجة الأولى (${r.firstAmount!.toStringAsFixed(2)}) ومش موجودة في المراجعة ⚠️';
         }
         if (r.firstAmount == null && r.reviewAmount != null) {
-          return '• $name: مش موجودة في النتيجة الأولى، وفي المراجعة (${r.reviewAmount!.toStringAsFixed(2)}).';
+          return '• $name: مش موجودة في النتيجة الأولى، وفي المراجعة (${r.reviewAmount!.toStringAsFixed(2)}) ⚠️';
         }
         if (r.firstAmount != null &&
             r.reviewAmount != null &&
             (r.firstAmount! - r.reviewAmount!).abs() >= 0.005) {
-          return '• $name: الأول ${r.firstAmount!.toStringAsFixed(2)}، والمراجعة ${r.reviewAmount!.toStringAsFixed(2)}.';
+          return '• $name: الأول ${r.firstAmount!.toStringAsFixed(2)}، والمراجعة ${r.reviewAmount!.toStringAsFixed(2)} ⚠️';
         }
         if (r.firstTxn != r.reviewTxn) {
-          return '• $name: المبلغ زي بعضه، بس عدد المعاملات الأول ${r.firstTxn ?? '؟'} والمراجعة ${r.reviewTxn ?? '؟'}.';
+          return '• $name: المبلغ زي بعضه، بس عدد المعاملات الأول ${r.firstTxn ?? '؟'} والمراجعة ${r.reviewTxn ?? '؟'} ⚠️';
         }
-        return '• $name: محتاجة تبص عليها.';
+        return '• $name: محتاجة تبص عليها ⚠️';
+      }
+
+      // النتيجة وحدة وحدة: كل وحدة بماكيناتها وإجماليها ومطابق أو لا،
+      // والإجمالي الكلي في الآخر.
+      final unitGroups = <String, List<OutputReviewRow>>{};
+      for (final r in rows) {
+        final tid = numToTid[r.orderNum];
+        final info = tid != null ? terminals[tid] : null;
+        final unit = info?.unitName.trim() ?? 'وحدة مش معروفة';
+        unitGroups.putIfAbsent(unit, () => []).add(r);
+      }
+      final unitWidgets = <Widget>[];
+      for (final entry in unitGroups.entries) {
+        final unitRows = entry.value;
+        final unitFirst = round2(
+          unitRows.fold(0.0, (a, r) => a + (r.firstAmount ?? 0)),
+        );
+        final unitReview = round2(
+          unitRows.fold(0.0, (a, r) => a + (r.reviewAmount ?? 0)),
+        );
+        final unitDiff = round2((unitFirst - unitReview).abs());
+        final unitOk = unitRows.every((r) => !r.isDiff) && unitDiff < 0.005;
+        unitWidgets.add(const SizedBox(height: 12));
+        unitWidgets.add(
+          Text(
+            entry.key,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        );
+        for (final r in unitRows) {
+          unitWidgets.add(
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${machineLine(r)}'
+                '${r.note.isEmpty ? '' : '\n  ${r.note}.'}',
+              ),
+            ),
+          );
+        }
+        unitWidgets.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              unitOk
+                  ? 'إجمالي ${entry.key}: ${unitFirst.toStringAsFixed(2)} ✅ مطابق'
+                  : 'إجمالي ${entry.key}: الأول ${unitFirst.toStringAsFixed(2)} / المراجعة ${unitReview.toStringAsFixed(2)} ⚠️ مش مطابق، الفرق ${unitDiff.toStringAsFixed(2)}',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        );
       }
       await showDialog<void>(
         context: context,
@@ -26856,16 +26912,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(summary),
-                  if (diffs.isNotEmpty) const SizedBox(height: 10),
-                  for (final r in diffs)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        '${diffLine(r)}'
-                        '${r.note.isEmpty ? '' : '\n  ${r.note}.'}',
-                      ),
-                    ),
+                  Text(
+                    'راجعت ملف الخروج (${pages.length} صفحة): ${baseName(pdf)}'
+                    '${pages.length < firstItems.length ? '\n⚠️ الصفحات أقل من عدد الباتشات في النتيجة الأولى (${firstItems.length})، الملف ممكن يكون ناقص أو مش بتاع النتيجة دي.' : ''}'
+                    '${unreadablePages.isEmpty ? '' : '\n⚠️ صفحات ما اتقرتش: ${unreadablePages.join(' ، ')}.'}'
+                    '\n✅ $matched ماكينة مطابقة'
+                    '${diffs.isEmpty ? '' : '، ⚠️ ${diffs.length} ماكينة محتاجة تبص عليها'}',
+                  ),
+                  ...unitWidgets,
+                  const SizedBox(height: 14),
+                  Text(
+                    bad
+                        ? 'الإجمالي الكلي: الأول ${firstTotal.toStringAsFixed(2)} / المراجعة ${reviewTotal.toStringAsFixed(2)} ⚠️ الفرق ${totalDiff.toStringAsFixed(2)}'
+                        : 'الإجمالي الكلي: ${firstTotal.toStringAsFixed(2)} ✅ مطابق',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   const SizedBox(height: 8),
                   const Text('دي مراجعة بس، ما غيّرتش حاجة في النتيجة ولا الملف.'),
                 ],
