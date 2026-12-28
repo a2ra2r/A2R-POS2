@@ -26729,7 +26729,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           setState(() {
             progress = (i + 1) / pages.length;
             status =
-                'مراجعة ملف الخروج: صفحة ${i + 1} من ${pages.length} (قراءتين لكل صفحة)...';
+                'براجع ملف الخروج: صفحة ${i + 1} من ${pages.length}...';
           });
         }
         try {
@@ -26754,20 +26754,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ));
             if (raw.txn != null && enh.txn != null && raw.txn != enh.txn) {
               notes[rawOrder] =
-                  'عدد المعاملات اختلف بين قراءتي المراجعة (${raw.txn} و ${enh.txn})';
+                  'عدد المعاملات اتقرا مرة ${raw.txn} ومرة ${enh.txn}';
             }
           } else if (rawOk != enhOk) {
             final a = rawOk ? raw : enh;
             final n = rawOk ? rawOrder : enhOrder;
             reviewPages.add((orderNum: n, amount: round2(a.val), txn: a.txn));
-            notes[n!] = 'صفحة ${i + 1} اتقرت قراءة واحدة بس في المراجعة';
+            notes[n!] = 'الصفحة ${i + 1} اتقرت مرة واحدة بس';
           } else {
             unreadablePages.add(i + 1);
             final n = rawOrder ?? enhOrder;
             if (n != null) {
               notes[n] =
-                  'صفحة ${i + 1}: قراءتا المراجعة اختلفتا '
-                  '(${raw.val.toStringAsFixed(2)} و ${enh.val.toStringAsFixed(2)})';
+                  'الصفحة ${i + 1} اتقرت برقمين مختلفين: '
+                  '${raw.val.toStringAsFixed(2)} و ${enh.val.toStringAsFixed(2)}';
             }
             _dbg(
               'OUTPUT_REVIEW_DIFF page=${i + 1} rawTid=${raw.tid} raw=${raw.val} '
@@ -26782,7 +26782,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (stopReq) {
         if (mounted) {
           setState(
-            () => status = 'اتوقفت مراجعة ملف الخروج. النتيجة الأولى زي ما هي.',
+            () => status = 'وقفت المراجعة. النتيجة الأولى زي ما هي.',
           );
         }
         return;
@@ -26804,36 +26804,51 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         review.amounts.values.fold(0.0, (a, b) => a + b),
       );
       final bad = diffs.isNotEmpty || unreadablePages.isNotEmpty;
+      final totalDiff = round2((firstTotal - reviewTotal).abs());
       final summary =
-          'ملف الخروج: ${baseName(pdf)} • ${pages.length} صفحة'
-              '${pages.length < firstItems.length ? ' (أقل من ${firstItems.length} باتش في النتيجة الأولى — الملف ده مش ملف النتيجة دي أو ناقص)' : ''}\n' +
+          'راجعت ملف الخروج (${pages.length} صفحة): ${baseName(pdf)}'
+              '${pages.length < firstItems.length ? '\n⚠️ الصفحات أقل من عدد الباتشات في النتيجة الأولى (${firstItems.length})، الملف ممكن يكون ناقص أو مش بتاع النتيجة دي.' : ''}\n' +
           (bad
-              ? '⚠️ مراجعة ملف الخروج: $matched ماكينة متفقة، '
-                    '${diffs.length} ماكينة للمراجعة'
-                    '${unreadablePages.isEmpty ? '' : '، وصفحات مش مقروءة: ${unreadablePages.join(' ، ')}'}.\n'
-                    'إجمالي النتيجة الأولى ${firstTotal.toStringAsFixed(2)}، '
-                    'وإجمالي المراجعة ${reviewTotal.toStringAsFixed(2)}.'
-              : '✅ مراجعة ملف الخروج تمام: ${rows.length} ماكينة متفقة، '
-                    'الإجمالي ${firstTotal.toStringAsFixed(2)} في النتيجتين.');
+              ? '✅ $matched ماكينة زي النتيجة الأولى.\n'
+                    '${diffs.isEmpty ? '' : '⚠️ ${diffs.length} ماكينة محتاجة تبص عليها تحت.\n'}'
+                    '${unreadablePages.isEmpty ? '' : '⚠️ صفحات ما اتقرتش: ${unreadablePages.join(' ، ')}.\n'}'
+                    'الإجمالي الأول: ${firstTotal.toStringAsFixed(2)}\n'
+                    'إجمالي المراجعة: ${reviewTotal.toStringAsFixed(2)}\n'
+                    'الفرق بينهم: ${totalDiff.toStringAsFixed(2)}'
+              : '✅ كل الماكينات (${rows.length}) زي النتيجة الأولى.\n'
+                    'الإجمالي: ${firstTotal.toStringAsFixed(2)}');
       if (mounted) setState(() => status = summary);
       logScan(
         tab: 'home',
-        title: bad
-            ? '⚠️ مراجعة ملف الخروج فيها فروق'
-            : '✅ مراجعة ملف الخروج تمام',
+        title: bad ? '⚠️ في فرق في مراجعة ملف الخروج' : '✅ مراجعة ملف الخروج تمام',
         text:
-            '${baseName(pdf)} • ${pages.length} صفحة • $matched متفقة • '
-            '${diffs.length} للمراجعة • ⏱ ${fmtElapsed(sw.elapsed)}',
+            '${baseName(pdf)} • ${pages.length} صفحة • $matched زي الأولى • '
+            '${diffs.length} محتاجة تبص عليها • ⏱ ${fmtElapsed(sw.elapsed)}',
         bad: bad,
       );
       if (!mounted) return;
-      String money(double? v) => v == null ? 'مش موجودة' : v.toStringAsFixed(2);
+      String diffLine(OutputReviewRow r) {
+        final name = machineLabel(r.orderNum);
+        if (r.reviewAmount == null && r.firstAmount != null) {
+          return '• $name: موجودة في النتيجة الأولى (${r.firstAmount!.toStringAsFixed(2)}) ومش موجودة في المراجعة.';
+        }
+        if (r.firstAmount == null && r.reviewAmount != null) {
+          return '• $name: مش موجودة في النتيجة الأولى، وفي المراجعة (${r.reviewAmount!.toStringAsFixed(2)}).';
+        }
+        if (r.firstAmount != null &&
+            r.reviewAmount != null &&
+            (r.firstAmount! - r.reviewAmount!).abs() >= 0.005) {
+          return '• $name: الأول ${r.firstAmount!.toStringAsFixed(2)}، والمراجعة ${r.reviewAmount!.toStringAsFixed(2)}.';
+        }
+        if (r.firstTxn != r.reviewTxn) {
+          return '• $name: المبلغ زي بعضه، بس عدد المعاملات الأول ${r.firstTxn ?? '؟'} والمراجعة ${r.reviewTxn ?? '؟'}.';
+        }
+        return '• $name: محتاجة تبص عليها.';
+      }
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(
-            bad ? '⚠️ فروق مراجعة ملف الخروج' : '✅ مراجعة ملف الخروج',
-          ),
+          title: Text(bad ? '⚠️ في فرق في المراجعة' : '✅ المراجعة تمام'),
           content: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
@@ -26847,20 +26862,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        '• ${machineLabel(r.orderNum)}: '
-                        'الأولى ${money(r.firstAmount)} / المراجعة ${money(r.reviewAmount)}'
-                        '${r.firstTxn != null || r.reviewTxn != null ? ' • معاملات ${r.firstTxn ?? '؟'} / ${r.reviewTxn ?? '؟'}' : ''}'
-                        '${r.note.isEmpty ? '' : '\n  ${r.note}'}',
+                        '${diffLine(r)}'
+                        '${r.note.isEmpty ? '' : '\n  ${r.note}.'}',
                       ),
                     ),
-                  if (unreadablePages.isNotEmpty)
-                    Text(
-                      'صفحات مش مقروءة في المراجعة: ${unreadablePages.join(' ، ')}',
-                    ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'المراجعة دي مقارنة بس: ما غيّرتش النتيجة الأولى ولا ملف الخروج.',
-                  ),
+                  const Text('دي مراجعة بس، ما غيّرتش حاجة في النتيجة ولا الملف.'),
                 ],
               ),
             ),
@@ -26877,7 +26884,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) {
         setState(
           () => status =
-              '⚠️ مراجعة ملف الخروج وقفت: ${e.toString().split('\n').first}\nالنتيجة الأولى زي ما هي.',
+              '⚠️ المراجعة وقفت: ${e.toString().split('\n').first}\nالنتيجة الأولى زي ما هي.',
         );
       }
       _dbg('OUTPUT_REVIEW_FAIL $e');
