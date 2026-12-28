@@ -13805,6 +13805,7 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
     byPageSeq['$page:${e['s']}'] = e;
   }
   final seenFp = <String, PcReceipt>{};
+  final usedMeta = <Map<String, dynamic>>{};
   final seqPerPage = <int, int>{};
   final listPerPage = <int, int>{};
   for (final r in list) {
@@ -13815,6 +13816,12 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
     final e = byPlace['${r.page}:${r.gridRow}:${r.gridCol}'] ??
         byPageSeq['${r.page}:$seq'];
     final diffs = <String>[];
+    // نفس سجل A2R ما يتوزعش على إيصالين: لو المكان/التسلسل وصّل
+    // إيصالين لنفس السجل، دي مطابقة مكان غلط مش إيصال مكرر،
+    // وبصمته ما تتحسبش تاني.
+    final metaReused = e != null && usedMeta.contains(e);
+    if (e != null) usedMeta.add(e);
+    if (metaReused) diffs.add('مكان الإيصال مش مطابق لبيانات A2R');
     if (e == null) {
       diffs.add('إيصال زيادة عن قراية A2R الأولية');
     } else {
@@ -13832,10 +13839,29 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
     // بصمة الإيصال من A2R: نفس البصمة مرتين = نفس الإيصال بالظبط
     // حتى لو قراية الصورة ناقصة حقل.
     final fp = '${e?['fp'] ?? ''}';
-    if (fp.isNotEmpty) {
-      if (seenFp.containsKey(fp)) {
-        r.dupExact = true;
-        r.notes.add('نفس بصمة إيصال تاني في الملف — مكرر بالظبط');
+    if (fp.isNotEmpty && !metaReused) {
+      final prev = seenFp[fp];
+      if (prev != null) {
+        // البصمة لوحدها مش كفاية: لو الكارت أو المبلغ أو رقم الإيصال
+        // معروفين ومختلفين، ده تعارض بصمة/مكان يتراجع، مش مكرر بالظبط.
+        final conflict =
+            (prev.card.isNotEmpty &&
+                r.card.isNotEmpty &&
+                prev.card != r.card) ||
+            (prev.amount != null &&
+                r.amount != null &&
+                (prev.amount! - r.amount!).abs() > 0.005) ||
+            (prev.receiptNo.isNotEmpty &&
+                r.receiptNo.isNotEmpty &&
+                prev.receiptNo != r.receiptNo);
+        if (conflict) {
+          r.review = true;
+          r.notes.add(
+              'بصمة A2R متكررة لكن الكارت/المبلغ/رقم الإيصال مختلف — محتاج مراجعة، مش مكرر بالظبط');
+        } else {
+          r.dupExact = true;
+          r.notes.add('نفس بصمة إيصال تاني في الملف — مكرر بالظبط');
+        }
       } else {
         seenFp[fp] = r;
       }
