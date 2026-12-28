@@ -13575,6 +13575,28 @@ String? pcFindExistingExcel(
   return null;
 }
 
+// أحدث نسخة موجودة من ملف النتيجة: الأصلي (واتساب) أو النسخة المسمّاة.
+// أحمد ممكن يعدّل الملف في A2R ويمسح صورة زيادة ويحفظ على نفس النسخة،
+// فإعادة العدّ لازم تقرا النسخة المعدّلة مش الأصل القديم اللي لسه فيه الزيادة.
+String newestResultPath(MResult r) {
+  final src = r.srcPath;
+  final open = r.openPath ?? '';
+  final srcOk = src.isNotEmpty && File(src).existsSync();
+  final openOk = open.isNotEmpty && File(open).existsSync();
+  if (srcOk && openOk && src != open) {
+    try {
+      return File(open).lastModifiedSync().isAfter(
+            File(src).lastModifiedSync(),
+          )
+          ? open
+          : src;
+    } catch (_) {
+      return src;
+    }
+  }
+  return srcOk ? src : open;
+}
+
 List<PcCardRow> pcCardRowsFromReceipts(List<PcReceipt> list, String fileLabel) {
   return [
     for (final r in list)
@@ -37405,7 +37427,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
       final xl = pcFindExistingExcel(
         r.pdfName,
         newName: r.newName,
-        sourcePath: r.srcPath.isNotEmpty ? r.srcPath : r.openPath,
+        sourcePath: newestResultPath(r),
       );
       final t = xl == null ? null : pcExcelTechStats(xl);
       if (t != null) {
@@ -37751,7 +37773,7 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
                   final xl = pcFindExistingExcel(
                     r.pdfName,
                     newName: r.newName,
-                    sourcePath: r.srcPath.isNotEmpty ? r.srcPath : r.openPath,
+                    sourcePath: newestResultPath(r),
                   );
                   final t = xl == null ? null : pcExcelAmtTotals(xl);
                   if (t != null) {
@@ -39127,9 +39149,7 @@ class _MachinesPageState extends State<MachinesPage>
   }) => [
     for (final r in results)
       if (!r.excluded && (onlyKeys == null || onlyKeys.contains(r.key)))
-        if (((r.srcPath.isNotEmpty && File(r.srcPath).existsSync())
-                ? r.srcPath
-                : (r.openPath ?? ''))
+        if (newestResultPath(r)
             case final path when path.isNotEmpty && File(path).existsSync())
           if (includeDone ||
               pcFindExistingExcel(
@@ -41027,12 +41047,21 @@ class _MachinesPageState extends State<MachinesPage>
     MResult r,
     TextRecognizer rec,
     Uint8List bytes,
-    File src,
-  ) async {
+    File src, {
+    bool forceRender = false,
+  }) async {
     // البحث في الـ bytes بيشتغل في isolate علشان الواجهة ما تهنجش مع الملفات الكبيرة
     // خريطة الصفحات: صورة JPEG لكل صفحة بترتيب صفحات الملف (null = الصفحة دي بتتحوّل لوحدها)
     final plan = await _pdfPagePlanAsync(bytes);
-    final ranges = plan.pages;
+    // الطريقة البطيئة: كل صفحة تتحوّل صورة وتتقرا كاملة، وبعدين نفس عدّ
+    // الافتراضي بالظبط (طريقة 3 + إصلاح الأحمر + حماية الزيادة + أعداد
+    // الصفحات). القديمة كانت شرائح وعددها من RRN بس، فكانت أسوأ من الافتراضي.
+    final ranges = forceRender
+        ? List<List<int>?>.filled(
+            plan.realPages > 0 ? plan.realPages : plan.pages.length,
+            null,
+          )
+        : plan.pages;
     if (ranges.isEmpty) return false;
     if (plan.note != null) {
       _dbg('PAGEMAP ${r.pdfName}: ${plan.note}');
@@ -41052,7 +41081,7 @@ class _MachinesPageState extends State<MachinesPage>
         await File(p).writeAsBytes(Uint8List.sublistView(bytes, rg[0], rg[1]));
         return p;
       }
-      return _renderPagePng(bytes, i, '$mTmpDir/$name.png', 220);
+      return _renderPagePng(bytes, i, '$mTmpDir/$name.png', forceRender ? 300 : 220);
     }
 
     var cacheHits = 0, retried = 0;
@@ -41077,7 +41106,7 @@ class _MachinesPageState extends State<MachinesPage>
           retried++;
         }
       }
-      final p = await _renderPagePng(bytes, i, '$mTmpDir/f_$i.png', 220);
+      final p = await _renderPagePng(bytes, i, '$mTmpDir/f_$i.png', forceRender ? 300 : 220);
       try {
         return await _ocr(rr, p);
       } finally {
@@ -41245,7 +41274,7 @@ class _MachinesPageState extends State<MachinesPage>
         ' • لو الملف فيه إيصالات: من ⋮ اختار "عدّ بالطريقة البطيئة"',
       );
       r.detail =
-          'عدّ سريع${par ? ' متوازي' : ''} • ${ranges.length} صفحة • 0 إيصالات — للمراجعة'
+          '${forceRender ? 'عدّ بطيء بالتحويل' : 'عدّ سريع${par ? ' متوازي' : ''}'} • ${ranges.length} صفحة • 0 إيصالات — للمراجعة'
           '${slips > 0 ? ' • أوراق تعريف مُتجاهلة $slips' : ''}'
           ' • ⏱ ${fmtElapsed(Duration(seconds: (sw.elapsedMilliseconds / 1000).round()))}';
       return true;
@@ -41471,7 +41500,7 @@ class _MachinesPageState extends State<MachinesPage>
       }
     });
     r.detail =
-        'عدّ سريع${par ? ' متوازي' : ''} • ${ranges.length} صفحة • RRN مقروء ${sc.full}${sc.rangeText}'
+        '${forceRender ? 'عدّ بطيء بالتحويل' : 'عدّ سريع${par ? ' متوازي' : ''}'} • ${ranges.length} صفحة • RRN مقروء ${sc.full}${sc.rangeText}'
         '${slips > 0 ? ' • أوراق تعريف مُتجاهلة $slips' : ''}'
         ' • ⏱ ${fmtElapsed(Duration(seconds: (sw.elapsedMilliseconds / 1000).round()))}';
     if (dualInfo.isNotEmpty) r.detail += dualInfo;
@@ -41572,12 +41601,8 @@ class _MachinesPageState extends State<MachinesPage>
   }
 
   Future<void> _countOne(MResult r, TextRecognizer rec) async {
-    File? src;
-    if (File(r.srcPath).existsSync()) {
-      src = File(r.srcPath);
-    } else if (r.openPath != null && File(r.openPath!).existsSync()) {
-      src = File(r.openPath!);
-    }
+    final newest = newestResultPath(r);
+    File? src = newest.isNotEmpty ? File(newest) : null;
     r.cntNotes.clear();
     r.cntOk = true;
     r.seqBad = false;
@@ -41596,9 +41621,16 @@ class _MachinesPageState extends State<MachinesPage>
       r.cntOk = true;
       return;
     }
-    if (fastCount && !forceSlow) {
+    {
       try {
-        if (await _countOneFast(r, rec, bytes, src)) return;
+        if (await _countOneFast(
+          r,
+          rec,
+          bytes,
+          src,
+          forceRender: forceSlow || !fastCount,
+        ))
+          return;
       } on ScanStopped {
         rethrow;
       } catch (e) {
@@ -41756,6 +41788,7 @@ class _MachinesPageState extends State<MachinesPage>
     }
     r.count = -1;
     r.tries = 0;
+    _ocrCache.clear(); // الملف ممكن يكون اتعدّل: ما نستخدمش قراءة قديمة
     saveMState(results);
     if (mounted)
       setState(() => status = 'اتعلّم للعد. اضغط \"فحص إيصالات الدفع\".');
@@ -41777,9 +41810,7 @@ class _MachinesPageState extends State<MachinesPage>
   Future<void> startPayCardsOne(MResult r) async {
     if (busy) return;
     await _stopCardsBackgroundAndWait();
-    final path = (r.srcPath.isNotEmpty && File(r.srcPath).existsSync())
-        ? r.srcPath
-        : (r.openPath ?? '');
+    final path = newestResultPath(r);
     if (path.isEmpty || !File(path).existsSync()) {
       setState(() => status = 'الملف الأصلي مش موجود عشان أفحص الكروت.');
       return;
@@ -41974,7 +42005,7 @@ class _MachinesPageState extends State<MachinesPage>
           onOpenPdf: () => openPdf(r.openPath),
           onOpenExcel: () => pcOpenExcelForCard(
             context,
-            r.srcPath.isNotEmpty ? r.srcPath : (r.openPath ?? ''),
+            newestResultPath(r),
             r.pdfName,
             newName: r.newName,
             unit: csUnit,
