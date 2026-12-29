@@ -6189,6 +6189,9 @@ class _RootPageState extends State<RootPage> {
       } catch (_) {}
     }
     await clearScanCache();
+    // مسح امبارح بموافقته يشيل آخر مراجعة إخراج بتاعة امبارح كمان،
+    // وإلا تفضل ظاهرة في اليوم الجديد. «لا» فوق بترجع قبل هنا فتفضل.
+    await clearLastOutputReview();
     imageCache.clear();
     imageCache.clearLiveImages();
     final cfg2 = _readCfg();
@@ -8711,6 +8714,38 @@ Future<void> resetAllSettings(BuildContext context) async {
   );
 }
 
+// آخر نتيجة مراجعة الإخراج محفوظة في SharedPreferences (مش ملف)، فمسح
+// الملفات لوحده كان بيسيبها وترجع تظهر في يوم جديد. المفتاحين مع بعض:
+// الحالي والقديم، عشان القديم ما يرجّعش النتيجة بعد مسح الحالي.
+const List<String> kOutputReviewLastKeys = [
+  'output_review_last_v2',
+  'output_review_last_v1',
+];
+
+// بيزيد مع كل مسح لآخر مراجعة، عشان قراءة قديمة شغالة ما ترجّعش
+// النتيجة في الذاكرة بعد ما اتمسحت.
+int outputReviewClearGenG = 0;
+
+// آخر مراجعة تتعرض بس لو اتعملت النهارده؛ بتاعة يوم فات ما تتعرضش
+// في يوم جديد، وأول دوسة تعمل فحص فعلي بدل عرض القديم.
+bool outputReviewIsToday(Map<String, dynamic>? last, [DateTime? now]) {
+  if (last == null) return false;
+  final at = DateTime.tryParse(last['at']?.toString() ?? '');
+  if (at == null) return false;
+  final n = now ?? DateTime.now();
+  return at.year == n.year && at.month == n.month && at.day == n.day;
+}
+
+Future<void> clearLastOutputReview() async {
+  outputReviewClearGenG++;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in kOutputReviewLastKeys) {
+      await prefs.remove(k);
+    }
+  } catch (_) {}
+}
+
 // مسح كل حاجة: ملفات الإخراج + الصور + نتايج الفحص + التصحيحات + اللوج + الكاش والملفات المؤقتة (الإعدادات واللغة والثيم بيفضلوا)
 Future<void> wipeEverything(BuildContext context) async {
   final ar = AppSettings.of(context).isAr;
@@ -8887,6 +8922,8 @@ Future<void> wipeEverything(BuildContext context) async {
   batchAmtByNum = <int, double>{};
   sysAmtByNum = <int, double>{};
   machCountByNum = <int, int>{};
+  // آخر فحص مراجعة الإخراج معاهم: محفوظ في التفضيلات مش في ملف.
+  await clearLastOutputReview();
   wipeSignal.value++;
   final mb = (bytes / 1048576).toStringAsFixed(1);
   m.showSnackBar(
@@ -26717,6 +26754,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       reviewOnly = false;
       reviewHold = false;
       sourceNote = '';
+      _lastOutputReview = null;
+      _reviewedPdfFp = null;
+      _reviewedPdfStatus = null;
       deleteClosingState();
       status = 'يوم جديد - جاهز للفحص';
     });
@@ -27907,14 +27947,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   static const _kOutputReviewBadgeKey = 'output_review_last_v2';
 
   Future<void> _loadOutputReviewBadge() async {
+    final gen = outputReviewClearGenG;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (gen != outputReviewClearGenG) return; // اتمسحت وهي بتتقرى
       var raw = prefs.getString(_kOutputReviewBadgeKey);
       raw ??= prefs.getString('output_review_last_v1');
       if (raw == null || raw.isEmpty) return;
       final m = jsonDecode(raw);
       if (m is! Map) return;
       final map = Map<String, dynamic>.from(m);
+      if (!outputReviewIsToday(map)) {
+        await clearLastOutputReview();
+        return;
+      }
       if (mounted) {
         setState(() {
           _reviewedPdfFp = map['fp']?.toString();
@@ -28419,8 +28465,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> reviewOutputFile({bool force = false}) async {
     if (busy) return;
     if (!force && _lastOutputReview != null) {
-      await _showLastOutputReview();
-      return;
+      if (outputReviewIsToday(_lastOutputReview)) {
+        await _showLastOutputReview();
+        return;
+      }
+      // يوم جديد والبرنامج كان مفتوح: القديم يتمسح والفحص يتعمل فعليًا.
+      await clearLastOutputReview();
+      if (!mounted) return;
+      setState(() {
+        _lastOutputReview = null;
+        _reviewedPdfFp = null;
+        _reviewedPdfStatus = null;
+      });
     }
     // تاريخ النتيجة الحالية لتحديد زوج الملفات بس، مش طرف في المقارنة.
     final dateCounts = <String, int>{};
@@ -29024,7 +29080,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (d.existsSync()) rawFiles.addAll(d.listSync().whereType<File>());
     } catch (_) {}
     if (outFiles.isEmpty && rawFiles.isEmpty) {
-      setState(() => status = 'مفيش حاجة للمسح.');
+      // حتى لو مفيش ملفات: آخر مراجعة إخراج ما تفضلش بعد مسح الكل.
+      await clearLastOutputReview();
+      if (!mounted) return;
+      setState(() {
+        _lastOutputReview = null;
+        _reviewedPdfFp = null;
+        _reviewedPdfStatus = null;
+        status = 'مفيش حاجة للمسح.';
+      });
       return;
     }
     final ok = await _confirm(
@@ -29045,8 +29109,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       Directory('$baseDir/.scans').deleteSync(recursive: true);
     } catch (_) {}
     await clearScanCache();
+    await clearLastOutputReview();
     deleteClosingState();
     setState(() {
+      _lastOutputReview = null;
+      _reviewedPdfFp = null;
+      _reviewedPdfStatus = null;
       processedItems.clear();
       sysReads.clear();
       missingTerminals = [];
