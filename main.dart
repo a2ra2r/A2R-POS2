@@ -12053,7 +12053,14 @@ class PcCell {
   fill; // '' أو FCE4D6 برتقالي / F8CBAD غامق / FFF2CC أصفر / 1F4E78 عنوان
   final bool bold;
   final bool money;
-  const PcCell(this.v, {this.fill = '', this.bold = false, this.money = false});
+  final String? formula;
+  const PcCell(
+    this.v, {
+    this.fill = '',
+    this.bold = false,
+    this.money = false,
+    this.formula,
+  });
 }
 
 String _pcEsc(String s) => s
@@ -12169,7 +12176,11 @@ Map<String, String> pcXlsxFiles(
           if (s > 0) sb.write('<c r="$ref" s="$s"/>');
           continue;
         }
-        if (v is num) {
+        if (cell.formula != null) {
+          sb.write(
+            '<c r="$ref" s="$s"><f>${_pcEsc(cell.formula!)}</f><v>${v is num ? v : 0}</v></c>',
+          );
+        } else if (v is num) {
           sb.write('<c r="$ref" s="$s"><v>$v</v></c>');
         } else {
           sb.write('<c r="$ref" s="$s" t="s"><v>${sIdx('$v')}</v></c>');
@@ -12241,7 +12252,7 @@ Map<String, String> pcXlsxFiles(
         '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="12000" windowHeight="8000"/></bookViews>'
         '<sheets>'
         '${[for (var i = 1; i <= names.length; i++) '<sheet name="${_pcEsc(names[i - 1])}" sheetId="$i" r:id="rId$i"/>'].join()}'
-        '</sheets><calcPr calcId="124519"/></workbook>',
+        '</sheets><calcPr calcId="124519" fullCalcOnLoad="1"/></workbook>',
     'xl/_rels/workbook.xml.rels':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
@@ -12335,7 +12346,7 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     for (final r in list) rowOf(r),
     totalRow([
       const PcCell('الإجمالي', fill: _pcHead, bold: true),
-      PcCell(total, fill: _pcHead, bold: true, money: true),
+      PcCell(total, fill: _pcHead, bold: true, money: true, formula: list.isEmpty ? null : 'SUM(B2:B${list.length + 1})'),
       PcCell(
         'من غير المكرر: ${totalNoDup.toStringAsFixed(2)}'
         '${unkAmt > 0 ? ' — ناقص $unkAmt مبلغ مش معروف، مش إجمالي كامل' : ''}',
@@ -12358,7 +12369,7 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     if (problemList.isEmpty) [const PcCell('مفيش مشاكل ✅')],
     [
       const PcCell('الإجمالي', fill: _pcHead, bold: true),
-      PcCell(probTotal, fill: _pcHead, bold: true, money: true),
+      PcCell(probTotal, fill: _pcHead, bold: true, money: true, formula: problemList.isEmpty ? null : 'SUM(B2:B${problemList.length + 1})'),
       PcCell(
         'إجمالي مبالغ المشاكل بس'
         '${probUnk > 0 ? ' — ناقص $probUnk مبلغ مش معروف' : ''}',
@@ -12381,9 +12392,9 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     ],
     [
       k('💰 الإجمالي من غير المكرر'),
-      PcCell(totalNoDup, bold: true, money: true),
+      PcCell(totalNoDup, bold: true, money: true, formula: list.isEmpty ? null : 'SUMIF(\'الإيصالات\'!L2:L${list.length + 1},"<>$pcCatDup",\'الإيصالات\'!B2:B${list.length + 1})'),
     ],
-    [k('الإجمالي بالمكرر'), PcCell(total, bold: true, money: true)],
+    [k('الإجمالي بالمكرر'), PcCell(total, bold: true, money: true, formula: list.isEmpty ? null : 'SUM(\'الإيصالات\'!B2:B${list.length + 1})')],
     if (unkAmt > 0)
       [
         k('⚠️ مبالغ مش معروفة'),
@@ -13538,7 +13549,7 @@ Map<String, List<List<PcCell>>> pcDupReportSheets(
   );
   rows.add([
     const PcCell('الإجمالي', fill: _pcHead, bold: true),
-    PcCell(dupTotal, fill: _pcHead, bold: true, money: true),
+    PcCell(dupTotal, fill: _pcHead, bold: true, money: true, formula: rows.length <= 2 ? null : 'SUM(B2:B${rows.length - 1})'),
     const PcCell('إجمالي مبالغ الكروت المكررة', fill: _pcHead, bold: true),
   ]);
   final summary = <List<PcCell>>[
@@ -13551,7 +13562,7 @@ Map<String, List<List<PcCell>>> pcDupReportSheets(
     ],
     [
       const PcCell('💰 إجمالي مبالغ الكروت المكررة', bold: true),
-      PcCell(dupTotal, bold: true, money: true),
+      PcCell(dupTotal, bold: true, money: true, formula: rows.length <= 2 ? null : 'SUM(\'الكروت المكررة\'!B2:B${rows.length - 1})'),
     ],
     [const PcCell('عدد الملفات', bold: true), PcCell(perFile.length)],
     [
@@ -13782,7 +13793,16 @@ Future<void> _pcShareFiles(List<String> paths, String text) async {
   );
 }
 
-Future<void> _pcOpenXlsx(BuildContext context, String path) async {
+Future<void> _pcOpenXlsx(
+  BuildContext context,
+  String path, {
+  String srcPath = '',
+  String unit = '',
+  String device = '',
+}) async {
+  // قبل الفتح نسجّل وقت الملف: لو اتعدّل واتحفظ على الأصل، المراقبة
+  // اللي تحت هتقراه وتحدّث قاعدة الكروت بالمبالغ المعدّلة.
+  pcWatchExcelEdit(path, srcPath: srcPath, unit: unit, device: device);
   try {
     final ok = await _chan.invokeMethod<bool>('openFile', {
       'path': path,
@@ -14361,7 +14381,7 @@ Future<void> pcOpenExcelForCard(
 }) async {
   final existing = pcFindExistingExcel(srcName, newName: newName, sourcePath: srcPath);
   if (existing != null) {
-    await _pcOpenXlsx(context, existing);
+    await _pcOpenXlsx(context, existing, srcPath: srcPath, unit: unit, device: device);
     return;
   }
   if (cardsBgRunningG) {
@@ -14448,7 +14468,7 @@ Future<void> pcOpenExcelForCard(
   }
   if (!context.mounted) return;
   Navigator.of(context).pop();
-  await _pcOpenXlsx(context, out);
+  await _pcOpenXlsx(context, out, srcPath: srcPath, unit: unit, device: device);
 }
 
 // ───────── إحصائية الكروت المكررة (ملف مشترك POS2 / A2R AI) ─────────
@@ -15122,6 +15142,178 @@ Future<void> csRecordCheck(
   }
 }
 
+
+// ───────── تعديل إكسل الكروت بره التطبيق وتحديث قاعدة الكروت ─────────
+// الإكسل بيفتح بصلاحية كتابة (ACTION_EDIT + grant write في الكود الأصلي)
+// فالتعديل بيتحفظ على الملف الأصلي نفسه. هنا بنراقب وقت تعديل الملف بعد
+// الفتح، وأول ما يتحفظ تعديل ويستقر، بنقرا الصفوف المعدّلة ونحدّث بيها
+// ملف الإحصائية المشترك (قاعدة الكروت) بدل الأرقام القديمة.
+final Map<String, Timer> _pcExcelWatch = {};
+
+void pcWatchExcelEdit(
+  String xlsxPath, {
+  String srcPath = '',
+  String unit = '',
+  String device = '',
+}) {
+  try {
+    final f = File(xlsxPath);
+    if (!f.existsSync()) return;
+    final before = f.lastModifiedSync().millisecondsSinceEpoch;
+    final beforeSize = f.lengthSync();
+    _pcExcelWatch[xlsxPath]?.cancel();
+    var ticks = 0;
+    int? stableAt;
+    int? stableSize;
+    _pcExcelWatch[xlsxPath] = Timer.periodic(const Duration(seconds: 2), (
+      t,
+    ) async {
+      ticks++;
+      // مراقبة ساعتين بالكتير بعد الفتح، وبعدها تقف لوحدها.
+      if (ticks > 3600) {
+        t.cancel();
+        _pcExcelWatch.remove(xlsxPath);
+        return;
+      }
+      try {
+        final ff = File(xlsxPath);
+        if (!ff.existsSync()) return;
+        final mod = ff.lastModifiedSync().millisecondsSinceEpoch;
+        final size = ff.lengthSync();
+        if (mod == before && size == beforeSize) return;
+        // نستنى الحفظ يخلص ويستقر (نفس الوقت والحجم مرتين ورا بعض)
+        // علشان ما نقراش ملف لسه بيتكتب.
+        if (stableAt != mod || stableSize != size) {
+          stableAt = mod;
+          stableSize = size;
+          return;
+        }
+        t.cancel();
+        _pcExcelWatch.remove(xlsxPath);
+        await pcSyncEditedExcelToStats(
+          xlsxPath,
+          srcPath: srcPath,
+          unit: unit,
+          device: device,
+        );
+      } catch (_) {}
+    });
+  } catch (_) {}
+}
+
+// قراءة إكسل كروت معدّل وتحديث قاعدة الكروت بيه. لو معروف ملف الإيصالات
+// الأصلي، مدخلات بصمته بتستبدل كلها بالصفوف المعدّلة. لو مش معروف،
+// بنحدّث مبلغ كل مدخل مطابق (كارت + رقم إيصال + تاريخ/وقت) بس.
+Future<void> pcSyncEditedExcelToStats(
+  String xlsxPath, {
+  String srcPath = '',
+  String unit = '',
+  String device = '',
+}) async {
+  try {
+    final sheets = mxReadXlsx(File(xlsxPath).readAsBytesSync());
+    List<PcCardRow>? rows;
+    for (final e in sheets.entries) {
+      rows = pcCardRowsOf(e.value, baseName(xlsxPath));
+      if (rows != null && rows.isNotEmpty) break;
+    }
+    if (rows == null || rows.isEmpty) return;
+    final existing = csLoadEntries();
+    if (existing == null) return; // قاعدة بايظة: ما نكتبش عليها
+    List<CardStatEntry> merged;
+    if (srcPath.isNotEmpty && File(srcPath).existsSync()) {
+      final bytes = await File(srcPath).readAsBytes();
+      final hash = await Isolate.run(() => csSha256Hex(bytes));
+      final old = existing.where((e) => e.sourceHash == hash).toList();
+      final u = unit.isNotEmpty
+          ? unit
+          : (old.isNotEmpty ? old.first.unit : '');
+      final d = device.isNotEmpty
+          ? device
+          : (old.isNotEmpty ? old.first.device : '');
+      final majority = () {
+        final c = <String, int>{};
+        for (final r in rows!) {
+          if (r.date.isNotEmpty) c[r.date] = (c[r.date] ?? 0) + 1;
+        }
+        if (c.isEmpty) return '';
+        return (c.entries.toList()..sort((a, b) => b.value - a.value))
+            .first
+            .key;
+      }();
+      final fresh = [
+        for (final r in rows)
+          CardStatEntry(
+            date: r.date.isNotEmpty ? r.date : majority,
+            unit: u,
+            device: d,
+            card: csNormStoredCard(r.card),
+            amount: r.amount ?? 0,
+            receipt: r.receiptNo == 'مش معروف' ? '' : r.receiptNo,
+            time: r.time == 'مش معروف' ? '' : r.time,
+            sourceHash: hash,
+            app: 'POS2',
+            a2r: old.any((e) => e.a2r),
+          ),
+      ];
+      merged = csMerge(existing, fresh, hash);
+    } else {
+      // من غير ملف أصلي معروف: تحديث المبالغ المطابقة بس، من غير مسح
+      // أو إضافة مدخلات جديدة على تخمين.
+      final byKey = <String, PcCardRow>{};
+      for (final r in rows) {
+        byKey['${csNormStoredCard(r.card)}|${r.receiptNo}|${r.date}|${r.time}'] =
+            r;
+      }
+      var changed = false;
+      merged = [
+        for (final e in existing)
+          if (byKey['${e.card}|${e.receipt}|${e.date}|${e.time}'] != null &&
+              byKey['${e.card}|${e.receipt}|${e.date}|${e.time}']!.amount !=
+                  null &&
+              byKey['${e.card}|${e.receipt}|${e.date}|${e.time}']!.amount !=
+                  e.amount)
+            () {
+              changed = true;
+              final r =
+                  byKey['${e.card}|${e.receipt}|${e.date}|${e.time}']!;
+              return CardStatEntry(
+                date: e.date,
+                unit: e.unit,
+                device: e.device,
+                card: e.card,
+                amount: r.amount!,
+                receipt: e.receipt,
+                time: e.time,
+                sourceHash: e.sourceHash,
+                app: e.app,
+                a2r: e.a2r,
+              );
+            }()
+          else
+            e,
+      ];
+      if (!changed) return;
+    }
+    final f = File(cardStatsPath);
+    f.parent.createSync(recursive: true);
+    final tmp = File('$cardStatsPath.tmp');
+    tmp.writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'updatedAt': DateTime.now().toIso8601String(),
+        'entries': [for (final e in merged) e.toJson()],
+      }),
+    );
+    tmp.renameSync(cardStatsPath);
+    cardStatsLastErrG = '';
+    cardStatsRevG.value++;
+    _dbg('CARDSTATS_SYNC_FROM_EXCEL ${baseName(xlsxPath)}');
+  } catch (e) {
+    _dbg('CARDSTATS_SYNC_FROM_EXCEL_ERROR $e');
+  }
+}
+
 // تقرير كل الكروت المكررة في مكان واحد مصنفة باسم الوحدة ثم اسم
 // الجهاز (طلب أحمد): الوحدة -> الجهاز -> الكروت اللي ظهرت عليه،
 // وكل كارت بعدد مراته على الجهاز ده وإجمالي مراته عمومًا. الكارت
@@ -15217,6 +15409,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
         groups.fold<double>(0, (a, g) => a + g.total),
         bold: true,
         money: true,
+        formula: groups.isEmpty ? null : 'SUM(H2:H${groups.length + 1})',
       ),
     ],
   ];
@@ -15261,7 +15454,7 @@ Map<String, List<List<PcCell>>> csStatsSheets(
     ],
     [
       const PcCell('إجمالي المبالغ'),
-      PcCell(groups.fold<double>(0, (a, g) => a + g.total), money: true),
+      PcCell(groups.fold<double>(0, (a, g) => a + g.total), money: true, formula: groups.isEmpty ? null : 'SUM(\'إحصائية الكروت المكررة\'!H2:H${groups.length + 1})'),
     ],
     [
       const PcCell('ملحوظة'),
