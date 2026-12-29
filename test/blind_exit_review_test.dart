@@ -104,7 +104,8 @@ void main() {
       expect(units[0].status, equals(OutputReviewStatus.matched));
       expect(units[1].status, equals(OutputReviewStatus.diff));
       expect(units[1].diff, equals(20.0));
-      expect(units[2].status, equals(OutputReviewStatus.warn));
+      // مبلغ مطابق للإكسل = تمام حتى مع ملاحظة قراءة (اتقرت مرة/أغلبية)
+      expect(units[2].status, equals(OutputReviewStatus.matched));
     });
 
     test('compare catches duplicate batchNo inside PDF', () {

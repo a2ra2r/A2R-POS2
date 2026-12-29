@@ -22961,9 +22961,11 @@ List<OutputReviewUnitRow> compareExcelPdfUnitTotals({
         r,
         round2(excelTotals[r] ?? 0),
         round2(pdfTotals[r] ?? 0),
+        // إجمالي الوحدة مطابق للإكسل = القراءة اتأكدت ماليًا، فملاحظات القراءة
+        // (اتقرت مرة / حُسمت بالأغلبية) ما تخليهاش «محتاجة نظرة».
         ((excelTotals[r] ?? 0) - (pdfTotals[r] ?? 0)).abs() >= 0.005 || hardRows.contains(r)
             ? OutputReviewStatus.diff
-            : (warnRows.contains(r) ? OutputReviewStatus.warn : OutputReviewStatus.matched),
+            : OutputReviewStatus.matched,
       ),
   ];
 }
@@ -27361,10 +27363,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final xlsxPath = pdfPath.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '.xlsx');
     final curFp = '${_fileFpCached(pdfPath)}|${_fileFpCached(xlsxPath)}';
     if (curFp != _reviewedPdfFp) return (null, null);
+    // أحمد مش عايز علامة تعجب على الزر — الصح بس لما المراجعة مطابقة.
     return switch (_reviewedPdfStatus) {
       'matched' => ('✓', const Color(0xFF16A34A)),
-      'warn' => ('!', const Color(0xFFD97706)),
-      'diff' => ('!', const Color(0xFFDC2626)),
       _ => (null, null),
     };
   }
@@ -27381,21 +27382,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ..writeln('الإكسل: ${result['xlsx']}')
       ..writeln('الـ PDF: ${result['pdf']} (${result['pages']} صفحة، ${result['batches']} باتش)')
       ..writeln('⏱ ${result['elapsed']}');
-    var matched = 0, warned = 0, diffed = 0;
+    var matched = 0, diffed = 0;
     var excelTotal = 0.0, pdfTotal = 0.0;
+    final copyRows = <String>['الوحدة\tالإكسل\tالـ PDF\tالفرق'];
     for (final u in units) {
       final row = (u['row'] as num).toInt();
       final unit = rowNames[row] ?? 'وحدة $row';
       final excelAmt = round2((u['excel'] as num).toDouble());
       var pdfAmt = 0.0;
-      var unitHard = u['hard'] == true;
-      var unitWarn = u['warn'] == true;
-      final lines = <String>[];
+      // بتتحسب من الماكينات بعد التصحيحات، مش من علامة محفوظة — عشان «صح»
+      // في المعاينة يمسح التحذير فعلًا ويأثر في النتيجة.
+      var unitHard = false;
+      final machineLines = <({String line, List<String> notes})>[];
       for (final mRaw in (u['machines'] as List? ?? const [])) {
         final m = Map<String, dynamic>.from(mRaw as Map);
         var amt = round2((m['amount'] as num?)?.toDouble() ?? 0);
         var mHard = m['hard'] == true;
-        var mWarn = m['warn'] == true;
+        // warn ملاحظة قراءة بس — ما بتأثرش في الحالة لو المبلغ مطابق
+        var correctedOk = false;
         for (final pvRaw in (m['previews'] as List? ?? const [])) {
           final pv = Map<String, dynamic>.from(pvRaw as Map);
           final c = corrections[pv['key']?.toString()];
@@ -27404,7 +27408,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (c['ok'] == true) {
               amt = round2(amt - sliceAmt + ((c['amount'] as num?)?.toDouble() ?? 0));
               mHard = false;
-              mWarn = false;
+              correctedOk = true;
             } else {
               amt = round2(amt - sliceAmt);
               mHard = true;
@@ -27413,23 +27417,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
         pdfAmt = round2(pdfAmt + amt);
         if (mHard) unitHard = true;
-        if (mWarn) unitWarn = true;
-        final icon = mHard ? '🔴' : (mWarn ? '🟡' : '🟢');
-        lines.add('$icon ${machineLabel((m['order'] as num).toInt())}: ${amt.toStringAsFixed(2)}${m['suffix'] ?? ''}');
-        for (final nt in (m['notes'] as List? ?? const [])) lines.add('  • $nt');
+        // mWarn ملاحظة قراءة بس، ما بتحبسش المطابق في المراجعة
+        final icon = mHard ? '🔴' : '🟢';
+        machineLines.add((
+          line: '$icon ${machineLabel((m['order'] as num).toInt())}: ${amt.toStringAsFixed(2)}${m['suffix'] ?? ''}',
+          notes: correctedOk
+              ? const ['✓ اتعلمت صح في المعاينة']
+              : [for (final nt in (m['notes'] as List? ?? const [])) nt.toString()],
+        ));
       }
       excelTotal = round2(excelTotal + excelAmt);
       pdfTotal = round2(pdfTotal + pdfAmt);
       final diff = round2((excelAmt - pdfAmt).abs());
+      // المبلغ مطابق للإكسل = تمام، حتى لو القراءة كان فيها ملاحظة
+      // (اتقرت مرة واحدة / خلاف حُسم بالأغلبية) — الإكسل أكّد الرقم.
       final status = (diff >= 0.005 || unitHard)
           ? OutputReviewStatus.diff
-          : (unitWarn ? OutputReviewStatus.warn : OutputReviewStatus.matched);
+          : OutputReviewStatus.matched;
+      copyRows.add('$unit\t${excelAmt.toStringAsFixed(2)}\t${pdfAmt.toStringAsFixed(2)}\t${diff.toStringAsFixed(2)}');
       if (status == OutputReviewStatus.matched) matched++;
-      if (status == OutputReviewStatus.warn) warned++;
       if (status == OutputReviewStatus.diff) diffed++;
       body.writeln();
       body.writeln(unit);
-      for (final l in lines) body.writeln(l);
+      for (final ml in machineLines) {
+        body.writeln(ml.line);
+        // ملاحظات القراءة بتظهر بس لو الوحدة فيها فرق فعلًا، أو اتعلمت صح.
+        for (final nt in ml.notes) {
+          if (status != OutputReviewStatus.matched || nt.startsWith('✓')) {
+            body.writeln('  • $nt');
+          }
+        }
+      }
       final icon = status == OutputReviewStatus.diff ? '🔴' : (status == OutputReviewStatus.warn ? '🟡' : '🟢');
       body.writeln(diff < 0.005
           ? '$icon إجمالي $unit: الإكسل ${excelAmt.toStringAsFixed(2)} / الـ PDF ${pdfAmt.toStringAsFixed(2)} مطابق'
@@ -27445,13 +27463,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final totalDiff = round2((excelTotal - pdfTotal).abs());
     final overall = (diffed > 0 || totalDiff >= 0.005)
         ? OutputReviewStatus.diff
-        : (warned > 0 ? OutputReviewStatus.warn : OutputReviewStatus.matched);
+        : OutputReviewStatus.matched;
     body.writeln();
-    body.writeln('🟢 $matched وحدة مطابقة • 🟡 $warned محتاجة نظرة • 🔴 $diffed فيها فرق');
+    body.writeln('🟢 $matched وحدة مطابقة • 🔴 $diffed فيها فرق');
     body.writeln(totalDiff < 0.005
         ? 'الإجمالي الكلي: الإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)} مطابق'
         : '🔴 الإجمالي الكلي: الإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)} (الفرق ${totalDiff.toStringAsFixed(2)})');
     body.write('المقارنة بين الإكسل والـ PDF بس، بالمبالغ فقط — ما غيّرتش حاجة في الملفات.');
+    copyRows.add('الإجمالي\t${excelTotal.toStringAsFixed(2)}\t${pdfTotal.toStringAsFixed(2)}\t${totalDiff.toStringAsFixed(2)}');
+    result['copyText'] = copyRows.join('\n');
     result['body'] = body.toString();
     result['status'] = overall.name;
     result['excelTotal'] = excelTotal;
@@ -27524,6 +27544,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _showLastOutputReview() async {
     final last = _lastOutputReview;
     if (last == null || !mounted) return;
+    // إعادة حساب النتيجة المحفوظة بالمنطق الحالي (المطابق للإكسل = تمام)
+    // عشان نتيجة قديمة صفرا تبقى خضرا من غير إعادة مراجعة.
+    _renderOutputReviewResult(last);
+    await _saveOutputReviewResult(last);
+    if (!mounted) return;
     final recheck = last['recheck'] == true;
     final count = (last['recheckCount'] as num?)?.toInt() ?? 0;
     final at = DateTime.tryParse(last['at']?.toString() ?? '');
@@ -27576,7 +27601,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             await _showLastOutputReview();
                           },
                           icon: const Icon(Icons.image_search, size: 16),
-                          label: Text('معاينة ص${pv['page']}${(pv['slice'] as num? ?? 1) > 1 ? '-${pv['slice']}' : ''}'),
+                          label: Text('معاينة ص${pv['page']}${(pv['slice'] as num? ?? 1) > 1 ? '-${pv['slice']}' : ''}${switch ((last['corrections'] as Map?)?[pv['key'].toString()]) { Map c when c['ok'] == true => ' ✓ صح', Map _ => ' ✗ غلط', _ => '' }}'),
                         ),
                     ],
                   ),
@@ -27586,6 +27611,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () async {
+              // مبالغ الوحدات بتابات وسطور — اللصق في إكسل بيوزعها خلايا وأرقام.
+              await Clipboard.setData(
+                ClipboardData(text: last['copyText']?.toString() ?? ''),
+              );
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('اتنسخت المبالغ — الصقها في إكسل')),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('نسخ المبالغ'),
+          ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
