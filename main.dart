@@ -27785,6 +27785,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var matched = 0, diffed = 0;
     var excelTotal = 0.0, pdfTotal = 0.0;
     final copyRows = <String>['الوحدة\tالإكسل\tالـ PDF\tالفرق'];
+    final pdfByRow = <int, double>{};
     for (final u in units) {
       final row = (u['row'] as num).toInt();
       final unit = rowNames[row] ?? 'وحدة $row';
@@ -27835,6 +27836,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ? OutputReviewStatus.diff
           : OutputReviewStatus.matched;
       copyRows.add('$unit\t${excelAmt.toStringAsFixed(2)}\t${pdfAmt.toStringAsFixed(2)}\t${diff.toStringAsFixed(2)}');
+      pdfByRow[row] = pdfAmt;
       if (status == OutputReviewStatus.matched) matched++;
       if (status == OutputReviewStatus.diff) diffed++;
       body.writeln();
@@ -27872,6 +27874,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     body.write('المقارنة بين الإكسل والـ PDF بس، بالمبالغ فقط — ما غيّرتش حاجة في الملفات.');
     copyRows.add('الإجمالي\t${excelTotal.toStringAsFixed(2)}\t${pdfTotal.toStringAsFixed(2)}\t${totalDiff.toStringAsFixed(2)}');
     result['copyText'] = copyRows.join('\n');
+    // عمود الإكسل: مبالغ الوحدات فقط بترتيب صفوف الإكسل (2..11)،
+    // من غير عناوين ولا إجمالي، والوحدة اللي مفيهاش مبلغ بصفر —
+    // اللصق بينزلها عمود أرقام على طول.
+    final colRows = rowNames.keys.toList()..sort();
+    result['copyColumnText'] = [
+      for (final r in colRows) (pdfByRow[r] ?? 0).toStringAsFixed(2),
+    ].join('\n');
     result['body'] = body.toString();
     result['status'] = overall.name;
     result['excelTotal'] = excelTotal;
@@ -28025,6 +28034,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             },
             icon: const Icon(Icons.copy, size: 16),
             label: const Text('نسخ المبالغ'),
+          ),
+          TextButton.icon(
+            onPressed: () async {
+              // مبالغ الوحدات فقط بترتيب صفوف الإكسل — اللصق بينزلها عمود.
+              await Clipboard.setData(
+                ClipboardData(text: last['copyColumnText']?.toString() ?? ''),
+              );
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('اتنسخ عمود الإكسل — الصقه في الإكسل')),
+                );
+              }
+            },
+            icon: const Icon(Icons.view_column, size: 16),
+            label: const Text('نسخ عمود الإكسل'),
           ),
           TextButton(
             onPressed: () {
