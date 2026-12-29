@@ -22473,8 +22473,8 @@ class ReceiptItem {
           weakId);
 }
 
-// ───────────── مراجعة ملف الخروج (قراءة عمياء لملف الباتشات اللي خرج) ─────────────
-// مراجعة الخروج بين ملفين بس: إكسل الفحص (مبالغ الوحدات فقط، من غير عدد معاملات)
+// ───────────── مراجعة الإخراج (قراءة ملف الباتشات اللي خرج) ─────────────
+// مراجعة الإخراج بين ملفين بس: إكسل الفحص (مبالغ الوحدات فقط، من غير عدد معاملات)
 // وPDF كل الإيصالات. إجمالي كل وحدة في الـ PDF بيتحسب من باتشاتها المقروءة جوه الملف نفسه،
 // وبعدين يتقارن بإجمالي نفس الوحدة في الإكسل. نتيجة الفحص الأول مش طرف في المقارنة.
 enum OutputReviewStatus { matched, warn, diff }
@@ -22576,7 +22576,7 @@ class OutputReviewRow {
       firstAmount != null &&
       reviewAmount != null &&
       (firstAmount! - reviewAmount!).abs() >= 0.005;
-  // الإكسل فيه مبالغ فقط، فعدد المعاملات مش طرف في مراجعة الخروج أصلًا.
+  // الإكسل فيه مبالغ فقط، فعدد المعاملات مش طرف في مراجعة الإخراج أصلًا.
   bool get txnDiffers => false;
   OutputReviewStatus get status {
     if (amountDiffers ||
@@ -22622,7 +22622,7 @@ String computePdfFingerprint(File file) {
   }
 }
 
-// تقسيم أعمى للصفحة المضمومة (إيصالين أو أكتر جنب بعض) عن طريق فجوات البياض العمودية في الصورة نفسها فقط.
+// تقسيم للصفحة المضمومة (إيصالين أو أكتر جنب بعض) عن طريق فجوات البياض العمودية في الصورة نفسها فقط.
 // بيرجّع قايمة نطاقات (x0, x1) — لو الصفحة إيصال واحد بيرجّع نطاق واحد بس (من غير قص).
 List<({int x0, int x1})> detectVerticalReceiptSplits(img.Image pageImg) {
   final w = pageImg.width;
@@ -22686,7 +22686,7 @@ List<({int x0, int x1})> detectVerticalReceiptSplits(img.Image pageImg) {
   return out.length >= 2 ? out : [(x0: 0, x1: w)];
 }
 
-// تصويت مستقل بين التمريرات (2 من 3 أغلبية أو اتفاق كامل) — بدون أي بيانات من الفحص الأول.
+// تصويت بين التمريرات (2 من 3 أغلبية أو اتفاق كامل).
 OutputReviewSlice voteOutputReviewReads({
   required int pageNo,
   required int sliceNo,
@@ -22968,8 +22968,8 @@ List<OutputReviewUnitRow> compareExcelPdfUnitTotals({
   ];
 }
 
-// قراءة عمياء مستقلة لملف الإكسيل اللي خرج (الضلع التالت في المقارنة المثلثية).
-Map<int, double>? readExcelUnitTotalsBlind(File xlsxFile) {
+// قراءة مبالغ الوحدات من ملف الإكسل اللي خرج.
+Map<int, double>? readExcelUnitTotals(File xlsxFile) {
   try {
     if (!xlsxFile.existsSync()) return null;
     final arc = ZipDecoder().decodeBytes(xlsxFile.readAsBytesSync());
@@ -23012,7 +23012,7 @@ Uint8List? _makeThumbBytes(String src, {int maxW = 640}) {
 }
 
 
-// ── مراجعة الخروج: كل Isolate.run لازم يبقى من دالة top-level ببيانات بسيطة
+// ── مراجعة الإخراج: كل Isolate.run لازم يبقى من دالة top-level ببيانات بسيطة
 // (مسارات وأرقام بس). لو اتكتب جوه ميثود الـ State، الـ closure بتشيل معاها
 // حالة الشاشة كلها وبيقع بـ Illegal argument in isolate message.
 Future<void> _orHighContrastAsync(String src, String dst) =>
@@ -27457,7 +27457,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     result['excelTotal'] = excelTotal;
     result['pdfTotal'] = pdfTotal;
     result['title'] = overall == OutputReviewStatus.diff
-        ? '🔴 فروق في مراجعة الخروج'
+        ? '🔴 فروق في مراجعة الإخراج'
         : (overall == OutputReviewStatus.warn ? '🟡 مطابق ماليًا — محتاج نظرة' : '🟢 المراجعة تمام ومطابقة');
   }
 
@@ -27541,7 +27541,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(last['title']?.toString() ?? 'مراجعة الخروج'),
+        title: Text(last['title']?.toString() ?? 'مراجعة الإخراج'),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -27602,7 +27602,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  // مراجعة الخروج: إكسل الفحص (مبالغ الوحدات فقط) مقابل PDF كل الإيصالات،
+  // مراجعة الإخراج: إكسل الفحص (مبالغ الوحدات فقط) مقابل PDF كل الإيصالات،
   // وإجمالي كل وحدة من باتشاتها جوه الـ PDF. من غير نتيجة أولى ومن غير عدد معاملات.
   Future<void> reviewOutputFile({bool force = false}) async {
     if (busy) return;
@@ -27665,10 +27665,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       } catch (_) {}
     }
     if (pdfPath == null || xlsxPath == null) {
-      setState(() => status = '⚠️ لازم ملف الإكسل وملف PDF بتوع نفس اليوم يكونوا موجودين لمراجعة الخروج. شغّل «فحص التقفيل» الأول.');
+      setState(() => status = '⚠️ لازم ملف الإكسل وملف PDF بتوع نفس اليوم يكونوا موجودين لمراجعة الإخراج. شغّل «فحص التقفيل» الأول.');
       return;
     }
-    final excelTotals = readExcelUnitTotalsBlind(File(xlsxPath!));
+    final excelTotals = readExcelUnitTotals(File(xlsxPath!));
     if (excelTotals == null) {
       setState(() => status = '⚠️ مش قادر أقرأ مبالغ الوحدات من ملف الإكسل ${baseName(xlsxPath!)}.');
       return;
@@ -27727,7 +27727,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         );
       }
 
-      Future<OutputReviewSlice> readSliceBlind({
+      Future<OutputReviewSlice> readSlice({
         required int pageIdx,
         required int pageNo,
         required int sliceNo,
@@ -27800,7 +27800,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final sliceResults = <OutputReviewSlice>[];
             for (var si = 0; si < splitInfo.slices.length; si++) {
               if (stopReq) break;
-              sliceResults.add(await readSliceBlind(
+              sliceResults.add(await readSlice(
                 pageIdx: i, pageNo: i + 1, sliceNo: si + 1,
                 slicePath: splitInfo.slices[si],
                 cropFrac: si < splitInfo.bounds.length ? splitInfo.bounds[si] : null,
@@ -27810,13 +27810,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (sliceResults.where((x) => x.isValid).length >= 2) {
               reviewSlices.addAll(sliceResults);
             } else {
-              reviewSlices.add(await readSliceBlind(
+              reviewSlices.add(await readSlice(
                 pageIdx: i, pageNo: i + 1, sliceNo: 1, slicePath: rendered,
                 cropFrac: null, totalW: splitInfo.w,
               ));
             }
           } else {
-            reviewSlices.add(await readSliceBlind(
+            reviewSlices.add(await readSlice(
               pageIdx: i, pageNo: i + 1, sliceNo: 1, slicePath: rendered,
               cropFrac: null, totalW: math.max(1, splitInfo.w),
             ));
@@ -32212,7 +32212,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             'PDF',
             pdf == null ? null : () => openFile(pdf, 'application/pdf'),
           ),
-          // مراجعة ملف الخروج بلاطة زي باقي الأزرار في صف المخرجات،
+          // مراجعة الإخراج بلاطة زي باقي الأزرار في صف المخرجات،
           // مش جنب «فحص التقفيل» اللي تحت ومش لوحدها في صف.
           Builder(
             builder: (context) {
@@ -32220,7 +32220,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               return _quickBtnG(
                 context,
                 Icons.fact_check_outlined,
-                _l(context, 'مراجعة الخروج', 'Review output'),
+                _l(context, 'مراجعة الإخراج', 'Review output'),
                 busy || (pdf == null && _lastOutputReview == null) ? null : () => reviewOutputFile(),
                 badge: badge.$1,
                 badgeColor: badge.$2,

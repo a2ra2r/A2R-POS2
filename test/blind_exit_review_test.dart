@@ -7,7 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:pos_app/main.dart';
 
 void main() {
-  group('Blind Exit Review pure helpers', () {
+  group('Output review pure helpers', () {
     test('computePdfBytesFingerprint changes on 1-byte mutation', () {
       final a = [1, 2, 3, 4, 5, 6, 7, 8];
       final b = [1, 2, 3, 4, 9, 6, 7, 8];
@@ -130,7 +130,7 @@ void main() {
       expect(rows.first.status, equals(OutputReviewStatus.diff));
     });
 
-    test('readExcelUnitTotalsBlind reads amount column D only from xlsx', () {
+    test('readExcelUnitTotals reads amount column D only from xlsx', () {
       final arc = Archive();
       final wb = utf8.encode(
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -149,7 +149,7 @@ void main() {
       final tmp = File('${Directory.systemTemp.path}/pos2_blind_test.xlsx');
       tmp.writeAsBytesSync(bytes);
       try {
-        final data = readExcelUnitTotalsBlind(tmp);
+        final data = readExcelUnitTotals(tmp);
         expect(data, isNotNull);
         expect(data![2], equals(1234.5));
         expect(data[3], equals(500.25));
