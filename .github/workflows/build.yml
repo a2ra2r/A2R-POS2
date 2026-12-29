@@ -532,6 +532,56 @@ jobs:
                   return false
               }
 
+              // قائمة اختيار فيها كل البرامج اللي بتفتح الصيغة (تعديل أو عرض)،
+              // من غير حصرها في برنامج واحد، والإكسل بيظهر أول واحد.
+              private fun showOpenChooser(uri: Uri, mime: String, grant: Boolean, label: String): Boolean {
+                  val seen = HashSet<String>()
+                  val intents = ArrayList<Intent>()
+                  for (action in listOf(Intent.ACTION_EDIT, Intent.ACTION_VIEW)) {
+                      val base = Intent(action)
+                      base.setDataAndType(uri, mime)
+                      val acts = try {
+                          packageManager.queryIntentActivities(base, 0)
+                      } catch (e: Exception) {
+                          emptyList()
+                      }
+                      for (ri in acts) {
+                          val pkg = ri.activityInfo.packageName
+                          val cls = ri.activityInfo.name
+                          if (!seen.add(pkg + "/" + cls)) continue
+                          val i = Intent(action)
+                          i.setDataAndType(uri, mime)
+                          i.setClassName(pkg, cls)
+                          if (grant) {
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                  Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                              i.clipData = android.content.ClipData.newUri(contentResolver, label, uri)
+                              try {
+                                  grantUriPermission(pkg, uri,
+                                      Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                      Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                              } catch (_: Exception) {}
+                          }
+                          intents.add(i)
+                      }
+                  }
+                  if (intents.isEmpty()) return false
+                  intents.sortBy {
+                      if (it.component?.packageName == "com.microsoft.office.excel") 0 else 1
+                  }
+                  val chooser = Intent.createChooser(intents.removeAt(0), "افتح بواسطة")
+                  if (intents.isNotEmpty()) {
+                      chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, intents.toTypedArray())
+                  }
+                  if (grant) {
+                      chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                          Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                      chooser.clipData = android.content.ClipData.newUri(contentResolver, label, uri)
+                  }
+                  startActivity(chooser)
+                  return true
+              }
+
               private fun openFile(path: String, mime: String): Boolean {
                   return try {
                       val editable = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
@@ -545,28 +595,9 @@ jobs:
                           // في configureFlutterEngine، فنجرب file:// الأول
                           // ولو مفيش برنامج قبله نرجع لـ PosDocumentsProvider المصلّح.
                           val fileUri = Uri.fromFile(File(canon))
-                          for (action in listOf(Intent.ACTION_EDIT, Intent.ACTION_VIEW)) {
-                              try {
-                                  val fi = Intent(action)
-                                  fi.setDataAndType(fileUri, mime)
-                                  val fActs = packageManager.queryIntentActivities(fi, 0)
-                                  if (fActs.isNotEmpty()) {
-                                      // تفضيل Microsoft Excel نفسه مباشرة لو موجود:
-                                      // مجرد ظهور قائمة الاختيار مش نجاح للحفظ،
-                                      // وبرنامج تاني ممكن يفتح قراءة بس.
-                                      val excel = fActs.firstOrNull {
-                                          it.activityInfo.packageName == "com.microsoft.office.excel"
-                                      }
-                                      if (excel != null) {
-                                          fi.setPackage(excel.activityInfo.packageName)
-                                          startActivity(fi)
-                                      } else {
-                                          startActivity(Intent.createChooser(fi, "افتح بواسطة"))
-                                      }
-                                      return true
-                                  }
-                              } catch (e: Exception) {
-                              }
+                          try {
+                              if (showOpenChooser(fileUri, mime, false, fileObj.name)) return true
+                          } catch (e: Exception) {
                           }
                           // البديل الاحتياطي مقصور على فولدر الشغل زي جذر المستندات.
                           if (!canon.startsWith(extRoot + "/A2R@POS/")) return false
@@ -574,39 +605,9 @@ jobs:
                               packageName + ".pos_documents",
                               canon.substring(extRoot.length + 1)
                           )
-                          for (action in listOf(Intent.ACTION_EDIT, Intent.ACTION_VIEW)) {
-                              try {
-                                  val ci = Intent(action)
-                                  ci.setDataAndType(docUri, mime)
-                                  ci.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                      Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                                  ci.clipData = android.content.ClipData.newUri(contentResolver, fileObj.name, docUri)
-                                  val acts = packageManager.queryIntentActivities(ci, 0)
-                                  if (acts.isNotEmpty()) {
-                                      for (a in acts) {
-                                          try {
-                                              grantUriPermission(a.activityInfo.packageName, docUri,
-                                                  Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                                  Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                                          } catch (_: Exception) {}
-                                      }
-                                      val excel = acts.firstOrNull {
-                                          it.activityInfo.packageName == "com.microsoft.office.excel"
-                                      }
-                                      if (excel != null) {
-                                          ci.setPackage(excel.activityInfo.packageName)
-                                          startActivity(ci)
-                                      } else {
-                                          val ch = Intent.createChooser(ci, "افتح بواسطة")
-                                          ch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                              Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                                          ch.clipData = android.content.ClipData.newUri(contentResolver, fileObj.name, docUri)
-                                          startActivity(ch)
-                                      }
-                                      return true
-                                  }
-                              } catch (e: Exception) {
-                              }
+                          try {
+                              if (showOpenChooser(docUri, mime, true, fileObj.name)) return true
+                          } catch (e: Exception) {
                           }
                           return false
                       }
