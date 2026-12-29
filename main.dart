@@ -28222,51 +28222,163 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ),
         ),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         actions: [
-          TextButton.icon(
-            onPressed: () async {
-              // مبالغ الوحدات بتابات وسطور — اللصق في إكسل بيوزعها خلايا وأرقام.
-              await Clipboard.setData(
-                ClipboardData(text: last['copyText']?.toString() ?? ''),
-              );
-              if (ctx.mounted) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('اتنسخت المبالغ — الصقها في إكسل'),
+          // الاختيارات أزرار في صف واحد زي التصور: تمام، إعادة المراجعة،
+          // نسخ عمود الإكسل، نسخ المبالغ.
+          Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                );
-              }
-            },
-            icon: const Icon(Icons.copy, size: 16),
-            label: const Text('نسخ المبالغ'),
-          ),
-          TextButton.icon(
-            onPressed: () async {
-              // مبالغ الوحدات فقط بترتيب صفوف الإكسل — اللصق بينزلها عمود.
-              await Clipboard.setData(
-                ClipboardData(text: last['copyColumnText']?.toString() ?? ''),
-              );
-              if (ctx.mounted) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('اتنسخ عمود الإكسل — الصقه في الإكسل'),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'تمام',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(fontSize: 13),
+                    ),
                   ),
-                );
-              }
-            },
-            icon: const Icon(Icons.view_column, size: 16),
-            label: const Text('نسخ عمود الإكسل'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              reviewOutputFile(force: true);
-            },
-            child: const Text('إعادة المراجعة'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('تمام'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 3,
+                child: OutlinedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    reviewOutputFile(force: true);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'إعادة المراجعة',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 4,
+                child: OutlinedButton(
+                  onPressed: () async {
+                    // مبالغ الوحدات فقط بترتيب صفوف الإكسل — اللصق بينزلها عمود.
+                    await Clipboard.setData(
+                      ClipboardData(
+                        text: last['copyColumnText']?.toString() ?? '',
+                      ),
+                    );
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(
+                          content: Text('اتنسخ عمود الإكسل — الصقه في الإكسل'),
+                        ),
+                      );
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.view_column, size: 14),
+                        SizedBox(width: 4),
+                        Text(
+                          'نسخ عمود الإكسل',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 3,
+                child: OutlinedButton(
+                  onPressed: () async {
+                    // مبالغ الوحدات بتابات وسطور — اللصق في إكسل بيوزعها خلايا وأرقام.
+                    await Clipboard.setData(
+                      ClipboardData(text: last['copyText']?.toString() ?? ''),
+                    );
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(
+                          content: Text('اتنسخت المبالغ — الصقها في إكسل'),
+                        ),
+                      );
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.copy, size: 14),
+                        SizedBox(width: 4),
+                        Text(
+                          'نسخ المبالغ',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
