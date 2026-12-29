@@ -15460,10 +15460,13 @@ void pcWatchExcelEdit(
   try {
     final f = File(xlsxPath);
     if (!f.existsSync()) return;
-    final before = f.lastModifiedSync().millisecondsSinceEpoch;
-    final beforeSize = f.lengthSync();
+    var before = f.lastModifiedSync().millisecondsSinceEpoch;
+    var beforeSize = f.lengthSync();
     _pcExcelWatch[xlsxPath]?.cancel();
     var ticks = 0;
+    var syncing = false;
+    var syncFails = 0;
+    var skipTicks = 0;
     int? stableAt;
     int? stableSize;
     _pcExcelWatch[xlsxPath] = Timer.periodic(const Duration(seconds: 2), (
@@ -15474,6 +15477,11 @@ void pcWatchExcelEdit(
       if (ticks > 3600) {
         t.cancel();
         _pcExcelWatch.remove(xlsxPath);
+        return;
+      }
+      if (syncing) return;
+      if (skipTicks > 0) {
+        skipTicks--;
         return;
       }
       try {
@@ -15489,15 +15497,34 @@ void pcWatchExcelEdit(
           stableSize = size;
           return;
         }
-        t.cancel();
-        _pcExcelWatch.remove(xlsxPath);
+        syncing = true;
         await pcSyncEditedExcelToStats(
           xlsxPath,
           srcPath: srcPath,
           unit: unit,
           device: device,
         );
-      } catch (_) {}
+        // نكمّل مراقبة باقي الحفظات في نفس جلسة الإكسل بدل ما نقف بعد أول حفظ.
+        before = mod;
+        beforeSize = size;
+        stableAt = null;
+        stableSize = null;
+        syncFails = 0;
+      } catch (_) {
+        // تهدئة عند خطأ المزامنة بدل إعادة المحاولة كل ثانيتين لساعتين:
+        // انتظار متزايد، ووقوف بعد 5 محاولات فاشلة.
+        syncFails++;
+        stableAt = null;
+        stableSize = null;
+        if (syncFails >= 5) {
+          t.cancel();
+          _pcExcelWatch.remove(xlsxPath);
+          return;
+        }
+        skipTicks = syncFails * 5;
+      } finally {
+        syncing = false;
+      }
     });
   } catch (_) {}
 }
