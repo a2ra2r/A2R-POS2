@@ -33941,73 +33941,82 @@ class _SysReviewPageState extends State<SysReviewPage>
                               ),
                               const SizedBox(height: 10),
                             ],
-                            DropdownButtonFormField<String?>(
-                              value: tid,
-                              isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'صورة سيستم ماكينة',
-                                isDense: true,
-                              ),
-                              items: [
-                                const DropdownMenuItem<String?>(
-                                  value: null,
-                                  child: Text('غير محدد'),
-                                ),
-                                for (final n in nums)
-                                  DropdownMenuItem<String?>(
-                                    value: numToTid[n],
-                                    child: w.Text(
-                                      '${machineLabel(n, terminals[numToTid[n]]!.unitName)} (${numToTid[n]})',
-                                      overflow: TextOverflow.ellipsis,
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: TextField(
+                                      controller: amtCtl,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                      decoration: const InputDecoration(
+                                        labelText: 'إجمالي مبالغ السيستم (ج.م)',
+                                        isDense: true,
+                                      ),
                                     ),
                                   ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 5,
+                                  child:
+                                      DropdownButtonFormField<String?>(
+                                        value: tid,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'صورة سيستم ماكينة',
+                                          isDense: true,
+                                        ),
+                                        items: [
+                                          const DropdownMenuItem<String?>(
+                                            value: null,
+                                            child: Text('غير محدد'),
+                                          ),
+                                          for (final n in nums)
+                                            DropdownMenuItem<String?>(
+                                              value: numToTid[n],
+                                              child: w.Text(
+                                                '${machineLabel(n, terminals[numToTid[n]]!.unitName)} (${numToTid[n]})',
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                        ],
+                                        onChanged: (v) => setState(() => tid = v),
+                                      ),
+                                ),
                               ],
-                              onChanged: (v) => setState(() => tid = v),
                             ),
                             const SizedBox(height: 10),
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  flex: 3,
-                                  child: TextField(
-                                    controller: amtCtl,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    decoration: const InputDecoration(
-                                      labelText: 'إجمالي مبالغ السيستم (ج.م)',
-                                      isDense: true,
+                                  Expanded(
+                                    flex: 2,
+                                    child: TextField(
+                                      controller: cntCtl,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'إجمالي العمليات',
+                                        isDense: true,
+                                        helperText: 'الرقم اللي فوق في الصورة',
+                                      ),
                                     ),
                                   ),
-                                ),
                                 const SizedBox(width: 8),
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: cntCtl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'إجمالي العمليات',
-                                      isDense: true,
-                                      helperText: 'الرقم اللي فوق في الصورة',
+                                  Expanded(
+                                    flex: 2,
+                                    child: TextField(
+                                      controller: groupedCtl,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'معاملات مجمعة',
+                                        isDense: true,
+                                        helperText: 'فرق السيستم عن الباتش',
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: groupedCtl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'معاملات مجمعة',
-                                      isDense: true,
-                                      helperText: 'فرق السيستم عن الباتش',
-                                    ),
-                                  ),
-                                ),
                               ],
                             ),
                             // مقارنة السيستم بمجموع الباتشات + النتيجة تحت المبالغ على طول
