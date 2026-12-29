@@ -534,60 +534,91 @@ jobs:
 
               private fun openFile(path: String, mime: String): Boolean {
                   return try {
-                      val editable0 = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
-                      // برنامج الإكسل بيعامل ملف FileProvider كنسخة مؤقتة
-                      // للقراءة بس وبيطلب حفظ نسخة مهما خد صلاحية كتابة.
-                      // الحل: نقدّم الملف كمستند رسمي من PosDocumentsProvider
-                      // (زي درايف) فيحفظ على الأصل نفسه.
+                      val editable = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
+                      val fileObj = File(path)
                       val extRoot = android.os.Environment.getExternalStorageDirectory().canonicalPath
-                      val canon = File(path).canonicalPath
-                      val uri = if (editable0 && canon.startsWith(extRoot + "/")) {
-                          DocumentsContract.buildDocumentUri(packageName + ".pos_documents",
-                              canon.substring(extRoot.length + 1))
-                      } else {
-                          FileProvider.getUriForFile(this, packageName + ".pos_fileprovider", File(path))
-                      }
-                      // الإكسل بيفتح للتعديل بصلاحية قراءة وكتابة علشان التعديل
-                      // يتحفظ على الملف الأصلي نفسه، مش يطلب حفظ نسخة جديدة.
-                      // ClipData بيخلي صلاحية الكتابة توصل لبرنامج الإكسل
-                      // اللي يختاره من قائمة الفتح.
-                      val editable = editable0
-                      fun launch(action: String) {
-                          val i = Intent(action)
-                          i.setDataAndType(uri, mime)
-                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                          if (editable) {
-                              i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                                  Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                              i.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
-                              // صلاحية صريحة لكل برنامج يقدر يفتح الملف: أعلام
-                              // الـIntent لوحدها بتضيع مع قائمة «افتح بواسطة»،
-                              // فالإكسل كان بيفتح قراءة بس ويطلب حفظ نسخة.
+                      val canon = fileObj.canonicalPath
+                      if (editable && canon.startsWith(extRoot + "/")) {
+                          // Microsoft Excel بيحفظ عادي على الملف الأصلي لما يتفتح
+                          // بمساره الحقيقي (زي «هذا الجهاز»)، لكن بيفرض «حفظ نسخة»
+                          // على content:// الجاي من تطبيق خارجي. StrictMode متفكّك
+                          // في configureFlutterEngine، فنجرب file:// الأول
+                          // ولو مفيش برنامج قبله نرجع لـ PosDocumentsProvider المصلّح.
+                          val fileUri = Uri.fromFile(File(canon))
+                          for (action in listOf(Intent.ACTION_EDIT, Intent.ACTION_VIEW)) {
                               try {
-                                  val acts = packageManager.queryIntentActivities(i, 0)
-                                  for (a in acts) {
-                                      try {
-                                          grantUriPermission(a.activityInfo.packageName, uri,
-                                              Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                              Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                                      } catch (_: Exception) {}
+                                  val fi = Intent(action)
+                                  fi.setDataAndType(fileUri, mime)
+                                  val fActs = packageManager.queryIntentActivities(fi, 0)
+                                  if (fActs.isNotEmpty()) {
+                                      // تفضيل Microsoft Excel نفسه مباشرة لو موجود:
+                                      // مجرد ظهور قائمة الاختيار مش نجاح للحفظ،
+                                      // وبرنامج تاني ممكن يفتح قراءة بس.
+                                      val excel = fActs.firstOrNull {
+                                          it.activityInfo.packageName == "com.microsoft.office.excel"
+                                      }
+                                      if (excel != null) {
+                                          fi.setPackage(excel.activityInfo.packageName)
+                                          startActivity(fi)
+                                      } else {
+                                          startActivity(Intent.createChooser(fi, "افتح بواسطة"))
+                                      }
+                                      return true
                                   }
-                              } catch (_: Exception) {}
+                              } catch (e: Exception) {
+                              }
                           }
-                          val ch = Intent.createChooser(i, "افتح بواسطة")
-                          if (editable) {
-                              ch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                  Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                              ch.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
+                          // البديل الاحتياطي مقصور على فولدر الشغل زي جذر المستندات.
+                          if (!canon.startsWith(extRoot + "/A2R@POS/")) return false
+                          val docUri = DocumentsContract.buildDocumentUri(
+                              packageName + ".pos_documents",
+                              canon.substring(extRoot.length + 1)
+                          )
+                          for (action in listOf(Intent.ACTION_EDIT, Intent.ACTION_VIEW)) {
+                              try {
+                                  val ci = Intent(action)
+                                  ci.setDataAndType(docUri, mime)
+                                  ci.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                      Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                  ci.clipData = android.content.ClipData.newUri(contentResolver, fileObj.name, docUri)
+                                  val acts = packageManager.queryIntentActivities(ci, 0)
+                                  if (acts.isNotEmpty()) {
+                                      for (a in acts) {
+                                          try {
+                                              grantUriPermission(a.activityInfo.packageName, docUri,
+                                                  Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                                  Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                          } catch (_: Exception) {}
+                                      }
+                                      val excel = acts.firstOrNull {
+                                          it.activityInfo.packageName == "com.microsoft.office.excel"
+                                      }
+                                      if (excel != null) {
+                                          ci.setPackage(excel.activityInfo.packageName)
+                                          startActivity(ci)
+                                      } else {
+                                          val ch = Intent.createChooser(ci, "افتح بواسطة")
+                                          ch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                              Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                          ch.clipData = android.content.ClipData.newUri(contentResolver, fileObj.name, docUri)
+                                          startActivity(ch)
+                                      }
+                                      return true
+                                  }
+                              } catch (e: Exception) {
+                              }
                           }
-                          startActivity(ch)
+                          return false
                       }
-                      try {
-                          launch(if (editable) Intent.ACTION_EDIT else Intent.ACTION_VIEW)
-                      } catch (e: Exception) {
-                          if (!editable) throw e
-                          launch(Intent.ACTION_VIEW)
+                      val uri = FileProvider.getUriForFile(this, packageName + ".pos_fileprovider", fileObj)
+                      val i = Intent(if (editable) Intent.ACTION_EDIT else Intent.ACTION_VIEW)
+                      i.setDataAndType(uri, mime)
+                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                      if (editable) {
+                          i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                          i.clipData = android.content.ClipData.newUri(contentResolver, fileObj.name, uri)
                       }
+                      startActivity(Intent.createChooser(i, "افتح بواسطة"))
                       true
                   } catch (e: Exception) {
                       false
@@ -1046,21 +1077,32 @@ jobs:
               }
           }
 
+
           // مقدّم مستندات رسمي: بيعرّض ملفات التخزين كمستندات قابلة
-          // للكتابة، فبرنامج الإكسل يقدر يحفظ تعديله على الملف الأصلي
-          // بدل ما يطلب حفظ نسخة (ملفات FileProvider عنده قراءة بس).
+          // للكتابة، كبديل احتياطي لفتح ملفات الإكسل (file:// هو الأساسي).
           class PosDocumentsProvider : android.provider.DocumentsProvider() {
               private fun rootDir(): File = android.os.Environment.getExternalStorageDirectory()
               private fun fileFor(docId: String): File {
+                  // الجذر مقصور على فولدر الشغل A2R@POS بس، مش التخزين كله.
                   val root = rootDir().canonicalFile
-                  val f = if (docId.isEmpty()) root else File(root, docId).canonicalFile
-                  require(f.path == root.path || f.path.startsWith(root.path + "/")) { "bad doc" }
+                  val base = File(root, "A2R@POS").canonicalFile
+                  val f = if (docId.isEmpty() || docId == "A2R@POS") base
+                      else File(root, docId).canonicalFile
+                  require(f.path == base.path || f.path.startsWith(base.path + "/")) { "bad doc" }
                   return f
               }
               private fun docIdFor(f: File): String {
                   val root = rootDir().canonicalPath
                   val p = f.canonicalPath
                   return if (p == root) "" else p.substring(root.length + 1)
+              }
+              private fun notifyChildren(parent: File?) {
+                  try {
+                      val ctx = context ?: return
+                      val pid = if (parent == null) "" else docIdFor(parent)
+                      val uri = DocumentsContract.buildChildDocumentsUri(ctx.packageName + ".pos_documents", pid)
+                      ctx.contentResolver.notifyChange(uri, null)
+                  } catch (_: Exception) {}
               }
               private fun mimeFor(f: File): String {
                   if (f.isDirectory) return DocumentsContract.Document.MIME_TYPE_DIR
@@ -1121,8 +1163,9 @@ jobs:
                   return c
               }
               override fun queryDocument(docId: String, projection: Array<out String>?): android.database.Cursor {
+                  val f = fileFor(docId)
                   val c = android.database.MatrixCursor(projection ?: docCols)
-                  include(c, fileFor(docId))
+                  include(c, f)
                   return c
               }
               override fun queryChildDocuments(parentDocId: String, projection: Array<out String>?,
@@ -1148,19 +1191,30 @@ jobs:
                   while (f.exists()) {
                       val base = displayName.substringBeforeLast('.')
                       val ext = displayName.substringAfterLast('.', "")
-                      f = File(parent, if (ext.isEmpty()) "$base ($n)" else "$base ($n).$ext")
+                      f = File(parent, if (ext.isEmpty()) base + " (" + n + ")" else base + " (" + n + ")." + ext)
                       n++
                   }
                   if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) f.mkdirs()
                   else f.createNewFile()
+                  notifyChildren(parent)
                   return docIdFor(f)
               }
-              override fun deleteDocument(docId: String) { fileFor(docId).delete() }
+              override fun deleteDocument(docId: String) {
+                  val f = fileFor(docId)
+                  val parent = f.parentFile
+                  f.delete()
+                  try { revokeDocumentPermission(docId) } catch (_: Exception) {}
+                  notifyChildren(parent)
+              }
               override fun renameDocument(docId: String, displayName: String): String {
                   val f = fileFor(docId)
-                  val dst = File(f.parentFile, displayName)
-                  if (dst.exists() && dst.canonicalPath != f.canonicalPath) dst.delete()
-                  f.renameTo(dst)
+                  val parent = f.parentFile ?: throw java.io.IOException("no parent")
+                  val dst = File(parent, displayName)
+                  if (dst.exists() && dst.canonicalPath != f.canonicalPath)
+                      throw java.io.IOException("name exists")
+                  val ok = f.renameTo(dst)
+                  if (!ok) throw java.io.IOException("rename failed")
+                  notifyChildren(parent)
                   return docIdFor(dst)
               }
               override fun getDocumentType(docId: String): String = mimeFor(fileFor(docId))
