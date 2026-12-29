@@ -5825,65 +5825,65 @@ Widget _quickBtnG(
         )
       : _glassSurface(context, radius: 14, accent: primary, shadow: false);
   final tileWidget = Material(
-        color: Colors.transparent,
+    color: Colors.transparent,
+    borderRadius: BorderRadius.circular(14),
+    clipBehavior: Clip.antiAlias,
+    child: Ink(
+      decoration: tileDeco,
+      child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: Ink(
-          decoration: tileDeco,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: onTap,
-            child: SizedBox(
-              width: double.infinity,
-              height: big ? 48 : 46,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: primary
-                            ? cs.primary.withAlpha(dark ? 46 : 30)
-                            : (dark
-                                  ? Colors.white.withAlpha(16)
-                                  : cs.primary.withAlpha(18)),
-                        border: Border.all(
-                          color: primary
-                              ? cs.primary.withAlpha(120)
-                              : (dark
-                                    ? Colors.white.withAlpha(34)
-                                    : cs.outlineVariant.withAlpha(120)),
-                        ),
-                      ),
-                      child: Icon(icon, size: 14, color: fg),
+        onTap: onTap,
+        child: SizedBox(
+          width: double.infinity,
+          height: big ? 48 : 46,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: primary
+                        ? cs.primary.withAlpha(dark ? 46 : 30)
+                        : (dark
+                              ? Colors.white.withAlpha(16)
+                              : cs.primary.withAlpha(18)),
+                    border: Border.all(
+                      color: primary
+                          ? cs.primary.withAlpha(120)
+                          : (dark
+                                ? Colors.white.withAlpha(34)
+                                : cs.outlineVariant.withAlpha(120)),
                     ),
-                    const SizedBox(height: 3),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: kFsSm,
-                            height: 1,
-                            fontWeight: FontWeight.w700,
-                            color: fg,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
+                  child: Icon(icon, size: 14, color: fg),
                 ),
-              ),
+                const SizedBox(height: 3),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: kFsSm,
+                        height: 1,
+                        fontWeight: FontWeight.w700,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-      );
+      ),
+    ),
+  );
   final body = (badge == null || badge.isEmpty)
       ? tileWidget
       : Stack(
@@ -6066,6 +6066,9 @@ class _RootPageState extends State<RootPage> {
   AppLifecycleListener? _lcl;
   bool _newDayAskedThisLaunch = false;
   bool _newDayChecking = false;
+  // بوابة أول فتح في يوم جديد: الشاشات ما تتبنيش (ونتايج امبارح ما تتخفيش
+  // ولا تتمسح) غير بعد ما أحمد يجاوب على سؤال المسح.
+  bool _newDayGatePending = false;
 
   // بداية يوم جديد (تاريخ جديد، أي ساعة): أول فتح/رجوع للبرنامج يطلع اختيار
   // مسح كاش وملفات امبارح، بموافقة أحمد بس. مش مربوط بنص الليل.
@@ -6098,6 +6101,9 @@ class _RootPageState extends State<RootPage> {
     )) {
       cfg['lastOpenDay'] = todayStamp();
       _writeCfg(cfg);
+      if (_newDayGatePending && mounted) {
+        setState(() => _newDayGatePending = false);
+      }
       return;
     }
     // ما نسألش ولا نمسح وفحص شغال: نستنى يخلص
@@ -6107,11 +6113,8 @@ class _RootPageState extends State<RootPage> {
     }
     if (!mounted || homeBusyG || machBusyG || quickBusyG) return;
     _newDayAskedThisLaunch = true;
-    // نعلّم اليوم خلص قبل ما السؤال يظهر: ظهر مرة = ما يظهرش تاني النهارده
-    // مهما كان الاختيار، حتى لو البرنامج اتقفل والسؤال مفتوح.
-    final cfgMark = _readCfg();
-    cfgMark['lastOpenDay'] = todayStamp();
-    _writeCfg(cfgMark);
+    // ما نعلّمش اليوم ولا نمسح حاجة قبل الجواب: السؤال الأول، والمسح بعده
+    // لو وافق بس. لو البرنامج اتقفل والسؤال مفتوح، يسأل الفتح الجاي.
     final ar = AppSettings.of(context).isAr;
     final cacheN = items.where((e) => e.cache).length;
     final fileN = items.length - cacheN;
@@ -6156,8 +6159,25 @@ class _RootPageState extends State<RootPage> {
         ],
       ),
     );
-    if (ok != true || !mounted) return; // لا: اليوم اتعلّم خلص، ما نسألش تاني
-    if (homeBusyG || machBusyG || quickBusyG) return;
+    if (!mounted) return;
+    // الجواب وصل: نعلّم اليوم خلص أياً كان الاختيار، وما نسألش تاني النهارده.
+    final cfgAns = _readCfg();
+    cfgAns['lastOpenDay'] = todayStamp();
+    _writeCfg(cfgAns);
+    if (!newDayShouldClear(ok)) {
+      // لا: مفيش مسح، ونتايج امبارح تفضل ظاهرة الفتحة دي زي ما هي.
+      newDayKeepYesterdayG = true;
+      if (_newDayGatePending) {
+        setState(() => _newDayGatePending = false);
+      }
+      return;
+    }
+    if (homeBusyG || machBusyG || quickBusyG) {
+      if (_newDayGatePending) {
+        setState(() => _newDayGatePending = false);
+      }
+      return;
+    }
     var deleted = 0;
     var freed = 0;
     for (final e in items) {
@@ -6175,6 +6195,13 @@ class _RootPageState extends State<RootPage> {
     cfg2['lastOpenDay'] = todayStamp();
     _writeCfg(cfg2);
     if (!mounted) return;
+    if (_newDayGatePending) {
+      // أول فتح: الشاشات لسه ما اتبنتش، تتبني دلوقتي فاضية لليوم الجديد.
+      setState(() => _newDayGatePending = false);
+    } else {
+      // البرنامج كان مفتوح وعدّى نص الليل: فضّي الشاشات بعد المسح بس.
+      wipeSignal.value++;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: w.Text(
@@ -6189,6 +6216,7 @@ class _RootPageState extends State<RootPage> {
   @override
   void initState() {
     super.initState();
+    _newDayGatePending = _readCfg()['lastOpenDay'] != todayStamp();
     chainStep.addListener(_onChain);
     openReqG.addListener(_onOpenReq);
     _chan.setMethodCallHandler(_onNative);
@@ -6278,6 +6306,11 @@ class _RootPageState extends State<RootPage> {
   @override
   Widget build(BuildContext context) {
     AppSettings.of(context);
+    if (_newDayGatePending) {
+      // لسه بنسأل عن مسح امبارح: ما نبنيش الشاشات قبل الجواب، عشان نتايج
+      // امبارح ما تتخفيش ولا تتمسح قبل ما أحمد يختار.
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     final cs = Theme.of(context).colorScheme;
     final dark = _isDark(context);
     Widget navPill({
@@ -6861,11 +6894,16 @@ final ValueNotifier<int> wipeSignal = ValueNotifier<int>(
   0,
 ); // بيتغير لما "مسح كل حاجة" يخلص
 bool homeBusyG = false;
+// أحمد اختار «لا» في سؤال اليوم الجديد: نتايج امبارح تفضل ظاهرة الفتحة دي.
+bool newDayKeepYesterdayG = false;
 // زر الإشعار الواحد اللي بيبدّل إيقاف/استكمال (طلب أحمد): كل تاب
 // بيسجّل معالج نوع فحصه، ودوسة الزر في الإشعار بتوصل هنا.
 final Map<String, VoidCallback> scanToggleHandlersG = {};
-Future<void> scanNotifShow(String kind, String text,
-    {bool stopped = false}) async {
+Future<void> scanNotifShow(
+  String kind,
+  String text, {
+  bool stopped = false,
+}) async {
   try {
     await _chan.invokeMethod('startKeepAlive', {
       'title': 'A2R POS',
@@ -6875,6 +6913,7 @@ Future<void> scanNotifShow(String kind, String text,
     });
   } catch (_) {}
 }
+
 bool machBusyG = false;
 bool quickBusyG = false; // الفحص التلقائي الخفيف شغال دلوقتي (الفحص اليدوي بيستنى لحد ما يخلص)
 
@@ -7009,7 +7048,9 @@ Future<void> runAllScans() async {
   await askBatteryExempt();
   try {
     await scanNotifShow(
-        'chain', 'جاري الفحص الشامل (التقفيل + إيصالات الدفع)...');
+      'chain',
+      'جاري الفحص الشامل (التقفيل + إيصالات الدفع)...',
+    );
   } catch (_) {}
   try {
     await _chan.invokeMethod('keepScreenOn', {'on': true});
@@ -7077,8 +7118,7 @@ class SysTotal {
   String? tid; // رقم الترمنل المقروء (قابل للتعديل من شاشة المراجعة)
   double? amount; // إجمالي مبالغ السيستم (قابل للتعديل)
   String? date; // بنفس صيغة تاريخ الإيصالات (يوم.شهر) — بيتصحح لو اتقرا بكرة
-  String
-  printed; // وقت الطباعة (لو فيه أكتر من صورة لنفس الترمنل ناخد الأحدث)
+  String printed; // وقت الطباعة (لو فيه أكتر من صورة لنفس الترمنل ناخد الأحدث)
   final String file;
   int? txn; // إيصالات إلكترونية (ده الرقم اللي بنقارن بيه عدد إيصالات الدفع)
   int? txnAll; // إجمالي العمليات
@@ -7899,8 +7939,7 @@ String? sysReportDateIn(List<OcrLine> lines) {
 
   final labelRe = RegExp(r'(?<![A-Z])D[A4]TE(?![A-Z])');
   for (final l in lines) {
-    if (!labelRe.hasMatch(l.text.toUpperCase()) &&
-        !l.text.contains('تاريخ')) {
+    if (!labelRe.hasMatch(l.text.toUpperCase()) && !l.text.contains('تاريخ')) {
       continue;
     }
     final same = dmy.firstMatch(l.text);
@@ -8880,6 +8919,10 @@ bool newDayShouldAsk(String? lastOpenDay, DateTime now, bool hasCandidates) =>
 
 // السؤال يطلع بس لو فيه ملفات حقيقية تتمسح؛ كاش قراءة لوحده (0 ملف) لا.
 bool newDayHasSomethingToDelete(int candidateFiles) => candidateFiles > 0;
+
+// ترتيب اليوم الجديد: السؤال الأول، والمسح بعد «موافق» بس؛ أي جواب تاني
+// (لا/قفل السؤال) يعني امبارح يفضل زي ما هو من غير مسح.
+bool newDayShouldClear(bool? answer) => answer == true;
 
 class _NewDayItem {
   final File file;
@@ -11238,7 +11281,6 @@ Object? _pcVote(List<Object?> vals) {
   return v.length == 1 ? v.first : null;
 }
 
-
 // صف كامل مكرر بالظبط من الصف اللي قبله في نفس الأعمدة (نفس رقم
 // الإيصال والكارت والمبلغ في كل عمود) = الشبكة اخترعت صف وقرأت نفس
 // الإيصالات تاني، مش إيصالات مكررة حقيقية (المكرر الحقيقي إيصال
@@ -11277,7 +11319,10 @@ List<PcReceipt> pcDropInventedDuplicateRow(List<PcReceipt> recs) {
     }
   }
   if (drop.isEmpty) return recs;
-  return [for (final r in recs) if (!drop.contains(r)) r];
+  return [
+    for (final r in recs)
+      if (!drop.contains(r)) r,
+  ];
 }
 
 // استخراج إيصالات صفحة واحدة من سطور OCR بمواضعها
@@ -11397,9 +11442,8 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
 // المكبّرة تستخدمه على سطر واحد لوحده.
 double? _pcAmountIn(String t) {
   final tt = _pcConfuse(pcNormDigits(t)).trim();
-  double? parsed(String whole, String cents) => double.tryParse(
-    '${whole.replaceAll(RegExp(r'[.,\s]'), '')}.$cents',
-  );
+  double? parsed(String whole, String cents) =>
+      double.tryParse('${whole.replaceAll(RegExp(r'[.,\s]'), '')}.$cents');
   // مبلغ صريح جنب EGP: النقطة العشرية ممكن تكون مطبوعة مسافة
   // (140 20 EGP) أو ساقطة (40970EGP = 409.70)، والآلاف ممكن تكون
   // بنقطة أو فاصلة أو مسافة (1 234 56 EGP)، وEGP ممكن تتقرا
@@ -12524,7 +12568,13 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     for (final r in list) rowOf(r),
     totalRow([
       const PcCell('الإجمالي', fill: _pcHead, bold: true),
-      PcCell(total, fill: _pcHead, bold: true, money: true, formula: list.isEmpty ? null : 'SUM(B2:B${list.length + 1})'),
+      PcCell(
+        total,
+        fill: _pcHead,
+        bold: true,
+        money: true,
+        formula: list.isEmpty ? null : 'SUM(B2:B${list.length + 1})',
+      ),
       PcCell(
         'من غير المكرر: ${totalNoDup.toStringAsFixed(2)}'
         '${unkAmt > 0 ? ' — ناقص $unkAmt مبلغ مش معروف، مش إجمالي كامل' : ''}',
@@ -12547,7 +12597,15 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     if (problemList.isEmpty) [const PcCell('مفيش مشاكل ✅')],
     [
       const PcCell('الإجمالي', fill: _pcHead, bold: true),
-      PcCell(probTotal, fill: _pcHead, bold: true, money: true, formula: problemList.isEmpty ? null : 'SUM(B2:B${problemList.length + 1})'),
+      PcCell(
+        probTotal,
+        fill: _pcHead,
+        bold: true,
+        money: true,
+        formula: problemList.isEmpty
+            ? null
+            : 'SUM(B2:B${problemList.length + 1})',
+      ),
       PcCell(
         'إجمالي مبالغ المشاكل بس'
         '${probUnk > 0 ? ' — ناقص $probUnk مبلغ مش معروف' : ''}',
@@ -12570,9 +12628,26 @@ Map<String, List<List<PcCell>>> pcReceiptsSheets(
     ],
     [
       k('💰 الإجمالي من غير المكرر'),
-      PcCell(totalNoDup, bold: true, money: true, formula: list.isEmpty ? null : 'SUMIF(\'الإيصالات\'!L2:L${list.length + 1},"<>$pcCatDup",\'الإيصالات\'!B2:B${list.length + 1})'),
+      PcCell(
+        totalNoDup,
+        bold: true,
+        money: true,
+        formula: list.isEmpty
+            ? null
+            : 'SUMIF(\'الإيصالات\'!L2:L${list.length + 1},"<>$pcCatDup",\'الإيصالات\'!B2:B${list.length + 1})',
+      ),
     ],
-    [k('الإجمالي بالمكرر'), PcCell(total, bold: true, money: true, formula: list.isEmpty ? null : 'SUM(\'الإيصالات\'!B2:B${list.length + 1})')],
+    [
+      k('الإجمالي بالمكرر'),
+      PcCell(
+        total,
+        bold: true,
+        money: true,
+        formula: list.isEmpty
+            ? null
+            : 'SUM(\'الإيصالات\'!B2:B${list.length + 1})',
+      ),
+    ],
     if (unkAmt > 0)
       [
         k('⚠️ مبالغ مش معروفة'),
@@ -12914,8 +12989,7 @@ double? _pcAmountOfLines(List<PcLine> ls) {
       if (v == null || v < 1) continue;
       final labelled =
           _pcIsAmountLabel(ls[i].text) || _pcIsAmountLabel(ls[j].text);
-      final dist =
-          (ls[i].cx - ls[j].cx).abs() + (ls[i].cy - ls[j].cy).abs();
+      final dist = (ls[i].cx - ls[j].cx).abs() + (ls[i].cy - ls[j].cy).abs();
       pairs.add(((labelled ? 0 : 100000) + dist, v));
     }
   }
@@ -13747,7 +13821,13 @@ Map<String, List<List<PcCell>>> pcDupReportSheets(
   );
   rows.add([
     const PcCell('الإجمالي', fill: _pcHead, bold: true),
-    PcCell(dupTotal, fill: _pcHead, bold: true, money: true, formula: rows.length <= 2 ? null : 'SUM(B2:B${rows.length - 1})'),
+    PcCell(
+      dupTotal,
+      fill: _pcHead,
+      bold: true,
+      money: true,
+      formula: rows.length <= 2 ? null : 'SUM(B2:B${rows.length - 1})',
+    ),
     const PcCell('إجمالي مبالغ الكروت المكررة', fill: _pcHead, bold: true),
   ]);
   final summary = <List<PcCell>>[
@@ -13760,7 +13840,14 @@ Map<String, List<List<PcCell>>> pcDupReportSheets(
     ],
     [
       const PcCell('💰 إجمالي مبالغ الكروت المكررة', bold: true),
-      PcCell(dupTotal, bold: true, money: true, formula: rows.length <= 2 ? null : 'SUM(\'الكروت المكررة\'!B2:B${rows.length - 1})'),
+      PcCell(
+        dupTotal,
+        bold: true,
+        money: true,
+        formula: rows.length <= 2
+            ? null
+            : 'SUM(\'الكروت المكررة\'!B2:B${rows.length - 1})',
+      ),
     ],
     [const PcCell('عدد الملفات', bold: true), PcCell(perFile.length)],
     [
@@ -13839,9 +13926,7 @@ String newestResultPath(MResult r) {
   final openOk = open.isNotEmpty && File(open).existsSync();
   if (srcOk && openOk && src != open) {
     try {
-      return File(open).lastModifiedSync().isAfter(
-            File(src).lastModifiedSync(),
-          )
+      return File(open).lastModifiedSync().isAfter(File(src).lastModifiedSync())
           ? open
           : src;
     } catch (_) {
@@ -13928,7 +14013,11 @@ final Map<String, (int, double)> _pcExcelAmtCache = {};
   var full = 0;
   final nums = <int>[];
   for (final (amt, rec, time, card) in rows) {
-    if (amt != null && amt > 0 && rec.isNotEmpty && time.isNotEmpty && card.isNotEmpty) {
+    if (amt != null &&
+        amt > 0 &&
+        rec.isNotEmpty &&
+        time.isNotEmpty &&
+        card.isNotEmpty) {
       full++;
     }
     final n = int.tryParse(rec.replaceAll(RegExp(r'\D'), ''));
@@ -14076,7 +14165,8 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
   }
   for (final r in list) {
     final seq = (seqPerPage[r.page] = (seqPerPage[r.page] ?? 0) + 1);
-    final e = byPlace['${r.page}:${r.gridRow}:${r.gridCol}'] ??
+    final e =
+        byPlace['${r.page}:${r.gridRow}:${r.gridCol}'] ??
         byPageSeq['${r.page}:$seq'];
     final diffs = <String>[];
     // نفس سجل A2R ما يتوزعش على إيصالين: لو المكان/التسلسل وصّل
@@ -14091,7 +14181,8 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
       final card = '${e['card'] ?? ''}';
       if (card.isNotEmpty && card != r.card) diffs.add('رقم الكارت');
       final amt = (e['amt'] as num?)?.toDouble();
-      if (amt != null && (r.amount == null || (amt - r.amount!).abs() > 0.005)) {
+      if (amt != null &&
+          (r.amount == null || (amt - r.amount!).abs() > 0.005)) {
         diffs.add('المبلغ');
       }
       final no = '${e['no'] ?? ''}';
@@ -14120,7 +14211,8 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
         if (conflict) {
           r.review = true;
           r.notes.add(
-              'بصمة A2R متكررة لكن الكارت/المبلغ/رقم الإيصال مختلف — محتاج مراجعة، مش مكرر بالظبط');
+            'بصمة A2R متكررة لكن الكارت/المبلغ/رقم الإيصال مختلف — محتاج مراجعة، مش مكرر بالظبط',
+          );
         } else {
           r.dupExact = true;
           r.notes.add('نفس بصمة إيصال تاني في الملف — مكرر بالظبط');
@@ -14135,7 +14227,8 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
     if (diffs.isNotEmpty) {
       r.review = true;
       r.notes.add(
-          'اختلاف مع قراية A2R الأولية في ${diffs.join(' و')} — راجع من الصورة');
+        'اختلاف مع قراية A2R الأولية في ${diffs.join(' و')} — راجع من الصورة',
+      );
     }
   }
   // عدد إيصالات الصفحة مختلف: أول إيصال في الصفحة يتعلم للمراجعة.
@@ -14145,7 +14238,8 @@ void pcCompareEmbedded(List<PcReceipt> list, List<Map<String, dynamic>> meta) {
       if (r.page != page) continue;
       r.review = true;
       r.notes.add(
-          'عدد إيصالات الصفحة مختلف عن قراية A2R الأولية (${metaPerPage[page]} قصاد ${listPerPage[page] ?? 0}) — راجع من الصورة');
+        'عدد إيصالات الصفحة مختلف عن قراية A2R الأولية (${metaPerPage[page]} قصاد ${listPerPage[page] ?? 0}) — راجع من الصورة',
+      );
       break;
     }
   }
@@ -14577,9 +14671,19 @@ Future<void> pcOpenExcelForCard(
   String unit = '',
   String device = '',
 }) async {
-  final existing = pcFindExistingExcel(srcName, newName: newName, sourcePath: srcPath);
+  final existing = pcFindExistingExcel(
+    srcName,
+    newName: newName,
+    sourcePath: srcPath,
+  );
   if (existing != null) {
-    await _pcOpenXlsx(context, existing, srcPath: srcPath, unit: unit, device: device);
+    await _pcOpenXlsx(
+      context,
+      existing,
+      srcPath: srcPath,
+      unit: unit,
+      device: device,
+    );
     return;
   }
   if (cardsBgRunningG) {
@@ -15340,7 +15444,6 @@ Future<void> csRecordCheck(
   }
 }
 
-
 // ───────── تعديل إكسل الكروت بره التطبيق وتحديث قاعدة الكروت ─────────
 // الإكسل بيفتح بصلاحية كتابة (ACTION_EDIT + grant write في الكود الأصلي)
 // فالتعديل بيتحفظ على الملف الأصلي نفسه. هنا بنراقب وقت تعديل الملف بعد
@@ -15423,9 +15526,7 @@ Future<void> pcSyncEditedExcelToStats(
       final bytes = await File(srcPath).readAsBytes();
       final hash = await Isolate.run(() => csSha256Hex(bytes));
       final old = existing.where((e) => e.sourceHash == hash).toList();
-      final u = unit.isNotEmpty
-          ? unit
-          : (old.isNotEmpty ? old.first.unit : '');
+      final u = unit.isNotEmpty ? unit : (old.isNotEmpty ? old.first.unit : '');
       final d = device.isNotEmpty
           ? device
           : (old.isNotEmpty ? old.first.device : '');
@@ -15473,8 +15574,7 @@ Future<void> pcSyncEditedExcelToStats(
                   e.amount)
             () {
               changed = true;
-              final r =
-                  byKey['${e.card}|${e.receipt}|${e.date}|${e.time}']!;
+              final r = byKey['${e.card}|${e.receipt}|${e.date}|${e.time}']!;
               return CardStatEntry(
                 date: e.date,
                 unit: e.unit,
@@ -15652,7 +15752,13 @@ Map<String, List<List<PcCell>>> csStatsSheets(
     ],
     [
       const PcCell('إجمالي المبالغ'),
-      PcCell(groups.fold<double>(0, (a, g) => a + g.total), money: true, formula: groups.isEmpty ? null : 'SUM(\'إحصائية الكروت المكررة\'!H2:H${groups.length + 1})'),
+      PcCell(
+        groups.fold<double>(0, (a, g) => a + g.total),
+        money: true,
+        formula: groups.isEmpty
+            ? null
+            : 'SUM(\'إحصائية الكروت المكررة\'!H2:H${groups.length + 1})',
+      ),
     ],
     [
       const PcCell('ملحوظة'),
@@ -15736,7 +15842,8 @@ class _CardStatsPageState extends State<CardStatsPage> {
   bool loaded = false;
   bool corrupt = false;
   bool hasNewBgData = false;
-  bool filtersOpen = false; // الفلاتر مقفولة افتراضيًا عشان ما تزحمش الشكل (طلب أحمد)
+  bool filtersOpen =
+      false; // الفلاتر مقفولة افتراضيًا عشان ما تزحمش الشكل (طلب أحمد)
   final queryCtl = TextEditingController();
   String unitSel = '';
   String deviceSel = '';
@@ -23101,7 +23208,9 @@ OutputReviewSlice voteOutputReviewReads({
         .toSet()
         .toList();
     if (seenAmts.length >= 2) {
-      notes.add('صفحة $pageNo جزء $sliceNo: القراءات اختلفت (${seenAmts.join(' / ')})');
+      notes.add(
+        'صفحة $pageNo جزء $sliceNo: القراءات اختلفت (${seenAmts.join(' / ')})',
+      );
     } else {
       notes.add('صفحة $pageNo جزء $sliceNo: ما اتقرتش ماكينة ومبلغ واضحين');
     }
@@ -23112,7 +23221,9 @@ OutputReviewSlice voteOutputReviewReads({
       amount: 0.0,
       passesAgreed: 0,
       totalPasses: total,
-      dpiUsed: reads.isEmpty ? 220 : reads.map((r) => r.dpiUsed).reduce(math.max),
+      dpiUsed: reads.isEmpty
+          ? 220
+          : reads.map((r) => r.dpiUsed).reduce(math.max),
       rotationDeg: reads.isEmpty ? 0 : reads.last.rotationDeg,
       unreadable: true,
       notes: notes,
@@ -23130,12 +23241,15 @@ OutputReviewSlice voteOutputReviewReads({
     ..sort((a, b) => b.value.compareTo(a.value));
   final winOrder = topOrders.first.key;
   final winOrderCnt = topOrders.first.value;
-  final orderTied =
-      topOrders.length > 1 && topOrders[1].value == winOrderCnt;
+  final orderTied = topOrders.length > 1 && topOrders[1].value == winOrderCnt;
   if (orderTied) {
     final conflictList = topOrders.map((e) => e.key).toList()..sort();
-    final valsTxt = valid.map((r) => 'ماكينة ${r.orderNum}: ${r.amount.toStringAsFixed(2)}').join(' • ');
-    notes.add('صفحة $pageNo جزء $sliceNo: القراءات اختلفت على الماكينة ($valsTxt)');
+    final valsTxt = valid
+        .map((r) => 'ماكينة ${r.orderNum}: ${r.amount.toStringAsFixed(2)}')
+        .join(' • ');
+    notes.add(
+      'صفحة $pageNo جزء $sliceNo: القراءات اختلفت على الماكينة ($valsTxt)',
+    );
     return OutputReviewSlice(
       pageNo: pageNo,
       sliceNo: sliceNo,
@@ -23166,7 +23280,9 @@ OutputReviewSlice voteOutputReviewReads({
   final amtTied = topAmts.length > 1 && topAmts[1].value == winAmtCnt;
   if (amtTied) {
     final conflictOrders = orderCounts.keys.toList()..sort();
-    final aTxt = topAmts.map((e) => (e.key / 100.0).toStringAsFixed(2)).join(' و ');
+    final aTxt = topAmts
+        .map((e) => (e.key / 100.0).toStringAsFixed(2))
+        .join(' و ');
     notes.add('صفحة $pageNo جزء $sliceNo: القراءات اختلفت على المبلغ ($aTxt)');
     return OutputReviewSlice(
       pageNo: pageNo,
@@ -23189,10 +23305,14 @@ OutputReviewSlice voteOutputReviewReads({
       .where((r) => (round2(r.amount) * 100).round() == winCents)
       .toList();
   if (topOrders.length > 1) {
-    notes.add('صفحة $pageNo جزء $sliceNo: خلاف في الماكينة حُسم بالأغلبية ($winAmtCnt/$total)');
+    notes.add(
+      'صفحة $pageNo جزء $sliceNo: خلاف في الماكينة حُسم بالأغلبية ($winAmtCnt/$total)',
+    );
   }
   if (topAmts.length > 1) {
-    notes.add('صفحة $pageNo جزء $sliceNo: خلاف في المبلغ حُسم بالأغلبية (${winAmt.toStringAsFixed(2)}، $winAmtCnt/$total)');
+    notes.add(
+      'صفحة $pageNo جزء $sliceNo: خلاف في المبلغ حُسم بالأغلبية (${winAmt.toStringAsFixed(2)}، $winAmtCnt/$total)',
+    );
   } else if (agreed.length == 1 && total >= 2) {
     notes.add('صفحة $pageNo جزء $sliceNo: اتقرت مرة واحدة بس');
   }
@@ -23297,7 +23417,9 @@ List<OutputReviewRow> compareOutputReviewPdfBatches({
     for (final e in byBatch.entries) {
       if (e.value.length > 1) {
         hasDupBatch = true;
-        notes.add('باتش مكرر رقم ${e.key} جوه ملف الـ PDF (${e.value.map((x) => 'ص${x.pageNo}').join(' و ')})');
+        notes.add(
+          'باتش مكرر رقم ${e.key} جوه ملف الـ PDF (${e.value.map((x) => 'ص${x.pageNo}').join(' و ')})',
+        );
         for (final sl in e.value) {
           if (!prob.contains(sl)) prob.add(sl);
         }
@@ -23308,7 +23430,9 @@ List<OutputReviewRow> compareOutputReviewPdfBatches({
       for (final sl in rl) {
         if (sl.date != null && sl.date!.isNotEmpty && sl.date != expectedDate) {
           hasWrongDate = true;
-          notes.add('تاريخ مختلف في ص${sl.pageNo}: اتقرا ${sl.date} بدل $expectedDate');
+          notes.add(
+            'تاريخ مختلف في ص${sl.pageNo}: اتقرا ${sl.date} بدل $expectedDate',
+          );
           if (!prob.contains(sl)) prob.add(sl);
         }
       }
@@ -23317,17 +23441,24 @@ List<OutputReviewRow> compareOutputReviewPdfBatches({
     for (final nt in notes) {
       if (!dedup.contains(nt)) dedup.add(nt);
     }
-    rows.add(OutputReviewRow(
-      orderNum: n,
-      reviewAmount: rl.isEmpty ? null : round2(rl.fold(0.0, (a, b) => a + b.amount)),
-      notes: dedup,
-      pages: <int>{for (final sl in rl) sl.pageNo}.toList()..sort(),
-      batchNos: <String>{for (final sl in rl) if (sl.batchNo != null && sl.batchNo!.isNotEmpty) sl.batchNo!}.toList()..sort(),
-      hasDuplicateBatch: hasDupBatch,
-      hasWrongDate: hasWrongDate,
-      hasBatchMismatch: rl.isEmpty && prob.isNotEmpty,
-      problemSlices: prob,
-    ));
+    rows.add(
+      OutputReviewRow(
+        orderNum: n,
+        reviewAmount: rl.isEmpty
+            ? null
+            : round2(rl.fold(0.0, (a, b) => a + b.amount)),
+        notes: dedup,
+        pages: <int>{for (final sl in rl) sl.pageNo}.toList()..sort(),
+        batchNos: <String>{
+          for (final sl in rl)
+            if (sl.batchNo != null && sl.batchNo!.isNotEmpty) sl.batchNo!,
+        }.toList()..sort(),
+        hasDuplicateBatch: hasDupBatch,
+        hasWrongDate: hasWrongDate,
+        hasBatchMismatch: rl.isEmpty && prob.isNotEmpty,
+        problemSlices: prob,
+      ),
+    );
   }
   return rows;
 }
@@ -23337,7 +23468,12 @@ class OutputReviewUnitRow {
   final double excelAmount;
   final double pdfAmount;
   final OutputReviewStatus status;
-  const OutputReviewUnitRow(this.excelRow, this.excelAmount, this.pdfAmount, this.status);
+  const OutputReviewUnitRow(
+    this.excelRow,
+    this.excelAmount,
+    this.pdfAmount,
+    this.status,
+  );
   double get diff => round2((excelAmount - pdfAmount).abs());
 }
 
@@ -23357,7 +23493,8 @@ List<OutputReviewUnitRow> compareExcelPdfUnitTotals({
         round2(pdfTotals[r] ?? 0),
         // إجمالي الوحدة مطابق للإكسل = القراءة اتأكدت ماليًا، فملاحظات القراءة
         // (اتقرت مرة / حُسمت بالأغلبية) ما تخليهاش «محتاجة نظرة».
-        ((excelTotals[r] ?? 0) - (pdfTotals[r] ?? 0)).abs() >= 0.005 || hardRows.contains(r)
+        ((excelTotals[r] ?? 0) - (pdfTotals[r] ?? 0)).abs() >= 0.005 ||
+                hardRows.contains(r)
             ? OutputReviewStatus.diff
             : OutputReviewStatus.matched,
       ),
@@ -23406,7 +23543,6 @@ Uint8List? _makeThumbBytes(String src, {int maxW = 640}) {
     return null;
   }
 }
-
 
 // ── مراجعة الإخراج: كل Isolate.run لازم يبقى من دالة top-level ببيانات بسيطة
 // (مسارات وأرقام بس). لو اتكتب جوه ميثود الـ State، الـ closure بتشيل معاها
@@ -24275,9 +24411,7 @@ bool applySysNotToday(SysTotal s) {
   if (sysDateIsTomorrow(s.date, now)) {
     s.date = '${now.day}.${now.month}';
   }
-  final tomorrowStamp = todayStamp(
-    DateTime(now.year, now.month, now.day + 1),
-  );
+  final tomorrowStamp = todayStamp(DateTime(now.year, now.month, now.day + 1));
   if (s.printed.startsWith(tomorrowStamp)) {
     s.printed = todayStamp(now) + s.printed.substring(10);
   }
@@ -26383,6 +26517,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // (الملفات نفسها على الجهاز ما بتتمسش، واختيارها يدوياً يرجّعها).
       final ts = (m['ts'] as num?)?.toInt();
       if (ts != null &&
+          !newDayKeepYesterdayG &&
           !isTodayDate(
             DateTime.fromMillisecondsSinceEpoch(ts),
             DateTime.now(),
@@ -26396,6 +26531,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (it.path.isEmpty || !File(it.path).existsSync()) continue;
         applyReceiptFix(it, loadFixes(), it.key);
         applyReceiptNotToday(it);
+        if (newDayKeepYesterdayG) it.notToday = false;
         if (it.notToday) continue; // بيانات امبارح ما تظهرش في النهارده
         its.add(it);
       }
@@ -26406,6 +26542,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       for (final s in sys) {
         applySysFix(s);
         applySysNotToday(s);
+        if (newDayKeepYesterdayG) s.notToday = false;
       }
       sys.removeWhere((s) => s.notToday);
       if (its.isEmpty && sys.isEmpty) return;
@@ -26468,7 +26605,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     transferClosingDir = loadTransferDir(false);
     _restoreClosing();
     _loadOutputReviewBadge();
-    if (autoScan) {
+    if (autoScan && !newDayKeepYesterdayG) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _resumeAuto());
     }
   }
@@ -27757,10 +27894,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   (String?, Color?) _outputReviewBadgeFor(String? pdfPath) {
-    if (pdfPath == null || _reviewedPdfFp == null || _reviewedPdfStatus == null) {
+    if (pdfPath == null ||
+        _reviewedPdfFp == null ||
+        _reviewedPdfStatus == null) {
       return (null, null);
     }
-    final xlsxPath = pdfPath.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '.xlsx');
+    final xlsxPath = pdfPath.replaceAll(
+      RegExp(r'\.pdf$', caseSensitive: false),
+      '.xlsx',
+    );
     final curFp = '${_fileFpCached(pdfPath)}|${_fileFpCached(xlsxPath)}';
     if (curFp != _reviewedPdfFp) return (null, null);
     // أحمد مش عايز علامة تعجب على الزر — الصح بس لما المراجعة مطابقة.
@@ -27780,7 +27922,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .toList();
     final body = StringBuffer()
       ..writeln('الإكسل: ${result['xlsx']}')
-      ..writeln('الـ PDF: ${result['pdf']} (${result['pages']} صفحة، ${result['batches']} باتش)')
+      ..writeln(
+        'الـ PDF: ${result['pdf']} (${result['pages']} صفحة، ${result['batches']} باتش)',
+      )
       ..writeln('⏱ ${result['elapsed']}');
     var matched = 0, diffed = 0;
     var excelTotal = 0.0, pdfTotal = 0.0;
@@ -27807,7 +27951,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (c is Map) {
             final sliceAmt = round2((pv['amount'] as num?)?.toDouble() ?? 0);
             if (c['ok'] == true) {
-              amt = round2(amt - sliceAmt + ((c['amount'] as num?)?.toDouble() ?? 0));
+              amt = round2(
+                amt - sliceAmt + ((c['amount'] as num?)?.toDouble() ?? 0),
+              );
               mHard = false;
               correctedOk = true;
             } else {
@@ -27821,10 +27967,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         // mWarn ملاحظة قراءة بس، ما بتحبسش المطابق في المراجعة
         final icon = mHard ? '🔴' : '🟢';
         machineLines.add((
-          line: '$icon ${machineLabel((m['order'] as num).toInt())}: ${amt.toStringAsFixed(2)}${m['suffix'] ?? ''}',
+          line:
+              '$icon ${machineLabel((m['order'] as num).toInt())}: ${amt.toStringAsFixed(2)}${m['suffix'] ?? ''}',
           notes: correctedOk
               ? const ['✓ اتعلمت صح في المعاينة']
-              : [for (final nt in (m['notes'] as List? ?? const [])) nt.toString()],
+              : [
+                  for (final nt in (m['notes'] as List? ?? const []))
+                    nt.toString(),
+                ],
         ));
       }
       excelTotal = round2(excelTotal + excelAmt);
@@ -27835,7 +27985,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final status = (diff >= 0.005 || unitHard)
           ? OutputReviewStatus.diff
           : OutputReviewStatus.matched;
-      copyRows.add('$unit\t${excelAmt.toStringAsFixed(2)}\t${pdfAmt.toStringAsFixed(2)}\t${diff.toStringAsFixed(2)}');
+      copyRows.add(
+        '$unit\t${excelAmt.toStringAsFixed(2)}\t${pdfAmt.toStringAsFixed(2)}\t${diff.toStringAsFixed(2)}',
+      );
       pdfByRow[row] = pdfAmt;
       if (status == OutputReviewStatus.matched) matched++;
       if (status == OutputReviewStatus.diff) diffed++;
@@ -27850,10 +28002,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
         }
       }
-      final icon = status == OutputReviewStatus.diff ? '🔴' : (status == OutputReviewStatus.warn ? '🟡' : '🟢');
-      body.writeln(diff < 0.005
-          ? '$icon إجمالي $unit: الإكسل ${excelAmt.toStringAsFixed(2)} / الـ PDF ${pdfAmt.toStringAsFixed(2)} مطابق'
-          : '$icon إجمالي $unit: الإكسل ${excelAmt.toStringAsFixed(2)} / الـ PDF ${pdfAmt.toStringAsFixed(2)} (الفرق ${diff.toStringAsFixed(2)})');
+      final icon = status == OutputReviewStatus.diff
+          ? '🔴'
+          : (status == OutputReviewStatus.warn ? '🟡' : '🟢');
+      body.writeln(
+        diff < 0.005
+            ? '$icon إجمالي $unit: الإكسل ${excelAmt.toStringAsFixed(2)} / الـ PDF ${pdfAmt.toStringAsFixed(2)} مطابق'
+            : '$icon إجمالي $unit: الإكسل ${excelAmt.toStringAsFixed(2)} / الـ PDF ${pdfAmt.toStringAsFixed(2)} (الفرق ${diff.toStringAsFixed(2)})',
+      );
     }
     final orphans = (result['orphans'] as List? ?? const []);
     if (orphans.isNotEmpty) {
@@ -27868,11 +28024,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : OutputReviewStatus.matched;
     body.writeln();
     body.writeln('🟢 $matched وحدة مطابقة • 🔴 $diffed فيها فرق');
-    body.writeln(totalDiff < 0.005
-        ? 'الإجمالي الكلي: الإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)} مطابق'
-        : '🔴 الإجمالي الكلي: الإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)} (الفرق ${totalDiff.toStringAsFixed(2)})');
-    body.write('المقارنة بين الإكسل والـ PDF بس، بالمبالغ فقط — ما غيّرتش حاجة في الملفات.');
-    copyRows.add('الإجمالي\t${excelTotal.toStringAsFixed(2)}\t${pdfTotal.toStringAsFixed(2)}\t${totalDiff.toStringAsFixed(2)}');
+    body.writeln(
+      totalDiff < 0.005
+          ? 'الإجمالي الكلي: الإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)} مطابق'
+          : '🔴 الإجمالي الكلي: الإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)} (الفرق ${totalDiff.toStringAsFixed(2)})',
+    );
+    body.write(
+      'المقارنة بين الإكسل والـ PDF بس، بالمبالغ فقط — ما غيّرتش حاجة في الملفات.',
+    );
+    copyRows.add(
+      'الإجمالي\t${excelTotal.toStringAsFixed(2)}\t${pdfTotal.toStringAsFixed(2)}\t${totalDiff.toStringAsFixed(2)}',
+    );
     result['copyText'] = copyRows.join('\n');
     // عمود الإكسل: مبالغ الوحدات فقط بترتيب صفوف الإكسل (2..11)،
     // من غير عناوين ولا إجمالي، والوحدة اللي مفيهاش مبلغ بصفر —
@@ -27887,11 +28049,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     result['pdfTotal'] = pdfTotal;
     result['title'] = overall == OutputReviewStatus.diff
         ? '🔴 فروق في مراجعة الإخراج'
-        : (overall == OutputReviewStatus.warn ? '🟡 مطابق ماليًا — محتاج نظرة' : '🟢 المراجعة تمام ومطابقة');
+        : (overall == OutputReviewStatus.warn
+              ? '🟡 مطابق ماليًا — محتاج نظرة'
+              : '🟢 المراجعة تمام ومطابقة');
   }
 
   // معاينة صفحة المشكلة: خانة مبلغ قابلة للكتابة + صح / غلط.
-  Future<Map<String, dynamic>?> _showProblemPreview(Map<String, dynamic> pv) async {
+  Future<Map<String, dynamic>?> _showProblemPreview(
+    Map<String, dynamic> pv,
+  ) async {
     final path = pv['path']?.toString() ?? '';
     final controller = TextEditingController(
       text: ((pv['amount'] as num?)?.toDouble() ?? 0).toStringAsFixed(2),
@@ -27899,7 +28065,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('صفحة ${pv['page']}${(pv['slice'] as num? ?? 1) > 1 ? ' • جزء ${pv['slice']}' : ''}${pv['order'] != null ? ' • ${machineLabel((pv['order'] as num).toInt())}' : ''}'),
+        title: Text(
+          'صفحة ${pv['page']}${(pv['slice'] as num? ?? 1) > 1 ? ' • جزء ${pv['slice']}' : ''}${pv['order'] != null ? ' • ${machineLabel((pv['order'] as num).toInt())}' : ''}',
+        ),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -27916,7 +28084,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 const SizedBox(height: 12),
                 TextField(
                   controller: controller,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: const InputDecoration(
                     labelText: 'المبلغ',
                     border: OutlineInputBorder(),
@@ -28010,7 +28180,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             await _showLastOutputReview();
                           },
                           icon: const Icon(Icons.image_search, size: 16),
-                          label: Text('معاينة ص${pv['page']}${(pv['slice'] as num? ?? 1) > 1 ? '-${pv['slice']}' : ''}${switch ((last['corrections'] as Map?)?[pv['key'].toString()]) { Map c when c['ok'] == true => ' ✓ صح', Map _ => ' ✗ غلط', _ => '' }}'),
+                          label: Text(
+                            'معاينة ص${pv['page']}${(pv['slice'] as num? ?? 1) > 1 ? '-${pv['slice']}' : ''}${switch ((last['corrections'] as Map?)?[pv['key'].toString()]) {
+                              Map c when c['ok'] == true => ' ✓ صح',
+                              Map _ => ' ✗ غلط',
+                              _ => '',
+                            }}',
+                          ),
                         ),
                     ],
                   ),
@@ -28028,7 +28204,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               );
               if (ctx.mounted) {
                 ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('اتنسخت المبالغ — الصقها في إكسل')),
+                  const SnackBar(
+                    content: Text('اتنسخت المبالغ — الصقها في إكسل'),
+                  ),
                 );
               }
             },
@@ -28043,7 +28221,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               );
               if (ctx.mounted) {
                 ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('اتنسخ عمود الإكسل — الصقه في الإكسل')),
+                  const SnackBar(
+                    content: Text('اتنسخ عمود الإكسل — الصقه في الإكسل'),
+                  ),
                 );
               }
             },
@@ -28100,10 +28280,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     if (reportDate != null) pair('$outputDir/الاسكندريه $reportDate');
     if (pdfPath == null && generatedPdfPath != null) {
-      pair(generatedPdfPath!.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), ''));
+      pair(
+        generatedPdfPath!.replaceAll(
+          RegExp(r'\.pdf$', caseSensitive: false),
+          '',
+        ),
+      );
     }
     if (pdfPath == null && standardXlsxPath != null) {
-      pair(standardXlsxPath!.replaceAll(RegExp(r'\.xlsx$', caseSensitive: false), ''));
+      pair(
+        standardXlsxPath!.replaceAll(
+          RegExp(r'\.xlsx$', caseSensitive: false),
+          '',
+        ),
+      );
     }
     if (pdfPath == null) {
       // أحدث زوج إكسل+PDF بنفس الاسم في فولدر الإخراج (بعد الخروج والرجوع مثلًا).
@@ -28112,29 +28302,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         for (final f in Directory(outputDir).listSync().whereType<File>()) {
           final n = baseName(f.path);
           if (!n.startsWith('الاسكندريه ') ||
-              !(n.toLowerCase().endsWith('.pdf') || n.toLowerCase().endsWith('.xlsx'))) {
+              !(n.toLowerCase().endsWith('.pdf') ||
+                  n.toLowerCase().endsWith('.xlsx'))) {
             continue;
           }
-          final stem = f.path.substring(0, f.path.length - (n.toLowerCase().endsWith('.pdf') ? 4 : 5));
-          if (File('$stem.pdf').existsSync() && File('$stem.xlsx').existsSync()) {
+          final stem = f.path.substring(
+            0,
+            f.path.length - (n.toLowerCase().endsWith('.pdf') ? 4 : 5),
+          );
+          if (File('$stem.pdf').existsSync() &&
+              File('$stem.xlsx').existsSync()) {
             final mt = f.lastModifiedSync();
-            if (stems[stem] == null || mt.isAfter(stems[stem]!)) stems[stem] = mt;
+            if (stems[stem] == null || mt.isAfter(stems[stem]!))
+              stems[stem] = mt;
           }
         }
         if (stems.isNotEmpty) {
-          final stem = stems.entries.reduce((a, b) => a.value.isAfter(b.value) ? a : b).key;
+          final stem = stems.entries
+              .reduce((a, b) => a.value.isAfter(b.value) ? a : b)
+              .key;
           pair(stem);
           reportDate ??= baseName(stem).replaceFirst('الاسكندريه ', '').trim();
         }
       } catch (_) {}
     }
     if (pdfPath == null || xlsxPath == null) {
-      setState(() => status = '⚠️ لازم ملف الإكسل وملف PDF بتوع نفس اليوم يكونوا موجودين لمراجعة الإخراج. شغّل «فحص التقفيل» الأول.');
+      setState(
+        () => status = '⚠️ لازم ملف الإكسل وملف PDF بتوع نفس اليوم يكونوا موجودين لمراجعة الإخراج. شغّل «فحص التقفيل» الأول.',
+      );
       return;
     }
     final excelTotals = readExcelUnitTotals(File(xlsxPath!));
     if (excelTotals == null) {
-      setState(() => status = '⚠️ مش قادر أقرأ مبالغ الوحدات من ملف الإكسل ${baseName(xlsxPath!)}.');
+      setState(
+        () => status =
+            '⚠️ مش قادر أقرأ مبالغ الوحدات من ملف الإكسل ${baseName(xlsxPath!)}.',
+      );
       return;
     }
 
@@ -28143,24 +28346,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       busy = true;
       stopReq = false;
       progress = 0;
-      status = 'جاري مراجعة الإكسل مقابل PDF الإيصالات: ${baseName(pdfPath!)}...';
+      status =
+          'جاري مراجعة الإكسل مقابل PDF الإيصالات: ${baseName(pdfPath!)}...';
     });
-    final sessionDir = Directory('$tmpDir/output_review_${DateTime.now().microsecondsSinceEpoch}')..createSync(recursive: true);
+    final sessionDir = Directory(
+      '$tmpDir/output_review_${DateTime.now().microsecondsSinceEpoch}',
+    )..createSync(recursive: true);
     final rec = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final pdfBytes = await File(pdfPath!).readAsBytes();
-      final pairFp = '${computePdfBytesFingerprint(pdfBytes)}|${_fileFpCached(xlsxPath!)}';
+      final pairFp =
+          '${computePdfBytesFingerprint(pdfBytes)}|${_fileFpCached(xlsxPath!)}';
       final wasRecheck = force && _lastOutputReview != null;
       final recheckCount = wasRecheck
           ? (((_lastOutputReview!['recheckCount'] as num?)?.toInt() ?? 0) + 1)
           : 0;
 
-      Future<String?> renderOnePage(int pageIdx, double wantedDpi, String tag) async {
+      Future<String?> renderOnePage(
+        int pageIdx,
+        double wantedDpi,
+        String tag,
+      ) async {
         for (var attempt = 0; attempt < 2; attempt++) {
           try {
             var dpi = await _safeDpi(pdfBytes, pageIdx, wantedDpi);
             if (attempt == 1 && dpi > 110) dpi = dpi * 0.65;
-            await for (final page in Printing.raster(pdfBytes, pages: [pageIdx], dpi: dpi)) {
+            await for (final page in Printing.raster(
+              pdfBytes,
+              pages: [pageIdx],
+              dpi: dpi,
+            )) {
               final out = File('${sessionDir.path}/p${pageIdx + 1}_$tag.png');
               await out.writeAsBytes(await page.toPng(), flush: true);
               return out.path;
@@ -28168,15 +28383,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             return null;
           } catch (e) {
             if (_pageEnd(e)) return null;
-            if (attempt == 1) _dbg('OUTPUT_REVIEW_RENDER_FAIL p=${pageIdx + 1} $e');
+            if (attempt == 1)
+              _dbg('OUTPUT_REVIEW_RENDER_FAIL p=${pageIdx + 1} $e');
           }
         }
         return null;
       }
 
-      int? orderOf(Analysis a) => a.tid != null ? terminals[a.tid]?.orderNum : null;
+      int? orderOf(Analysis a) =>
+          a.tid != null ? terminals[a.tid]?.orderNum : null;
 
-      Future<OutputReviewCandidate> runOcrPass(String imgPath, String passName, int rot, int dpi) async {
+      Future<OutputReviewCandidate> runOcrPass(
+        String imgPath,
+        String passName,
+        int rot,
+        int dpi,
+      ) async {
         final lines = toLines(await _ocr(rec, imgPath));
         final a = analyzeLines(lines);
         return OutputReviewCandidate(
@@ -28202,105 +28424,174 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final reads = <OutputReviewCandidate>[];
         final c1 = await runOcrPass(slicePath, 'raw220', 0, 220);
         reads.add(c1);
-        if (stopReq) return voteOutputReviewReads(pageNo: pageNo, sliceNo: sliceNo, reads: reads);
+        if (stopReq)
+          return voteOutputReviewReads(
+            pageNo: pageNo,
+            sliceNo: sliceNo,
+            reads: reads,
+          );
         final enhPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_enh.jpg';
         await enhanceImageAsync(slicePath, enhPath);
         final c2 = await runOcrPass(enhPath, 'enh220', 0, 220);
         reads.add(c2);
         // الاتفاق على الماكينة والمبلغ بس — مفيش عدد معاملات في المراجعة.
-        final agrees = c1.isValid && c2.isValid && c1.orderNum == c2.orderNum && (c1.amount - c2.amount).abs() < 0.005;
+        final agrees =
+            c1.isValid &&
+            c2.isValid &&
+            c1.orderNum == c2.orderNum &&
+            (c1.amount - c2.amount).abs() < 0.005;
         if (!agrees) {
           final hcPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_hc.jpg';
           await _orHighContrastAsync(slicePath, hcPath);
           reads.add(await runOcrPass(hcPath, 'hc220', 0, 220));
         }
-        final preVote = voteOutputReviewReads(pageNo: pageNo, sliceNo: sliceNo, reads: reads);
+        final preVote = voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+        );
         if (!stopReq && preVote.unreadable) {
           final hiPage = await renderOnePage(pageIdx, 300, '300');
           if (hiPage != null) {
             var hiSlicePath = hiPage;
             if (cropFrac != null) {
-              final hiSlice = '${sessionDir.path}/p${pageNo}_s${sliceNo}_300.png';
-              if (await _orCropFractionAsync(hiPage, hiSlice, cropFrac.x0, cropFrac.x1, totalW)) {
+              final hiSlice =
+                  '${sessionDir.path}/p${pageNo}_s${sliceNo}_300.png';
+              if (await _orCropFractionAsync(
+                hiPage,
+                hiSlice,
+                cropFrac.x0,
+                cropFrac.x1,
+                totalW,
+              )) {
                 hiSlicePath = hiSlice;
               }
             }
             reads.add(await runOcrPass(hiSlicePath, 'raw300', 0, 300));
           }
         }
-        var postVote = voteOutputReviewReads(pageNo: pageNo, sliceNo: sliceNo, reads: reads);
+        var postVote = voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+        );
         if (postVote.unreadable && reads.every((r) => !r.isValid)) {
           for (final deg in const [90, 180, 270]) {
             if (stopReq) break;
-            final rotPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_r$deg.png';
+            final rotPath =
+                '${sessionDir.path}/p${pageNo}_s${sliceNo}_r$deg.png';
             await _orRotateAsync(slicePath, rotPath, deg);
             final cr = await runOcrPass(rotPath, 'rot$deg', deg, 220);
             if (cr.isValid) {
               reads.add(cr);
-              final enhRot = '${sessionDir.path}/p${pageNo}_s${sliceNo}_r${deg}_enh.jpg';
+              final enhRot =
+                  '${sessionDir.path}/p${pageNo}_s${sliceNo}_r${deg}_enh.jpg';
               await enhanceImageAsync(rotPath, enhRot);
               reads.add(await runOcrPass(enhRot, 'rot${deg}enh', deg, 220));
               break;
             }
           }
         }
-        final voted = voteOutputReviewReads(pageNo: pageNo, sliceNo: sliceNo, reads: reads);
+        final voted = voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+        );
         if (voted.notes.isEmpty && !voted.unreadable) return voted;
         final thumb = await _orThumbAsync(slicePath);
-        return voteOutputReviewReads(pageNo: pageNo, sliceNo: sliceNo, reads: reads, previewBytes: thumb);
+        return voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+          previewBytes: thumb,
+        );
       }
 
       final reviewSlices = <OutputReviewSlice>[];
       var rawPageCount = 0;
       for (var i = 0; i < 400; i++) {
         if (stopReq) break;
-        if (mounted) setState(() => status = 'مراجعة الإكسل مقابل الـ PDF: صفحة ${i + 1}...');
+        if (mounted)
+          setState(
+            () => status = 'مراجعة الإكسل مقابل الـ PDF: صفحة ${i + 1}...',
+          );
         final rendered = await renderOnePage(i, 220, '220');
         if (rendered == null) break;
         rawPageCount++;
         try {
-          final splitInfo = await _orSplitPageAsync(rendered, sessionDir.path, i + 1);
+          final splitInfo = await _orSplitPageAsync(
+            rendered,
+            sessionDir.path,
+            i + 1,
+          );
           if (splitInfo.slices.length >= 2) {
             final sliceResults = <OutputReviewSlice>[];
             for (var si = 0; si < splitInfo.slices.length; si++) {
               if (stopReq) break;
-              sliceResults.add(await readSlice(
-                pageIdx: i, pageNo: i + 1, sliceNo: si + 1,
-                slicePath: splitInfo.slices[si],
-                cropFrac: si < splitInfo.bounds.length ? splitInfo.bounds[si] : null,
-                totalW: splitInfo.w,
-              ));
+              sliceResults.add(
+                await readSlice(
+                  pageIdx: i,
+                  pageNo: i + 1,
+                  sliceNo: si + 1,
+                  slicePath: splitInfo.slices[si],
+                  cropFrac: si < splitInfo.bounds.length
+                      ? splitInfo.bounds[si]
+                      : null,
+                  totalW: splitInfo.w,
+                ),
+              );
             }
             if (sliceResults.where((x) => x.isValid).length >= 2) {
               reviewSlices.addAll(sliceResults);
             } else {
-              reviewSlices.add(await readSlice(
-                pageIdx: i, pageNo: i + 1, sliceNo: 1, slicePath: rendered,
-                cropFrac: null, totalW: splitInfo.w,
-              ));
+              reviewSlices.add(
+                await readSlice(
+                  pageIdx: i,
+                  pageNo: i + 1,
+                  sliceNo: 1,
+                  slicePath: rendered,
+                  cropFrac: null,
+                  totalW: splitInfo.w,
+                ),
+              );
             }
           } else {
-            reviewSlices.add(await readSlice(
-              pageIdx: i, pageNo: i + 1, sliceNo: 1, slicePath: rendered,
-              cropFrac: null, totalW: math.max(1, splitInfo.w),
-            ));
+            reviewSlices.add(
+              await readSlice(
+                pageIdx: i,
+                pageNo: i + 1,
+                sliceNo: 1,
+                slicePath: rendered,
+                cropFrac: null,
+                totalW: math.max(1, splitInfo.w),
+              ),
+            );
           }
         } catch (e) {
-          reviewSlices.add(OutputReviewSlice(
-            pageNo: i + 1, sliceNo: 1, unreadable: true,
-            notes: ['صفحة ${i + 1}: تعذرت قراءتها ($e)'],
-            previewBytes: await _orThumbAsync(rendered),
-          ));
+          reviewSlices.add(
+            OutputReviewSlice(
+              pageNo: i + 1,
+              sliceNo: 1,
+              unreadable: true,
+              notes: ['صفحة ${i + 1}: تعذرت قراءتها ($e)'],
+              previewBytes: await _orThumbAsync(rendered),
+            ),
+          );
           _dbg('OUTPUT_REVIEW_PAGE_FAIL page=${i + 1} $e');
         }
       }
       if (stopReq) {
-        if (mounted) setState(() => status = 'وقفت المراجعة. آخر نتيجة محفوظة زي ما هي.');
+        if (mounted)
+          setState(() => status = 'وقفت المراجعة. آخر نتيجة محفوظة زي ما هي.');
         return;
       }
-      if (rawPageCount == 0) throw StateError('مش قادر أفتح صفحات ملف الخروج ${baseName(pdfPath!)}');
+      if (rawPageCount == 0)
+        throw StateError('مش قادر أفتح صفحات ملف الخروج ${baseName(pdfPath!)}');
 
-      final rows = compareOutputReviewPdfBatches(reviewSlices: reviewSlices, expectedDate: reportDate);
+      final rows = compareOutputReviewPdfBatches(
+        reviewSlices: reviewSlices,
+        expectedDate: reportDate,
+      );
       final unreadableSlices = reviewSlices.where((x) => x.unreadable).toList();
 
       // إجمالي كل وحدة من باتشاتها جوه الـ PDF.
@@ -28317,20 +28608,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
         machinesByRow.putIfAbsent(info.excelRow, () => []).add(r);
         if (r.reviewAmount != null) {
-          pdfUnitTotals[info.excelRow] = round2((pdfUnitTotals[info.excelRow] ?? 0) + r.reviewAmount!);
+          pdfUnitTotals[info.excelRow] = round2(
+            (pdfUnitTotals[info.excelRow] ?? 0) + r.reviewAmount!,
+          );
         }
         if (r.isHardDiff) hardRows.add(info.excelRow);
         if (r.isWarn) warnRows.add(info.excelRow);
       }
-      if (unreadableSlices.any((x) => x.orderNum == null && x.conflictOrderNums.isEmpty)) {
+      if (unreadableSlices.any(
+        (x) => x.orderNum == null && x.conflictOrderNums.isEmpty,
+      )) {
         hardRows.add(-999);
       }
-      final unitRows = compareExcelPdfUnitTotals(
-        excelTotals: excelTotals,
-        pdfTotals: pdfUnitTotals,
-        hardRows: hardRows,
-        warnRows: warnRows,
-      ).where((u) => u.excelAmount > 0 || u.pdfAmount > 0 || hardRows.contains(u.excelRow) || warnRows.contains(u.excelRow)).toList();
+      final unitRows =
+          compareExcelPdfUnitTotals(
+                excelTotals: excelTotals,
+                pdfTotals: pdfUnitTotals,
+                hardRows: hardRows,
+                warnRows: warnRows,
+              )
+              .where(
+                (u) =>
+                    u.excelAmount > 0 ||
+                    u.pdfAmount > 0 ||
+                    hardRows.contains(u.excelRow) ||
+                    warnRows.contains(u.excelRow),
+              )
+              .toList();
 
       // حفظ صور صفحات المشاكل عشان المعاينة والتصحيح يفضلوا بعد الخروج والرجوع.
       final previewDir = Directory('$baseDir/output_review_previews')
@@ -28366,7 +28670,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         'elapsed': fmtElapsed(sw.elapsed),
         'corrections': <String, dynamic>{},
         'orphans': [
-          for (final x in unreadableSlices.where((x) => x.orderNum == null && x.conflictOrderNums.isEmpty))
+          for (final x in unreadableSlices.where(
+            (x) => x.orderNum == null && x.conflictOrderNums.isEmpty,
+          ))
             x.notes.join(' | '),
         ],
         'units': [
@@ -28377,16 +28683,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               'hard': hardRows.contains(u.excelRow),
               'warn': warnRows.contains(u.excelRow),
               'machines': [
-                for (final r in machinesByRow[u.excelRow] ?? const <OutputReviewRow>[])
+                for (final r
+                    in machinesByRow[u.excelRow] ?? const <OutputReviewRow>[])
                   {
                     'order': r.orderNum,
                     'amount': r.reviewAmount ?? 0,
                     'hard': r.isHardDiff,
                     'warn': r.isWarn,
-                    'suffix': '${r.batchNos.isEmpty ? '' : ' [باتش ${r.batchNos.join(',')}]'}${r.pages.isEmpty ? '' : ' [ص ${r.pages.join(',')}]'}',
+                    'suffix':
+                        '${r.batchNos.isEmpty ? '' : ' [باتش ${r.batchNos.join(',')}]'}${r.pages.isEmpty ? '' : ' [ص ${r.pages.join(',')}]'}',
                     'notes': r.notes,
                     'previews': [
-                      for (final sl in r.problemSlices.where((x) => x.previewBytes != null))
+                      for (final sl in r.problemSlices.where(
+                        (x) => x.previewBytes != null,
+                      ))
                         previewMap(sl),
                     ],
                   },
@@ -28399,25 +28709,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final excelTotal = (result['excelTotal'] as num).toDouble();
       final pdfTotal = (result['pdfTotal'] as num).toDouble();
       final totalDiff = round2((excelTotal - pdfTotal).abs());
-      final overallStatus = OutputReviewStatus.values.byName(result['status'].toString());
+      final overallStatus = OutputReviewStatus.values.byName(
+        result['status'].toString(),
+      );
       await _saveOutputReviewResult(result);
       if (mounted) {
-        setState(() => status = '$title\nالإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)}${totalDiff < 0.005 ? ' مطابق' : ' (الفرق ${totalDiff.toStringAsFixed(2)})'}');
+        setState(
+          () => status =
+              '$title\nالإكسل ${excelTotal.toStringAsFixed(2)} / الـ PDF ${pdfTotal.toStringAsFixed(2)}${totalDiff < 0.005 ? ' مطابق' : ' (الفرق ${totalDiff.toStringAsFixed(2)})'}',
+        );
       }
       logScan(
         tab: 'home',
         title: title,
-        text: '${baseName(xlsxPath!)} × ${baseName(pdfPath!)}${wasRecheck ? ' • إعادة مراجعة $recheckCount' : ''} • ⏱ ${fmtElapsed(sw.elapsed)}',
+        text:
+            '${baseName(xlsxPath!)} × ${baseName(pdfPath!)}${wasRecheck ? ' • إعادة مراجعة $recheckCount' : ''} • ⏱ ${fmtElapsed(sw.elapsed)}',
         bad: overallStatus == OutputReviewStatus.diff,
       );
       await _showLastOutputReview();
     } catch (e) {
       if (mounted) {
-        setState(() => status = '⚠️ المراجعة وقفت: ${e.toString().split('\n').first}\nآخر نتيجة محفوظة زي ما هي.');
+        setState(
+          () => status =
+              '⚠️ المراجعة وقفت: ${e.toString().split('\n').first}\nآخر نتيجة محفوظة زي ما هي.',
+        );
       }
       _dbg('OUTPUT_REVIEW_FAIL $e');
     } finally {
-      try { await rec.close(); } catch (_) {}
+      try {
+        await rec.close();
+      } catch (_) {}
       try {
         if (sessionDir.existsSync()) sessionDir.deleteSync(recursive: true);
       } catch (_) {}
@@ -29905,9 +30226,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             'معاملات الباتش $bx${grouped > 0 ? ' + مجمعة $grouped' : ''} والسيستم $cnt',
             kErr,
           )
-        : (grouped > 0
-              ? _flagChip(context, 'مجمعة $grouped', kInfo)
-              : null);
+        : (grouped > 0 ? _flagChip(context, 'مجمعة $grouped', kInfo) : null);
     final reviewMsg = _sysReviewMsg(s);
     final card = Card(
       margin: const EdgeInsets.symmetric(vertical: 3),
@@ -30257,7 +30576,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ? '\n⚠️ قراءة تانية: ${item.alt!.toStringAsFixed(2)}'
         : '';
     final txnStr = item.txn != null ? ' | المعاملات: ${item.txn}' : '';
-    final groupedStr = (item.groupedTxn ?? 0) > 0 ? ' | مجمعة: ${item.groupedTxn}' : '';
+    final groupedStr = (item.groupedTxn ?? 0) > 0
+        ? ' | مجمعة: ${item.groupedTxn}'
+        : '';
     final extra = StringBuffer();
     if (item.reprintSummary) {
       extra.write(
@@ -30393,7 +30714,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final mark = flags.isEmpty ? '✓' : '⚠️';
         final extra = flags.isEmpty ? '' : '   [${flags.join(' | ')}]';
         final txnStr = r.txn != null ? ' | معاملات: ${r.txn}' : '';
-        final groupedStr = (r.groupedTxn ?? 0) > 0 ? ' | مجمعة: ${r.groupedTxn}' : '';
+        final groupedStr = (r.groupedTxn ?? 0) > 0
+            ? ' | مجمعة: ${r.groupedTxn}'
+            : '';
         final sy = (r.ignoredDoc || r.userExcluded || r.notToday)
             ? null
             : _sysOf(r);
@@ -32700,7 +33023,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 context,
                 Icons.fact_check_outlined,
                 _l(context, 'مراجعة الإخراج', 'Review output'),
-                busy || (pdf == null && _lastOutputReview == null) ? null : () => reviewOutputFile(),
+                busy || (pdf == null && _lastOutputReview == null)
+                    ? null
+                    : () => reviewOutputFile(),
                 badge: badge.$1,
                 badgeColor: badge.$2,
               );
@@ -33561,10 +33886,9 @@ class _SysReviewPageState extends State<SysReviewPage>
   late final TextEditingController cntCtl = TextEditingController(text: cnt0);
   late final String grouped0 =
       widget.sys.groupedTxn?.toString() ??
-      ((groupedTxnByNum[
-                      widget.sys.tid != null
-                          ? terminals[widget.sys.tid]?.orderNum
-                          : null] ??
+      ((groupedTxnByNum[widget.sys.tid != null
+                      ? terminals[widget.sys.tid]?.orderNum
+                      : null] ??
                   0) >
               0
           ? '${groupedTxnByNum[terminals[widget.sys.tid]?.orderNum]}'
@@ -33754,7 +34078,9 @@ class _SysReviewPageState extends State<SysReviewPage>
     final groupedVal = gt.isEmpty ? null : int.tryParse(gt);
     if (gt.isNotEmpty && (groupedVal == null || groupedVal < 0)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('اكتب معاملات مجمعة صحيحة أو سيبها فاضية')),
+        const SnackBar(
+          content: Text('اكتب معاملات مجمعة صحيحة أو سيبها فاضية'),
+        ),
       );
       return;
     }
@@ -33968,47 +34294,46 @@ class _SysReviewPageState extends State<SysReviewPage>
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                  Expanded(
-                                    flex: 4,
-                                    child: TextField(
-                                      controller: amtCtl,
-                                      keyboardType:
-                                          const TextInputType.numberWithOptions(
-                                            decimal: true,
-                                          ),
-                                      decoration: const InputDecoration(
-                                        labelText: 'إجمالي مبالغ السيستم (ج.م)',
-                                        isDense: true,
-                                      ),
+                                Expanded(
+                                  flex: 4,
+                                  child: TextField(
+                                    controller: amtCtl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    decoration: const InputDecoration(
+                                      labelText: 'إجمالي مبالغ السيستم (ج.م)',
+                                      isDense: true,
                                     ),
                                   ),
+                                ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   flex: 5,
-                                  child:
-                                      DropdownButtonFormField<String?>(
-                                        value: tid,
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'صورة سيستم ماكينة',
-                                          isDense: true,
-                                        ),
-                                        items: [
-                                          const DropdownMenuItem<String?>(
-                                            value: null,
-                                            child: Text('غير محدد'),
-                                          ),
-                                          for (final n in nums)
-                                            DropdownMenuItem<String?>(
-                                              value: numToTid[n],
-                                              child: w.Text(
-                                                '${machineLabel(n, terminals[numToTid[n]]!.unitName)} (${numToTid[n]})',
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                        ],
-                                        onChanged: (v) => setState(() => tid = v),
+                                  child: DropdownButtonFormField<String?>(
+                                    value: tid,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'صورة سيستم ماكينة',
+                                      isDense: true,
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem<String?>(
+                                        value: null,
+                                        child: Text('غير محدد'),
                                       ),
+                                      for (final n in nums)
+                                        DropdownMenuItem<String?>(
+                                          value: numToTid[n],
+                                          child: w.Text(
+                                            '${machineLabel(n, terminals[numToTid[n]]!.unitName)} (${numToTid[n]})',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                    ],
+                                    onChanged: (v) => setState(() => tid = v),
+                                  ),
                                 ),
                               ],
                             ),
@@ -34016,31 +34341,31 @@ class _SysReviewPageState extends State<SysReviewPage>
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                  Expanded(
-                                    flex: 2,
-                                    child: TextField(
-                                      controller: cntCtl,
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        labelText: 'إجمالي العمليات',
-                                        isDense: true,
-                                        helperText: 'الرقم اللي فوق في الصورة',
-                                      ),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: cntCtl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'إجمالي العمليات',
+                                      isDense: true,
+                                      helperText: 'الرقم اللي فوق في الصورة',
                                     ),
                                   ),
+                                ),
                                 const SizedBox(width: 8),
-                                  Expanded(
-                                    flex: 2,
-                                    child: TextField(
-                                      controller: groupedCtl,
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        labelText: 'معاملات مجمعة',
-                                        isDense: true,
-                                        helperText: 'فرق السيستم عن الباتش',
-                                      ),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: groupedCtl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'معاملات مجمعة',
+                                      isDense: true,
+                                      helperText: 'فرق السيستم عن الباتش',
                                     ),
                                   ),
+                                ),
                               ],
                             ),
                             // مقارنة السيستم بمجموع الباتشات + النتيجة تحت المبالغ على طول
@@ -35173,7 +35498,8 @@ class _ReviewPageState extends State<ReviewPage> {
           (d['amount'] != (x.amount > 0 ? x.amount.toStringAsFixed(2) : '') ||
               d['order'] != x.orderNum ||
               d['txn'] != (x.txn?.toString() ?? '') ||
-              d['grouped'] != (_grouped0[x.path] ?? x.groupedTxn?.toString() ?? ''));
+              d['grouped'] !=
+                  (_grouped0[x.path] ?? x.groupedTxn?.toString() ?? ''));
     }).toList();
     if (dirtyItems.isNotEmpty) {
       final choice = await showDialog<int>(
@@ -35415,7 +35741,9 @@ class _ReviewPageState extends State<ReviewPage> {
     final groupedVal = groupedTxt.isEmpty ? null : int.tryParse(groupedTxt);
     if (groupedTxt.isNotEmpty && (groupedVal == null || groupedVal < 0)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('اكتب معاملات مجمعة صحيحة أو سيبها فاضية.')),
+        const SnackBar(
+          content: Text('اكتب معاملات مجمعة صحيحة أو سيبها فاضية.'),
+        ),
       );
       return;
     }
@@ -37479,7 +37807,12 @@ int groupedTxnFor(int? n, {int? batch, int? sys}) {
   final y = sys ?? sysTxnByNum[n];
   final ba = batchAmtByNum[n];
   final sa = sysAmtByNum[n];
-  if (b != null && y != null && y > b && ba != null && sa != null && round2(ba - sa) == 0) {
+  if (b != null &&
+      y != null &&
+      y > b &&
+      ba != null &&
+      sa != null &&
+      round2(ba - sa) == 0) {
     return y - b;
   }
   return 0;
@@ -38343,13 +38676,7 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
     addGap(_l(c, 'عن الباتش', 'vs batch'), batch);
     final grouped = groupedTxnFor(r.orderNum, batch: batch, sys: sys);
     if (grouped > 0) {
-      gaps.add(
-        _flagChip(
-          c,
-          '${_l(c, 'مجمعة', 'Grouped')} $grouped',
-          kInfo,
-        ),
-      );
+      gaps.add(_flagChip(c, '${_l(c, 'مجمعة', 'Grouped')} $grouped', kInfo));
     }
     addGap(
       _l(c, 'عن السيستم', 'vs system'),
@@ -39075,7 +39402,10 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
           _l(context, 'العدد المتوقع من التسلسل', 'Expected from sequence'),
           '$techSeqLen',
         ),
-      if (techSeqLen != null && !r.pending && !techFromCards && _seqLenReliable(r) == null)
+      if (techSeqLen != null &&
+          !r.pending &&
+          !techFromCards &&
+          _seqLenReliable(r) == null)
         kv(
           _l(context, 'الفرق عن التسلسل', 'Difference from sequence'),
           _l(
@@ -39084,7 +39414,9 @@ class _ReceiptReportPageState extends State<ReceiptReportPage> {
             'Not computed: too few RRNs read (${stats.full ?? 0} of ${r.count})',
           ),
         ),
-      if (techSeqLen != null && !r.pending && (techFromCards || _seqLenReliable(r) != null))
+      if (techSeqLen != null &&
+          !r.pending &&
+          (techFromCards || _seqLenReliable(r) != null))
         kv(
           _l(context, 'الفرق عن التسلسل', 'Difference from sequence'),
           r.count == techSeqLen
@@ -40751,8 +41083,8 @@ class _MachinesPageState extends State<MachinesPage>
   }) => [
     for (final r in results)
       if (!r.excluded && (onlyKeys == null || onlyKeys.contains(r.key)))
-        if (newestResultPath(r)
-            case final path when path.isNotEmpty && File(path).existsSync())
+        if (newestResultPath(r) case final path
+            when path.isNotEmpty && File(path).existsSync())
           if (includeDone ||
               pcFindExistingExcel(
                     r.pdfName,
@@ -40785,9 +41117,7 @@ class _MachinesPageState extends State<MachinesPage>
           targets.isEmpty &&
           !active.any((r) => r.pending) &&
           _allCardTargets(includeDone: true).isNotEmpty) {
-        setState(
-          () => status = 'فحص الكروت خلص: كل الملفات طلع لها إكسل.',
-        );
+        setState(() => status = 'فحص الكروت خلص: كل الملفات طلع لها إكسل.');
         return;
       }
       if (active.isNotEmpty &&
@@ -40860,8 +41190,7 @@ class _MachinesPageState extends State<MachinesPage>
         final targets = _allCardTargets();
         if (targets.isEmpty) {
           if (mounted) {
-            setState(
-                () => status = 'فحص الكروت خلص: كل الملفات طلع لها إكسل.');
+            setState(() => status = 'فحص الكروت خلص: كل الملفات طلع لها إكسل.');
           }
           stopKeepAliveSafe();
         } else {
@@ -40880,6 +41209,7 @@ class _MachinesPageState extends State<MachinesPage>
     // وبتترجع لو نفس الملف اتفحص تاني، اختيار يدوي أو تحميل النهارده)
     results.addAll(
       loadMState().where((r) {
+        if (newDayKeepYesterdayG) return true; // قال لا للمسح: امبارح يفضل
         if (r.manualPick) return true; // اختيار يدوي: بوابة التحميل ما تستبعدوش
         final src = File(r.srcPath);
         if (r.srcPath.isNotEmpty && src.existsSync()) {
@@ -40899,7 +41229,7 @@ class _MachinesPageState extends State<MachinesPage>
           ? 'فيه $pend ملف لسه ما اتعدّش. اضغط \"فحص إيصالات الدفع\" لما تحب.'
           : 'آخر نتيجة: ${results.length} ملف.';
     }
-    if (autoScan) {
+    if (autoScan && !newDayKeepYesterdayG) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _resumeAuto());
     }
   }
@@ -41766,8 +42096,7 @@ class _MachinesPageState extends State<MachinesPage>
       }
 
       if (!lite && !chainRunning && status.startsWith('اتوقف')) {
-        await scanNotifShow('pay', 'اتوقف فحص إيصالات الدفع.',
-            stopped: true);
+        await scanNotifShow('pay', 'اتوقف فحص إيصالات الدفع.', stopped: true);
       } else if (autoScan) {
         await _watchService(true); // نفضل شغالين نراقب الملفات الجديدة
       } else if (!chainRunning) {
@@ -42683,7 +43012,12 @@ class _MachinesPageState extends State<MachinesPage>
         await File(p).writeAsBytes(Uint8List.sublistView(bytes, rg[0], rg[1]));
         return p;
       }
-      return _renderPagePng(bytes, i, '$mTmpDir/$name.png', forceRender ? 300 : 220);
+      return _renderPagePng(
+        bytes,
+        i,
+        '$mTmpDir/$name.png',
+        forceRender ? 300 : 220,
+      );
     }
 
     var cacheHits = 0, retried = 0;
@@ -42708,7 +43042,12 @@ class _MachinesPageState extends State<MachinesPage>
           retried++;
         }
       }
-      final p = await _renderPagePng(bytes, i, '$mTmpDir/f_$i.png', forceRender ? 300 : 220);
+      final p = await _renderPagePng(
+        bytes,
+        i,
+        '$mTmpDir/f_$i.png',
+        forceRender ? 300 : 220,
+      );
       try {
         return await _ocr(rr, p);
       } finally {
@@ -42728,7 +43067,11 @@ class _MachinesPageState extends State<MachinesPage>
     final pageSm2 = <int, int>{}; // نفس الشيء بالطريقة 2
     final pageSm3 = <int, int>{}; // نفس الشيء بالطريقة 3 (الأساسية)
     final pageVote = <int, int>{}; // رقم الصفحة -> العدد اللي 3 أنواع علامات أو أكتر متفقين عليه (0 = مفيش اتفاق)
-    final pageSeqRaw = <int, int>{}; // صفحة اتصحّح عددها بالاتفاق -> عدد التسلسل الأصلي قبل التصحيح
+    final pageSeqRaw =
+        <
+          int,
+          int
+        >{}; // صفحة اتصحّح عددها بالاتفاق -> عدد التسلسل الأصلي قبل التصحيح
     var total2 = 0;
     final pageAmt = <int, List<double>>{}; // رقم الصفحة -> المبالغ المقروءة
     final pageAmtN = <int, int>{}; // رقم الصفحة -> عدد علامات AMOUNT
