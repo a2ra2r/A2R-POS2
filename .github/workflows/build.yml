@@ -75,7 +75,7 @@ jobs:
               <cache-path name="upd_cache" path="." />
           </paths>
           EOX
-          sed -i 's|</application>|    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.pos_fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/pos_file_paths"/></provider>\n    <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync\|specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="receipt_ocr_monitoring"/></service>\n    </application>|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|</application>|    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.pos_fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/pos_file_paths"/></provider>\n    <provider android:name=".PosDocumentsProvider" android:authorities="${applicationId}.pos_documents" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS"><intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent-filter></provider>\n    <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync\|specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="receipt_ocr_monitoring"/></service>\n    </application>|' android/app/src/main/AndroidManifest.xml
           grep -n "pos_fileprovider" android/app/src/main/AndroidManifest.xml
           sed -i 's|android:label="[^"]*"|android:label="A2R POS"|' android/app/src/main/AndroidManifest.xml
           grep -n "android:label" android/app/src/main/AndroidManifest.xml
@@ -534,12 +534,24 @@ jobs:
 
               private fun openFile(path: String, mime: String): Boolean {
                   return try {
-                      val uri = FileProvider.getUriForFile(this, packageName + ".pos_fileprovider", File(path))
+                      val editable0 = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
+                      // برنامج الإكسل بيعامل ملف FileProvider كنسخة مؤقتة
+                      // للقراءة بس وبيطلب حفظ نسخة مهما خد صلاحية كتابة.
+                      // الحل: نقدّم الملف كمستند رسمي من PosDocumentsProvider
+                      // (زي درايف) فيحفظ على الأصل نفسه.
+                      val extRoot = android.os.Environment.getExternalStorageDirectory().canonicalPath
+                      val canon = File(path).canonicalPath
+                      val uri = if (editable0 && canon.startsWith(extRoot + "/")) {
+                          DocumentsContract.buildDocumentUri(packageName + ".pos_documents",
+                              canon.substring(extRoot.length + 1))
+                      } else {
+                          FileProvider.getUriForFile(this, packageName + ".pos_fileprovider", File(path))
+                      }
                       // الإكسل بيفتح للتعديل بصلاحية قراءة وكتابة علشان التعديل
                       // يتحفظ على الملف الأصلي نفسه، مش يطلب حفظ نسخة جديدة.
                       // ClipData بيخلي صلاحية الكتابة توصل لبرنامج الإكسل
                       // اللي يختاره من قائمة الفتح.
-                      val editable = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
+                      val editable = editable0
                       fun launch(action: String) {
                           val i = Intent(action)
                           i.setDataAndType(uri, mime)
@@ -1033,6 +1045,129 @@ jobs:
                   }.start()
               }
           }
+
+          // مقدّم مستندات رسمي: بيعرّض ملفات التخزين كمستندات قابلة
+          // للكتابة، فبرنامج الإكسل يقدر يحفظ تعديله على الملف الأصلي
+          // بدل ما يطلب حفظ نسخة (ملفات FileProvider عنده قراءة بس).
+          class PosDocumentsProvider : android.provider.DocumentsProvider() {
+              private fun rootDir(): File = android.os.Environment.getExternalStorageDirectory()
+              private fun fileFor(docId: String): File {
+                  val root = rootDir().canonicalFile
+                  val f = if (docId.isEmpty()) root else File(root, docId).canonicalFile
+                  require(f.path == root.path || f.path.startsWith(root.path + "/")) { "bad doc" }
+                  return f
+              }
+              private fun docIdFor(f: File): String {
+                  val root = rootDir().canonicalPath
+                  val p = f.canonicalPath
+                  return if (p == root) "" else p.substring(root.length + 1)
+              }
+              private fun mimeFor(f: File): String {
+                  if (f.isDirectory) return DocumentsContract.Document.MIME_TYPE_DIR
+                  return when (f.extension.lowercase()) {
+                      "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      "xls" -> "application/vnd.ms-excel"
+                      "pdf" -> "application/pdf"
+                      "png" -> "image/png"
+                      "jpg", "jpeg" -> "image/jpeg"
+                      "txt" -> "text/plain"
+                      "json" -> "application/json"
+                      else -> "application/octet-stream"
+                  }
+              }
+              private fun include(c: android.database.MatrixCursor, f: File) {
+                  var flags = 0
+                  if (f.isDirectory) {
+                      flags = flags or DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE
+                  } else {
+                      flags = flags or DocumentsContract.Document.FLAG_SUPPORTS_WRITE or
+                          DocumentsContract.Document.FLAG_SUPPORTS_DELETE or
+                          DocumentsContract.Document.FLAG_SUPPORTS_RENAME
+                  }
+                  c.newRow()
+                      .add(DocumentsContract.Document.COLUMN_DOCUMENT_ID, docIdFor(f))
+                      .add(DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                          if (f.path == rootDir().canonicalPath) "A2R POS" else f.name)
+                      .add(DocumentsContract.Document.COLUMN_MIME_TYPE, mimeFor(f))
+                      .add(DocumentsContract.Document.COLUMN_FLAGS, flags)
+                      .add(DocumentsContract.Document.COLUMN_SIZE, if (f.isFile) f.length() else null)
+                      .add(DocumentsContract.Document.COLUMN_LAST_MODIFIED, f.lastModified())
+              }
+              private val docCols = arrayOf(
+                  DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                  DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                  DocumentsContract.Document.COLUMN_MIME_TYPE,
+                  DocumentsContract.Document.COLUMN_FLAGS,
+                  DocumentsContract.Document.COLUMN_SIZE,
+                  DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+              override fun onCreate(): Boolean = true
+              override fun queryRoots(projection: Array<out String>?): android.database.Cursor {
+                  val cols = projection ?: arrayOf(
+                      DocumentsContract.Root.COLUMN_ROOT_ID,
+                      DocumentsContract.Root.COLUMN_DOCUMENT_ID,
+                      DocumentsContract.Root.COLUMN_TITLE,
+                      DocumentsContract.Root.COLUMN_FLAGS,
+                      DocumentsContract.Root.COLUMN_MIME_TYPES)
+                  val c = android.database.MatrixCursor(cols)
+                  c.newRow()
+                      .add(DocumentsContract.Root.COLUMN_ROOT_ID, "pos")
+                      .add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, "A2R@POS")
+                      .add(DocumentsContract.Root.COLUMN_TITLE, "A2R POS")
+                      .add(DocumentsContract.Root.COLUMN_FLAGS,
+                          DocumentsContract.Root.FLAG_SUPPORTS_CREATE or
+                          DocumentsContract.Root.FLAG_LOCAL_ONLY or
+                          DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD)
+                      .add(DocumentsContract.Root.COLUMN_MIME_TYPES, "*/*")
+                  return c
+              }
+              override fun queryDocument(docId: String, projection: Array<out String>?): android.database.Cursor {
+                  val c = android.database.MatrixCursor(projection ?: docCols)
+                  include(c, fileFor(docId))
+                  return c
+              }
+              override fun queryChildDocuments(parentDocId: String, projection: Array<out String>?,
+                      sortOrder: String?): android.database.Cursor {
+                  val c = android.database.MatrixCursor(projection ?: docCols)
+                  val kids = fileFor(parentDocId).listFiles() ?: emptyArray()
+                  for (k in kids.sortedBy { it.name.lowercase() }) include(c, k)
+                  return c
+              }
+              override fun openDocument(docId: String, mode: String,
+                      signal: android.os.CancellationSignal?): android.os.ParcelFileDescriptor {
+                  val f = fileFor(docId)
+                  if (mode.contains("w") || mode.contains("a")) f.parentFile?.mkdirs()
+                  return android.os.ParcelFileDescriptor.open(f,
+                      android.os.ParcelFileDescriptor.parseMode(mode))
+              }
+              override fun createDocument(parentDocId: String, mimeType: String,
+                      displayName: String): String {
+                  val parent = fileFor(parentDocId)
+                  parent.mkdirs()
+                  var f = File(parent, displayName)
+                  var n = 1
+                  while (f.exists()) {
+                      val base = displayName.substringBeforeLast('.')
+                      val ext = displayName.substringAfterLast('.', "")
+                      f = File(parent, if (ext.isEmpty()) "$base ($n)" else "$base ($n).$ext")
+                      n++
+                  }
+                  if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) f.mkdirs()
+                  else f.createNewFile()
+                  return docIdFor(f)
+              }
+              override fun deleteDocument(docId: String) { fileFor(docId).delete() }
+              override fun renameDocument(docId: String, displayName: String): String {
+                  val f = fileFor(docId)
+                  val dst = File(f.parentFile, displayName)
+                  if (dst.exists() && dst.canonicalPath != f.canonicalPath) dst.delete()
+                  f.renameTo(dst)
+                  return docIdFor(dst)
+              }
+              override fun getDocumentType(docId: String): String = mimeFor(fileFor(docId))
+              override fun isChildDocument(parentDocId: String, docId: String): Boolean =
+                  docId == parentDocId || docId.startsWith(parentDocId.trimEnd('/') + "/")
+          }
+
           EOK
           cat > "$(dirname "$MA")/Notif.kt" <<EOK2
           package $PKG
