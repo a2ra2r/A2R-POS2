@@ -5803,6 +5803,8 @@ Widget _quickBtnG(
   VoidCallback? onTap, {
   bool primary = false,
   bool big = false,
+  String? badge,
+  Color? badgeColor,
 }) {
   final cs = Theme.of(context).colorScheme;
   final dark = _isDark(context);
@@ -5822,10 +5824,7 @@ Widget _quickBtnG(
           ),
         )
       : _glassSurface(context, radius: 14, accent: primary, shadow: false);
-  return Expanded(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2.5),
-      child: Material(
+  final tileWidget = Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
@@ -5884,7 +5883,39 @@ Widget _quickBtnG(
             ),
           ),
         ),
-      ),
+      );
+  final body = (badge == null || badge.isEmpty)
+      ? tileWidget
+      : Stack(
+          clipBehavior: Clip.none,
+          children: [
+            tileWidget,
+            Positioned(
+              top: -3,
+              left: -1,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: badgeColor ?? const Color(0xFF16A34A),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badge,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+  return Expanded(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2.5),
+      child: body,
     ),
   );
 }
@@ -22442,79 +22473,659 @@ class ReceiptItem {
           weakId);
 }
 
-// ───────────── مراجعة ملف الخروج (إعادة قراءة مستقلة لملف الباتشات اللي خرج) ─────────────
-// المراجعة ما بتغيّرش النتيجة الأولى ولا الملفات: بتقارن بس، وأي فرق بيظهر للمراجعة.
+// ───────────── مراجعة ملف الخروج (قراءة عمياء لملف الباتشات اللي خرج) ─────────────
+// القاعدة الصارمة: قراءة ملف الـ PDF ما بتاخدش أي بيانات من الفحص الأول أو الكاش أو الإكسيل أو الدمج.
+// كل صفحة بتترندر من الصفر جوه فولدر مؤقت مستقل، وتتقسم عمياء لو فيها إيصالين جنب بعض،
+// وتتقرا بـ 3 تمريرات (عادي + محسّن + رمادي عالي التباين) + 300 DPI وتدوير تلقائي عند الخلاف،
+// وبعدين فقط بتتقارن بالنتيجة الأولى وبملف الإكسيل المقروء بشكل مستقل من القرص.
+enum OutputReviewStatus { matched, warn, diff }
+
+class OutputReviewCandidate {
+  final int? orderNum;
+  final String? tid;
+  final double amount;
+  final int? txn;
+  final String? batchNo;
+  final String? date;
+  final String pass;
+  final int rotationDeg;
+  final int dpiUsed;
+  const OutputReviewCandidate({
+    this.orderNum,
+    this.tid,
+    this.amount = 0.0,
+    this.txn,
+    this.batchNo,
+    this.date,
+    required this.pass,
+    this.rotationDeg = 0,
+    this.dpiUsed = 220,
+  });
+  bool get hasValidAmount => amount > 0;
+  bool get isValid => orderNum != null && amount > 0;
+}
+
+class OutputReviewSlice {
+  final int pageNo;
+  final int sliceNo;
+  final int? orderNum;
+  final String? tid;
+  final double amount;
+  final int? txn;
+  final String? batchNo;
+  final String? date;
+  final int passesAgreed;
+  final int totalPasses;
+  final int rotationDeg;
+  final int dpiUsed;
+  final bool unreadable;
+  final List<String> notes;
+  final List<int> conflictOrderNums;
+  final Uint8List? previewBytes;
+  const OutputReviewSlice({
+    required this.pageNo,
+    required this.sliceNo,
+    this.orderNum,
+    this.tid,
+    this.amount = 0.0,
+    this.txn,
+    this.batchNo,
+    this.date,
+    this.passesAgreed = 0,
+    this.totalPasses = 0,
+    this.rotationDeg = 0,
+    this.dpiUsed = 220,
+    this.unreadable = false,
+    this.notes = const [],
+    this.conflictOrderNums = const [],
+    this.previewBytes,
+  });
+  bool get isValid => !unreadable && orderNum != null && amount > 0;
+}
+
 class OutputReviewRow {
   final int orderNum;
   final double? firstAmount;
   final double? reviewAmount;
   final int? firstTxn;
   final int? reviewTxn;
-  final String note;
+  final List<String> notes;
+  final List<int> pages;
+  final List<String> batchNos;
+  final bool missingTxnCheck;
+  final bool hasDuplicateBatch;
+  final bool hasWrongDate;
+  final bool hasBatchMismatch;
+  final List<OutputReviewSlice> problemSlices;
   const OutputReviewRow({
     required this.orderNum,
     this.firstAmount,
     this.reviewAmount,
     this.firstTxn,
     this.reviewTxn,
-    this.note = '',
+    this.notes = const [],
+    this.pages = const [],
+    this.batchNos = const [],
+    this.missingTxnCheck = false,
+    this.hasDuplicateBatch = false,
+    this.hasWrongDate = false,
+    this.hasBatchMismatch = false,
+    this.problemSlices = const [],
   });
-  bool get isDiff =>
-      note.isNotEmpty ||
+  String get note => notes.join('\n');
+  bool get amountDiffers =>
       firstAmount == null ||
       reviewAmount == null ||
-      (firstAmount! - reviewAmount!).abs() >= 0.005 ||
-      (firstTxn != null && reviewTxn != null && firstTxn != reviewTxn);
+      (firstAmount! - reviewAmount!).abs() >= 0.005;
+  bool get txnDiffers =>
+      firstTxn != null && reviewTxn != null && firstTxn != reviewTxn;
+  OutputReviewStatus get status {
+    if (amountDiffers ||
+        hasDuplicateBatch ||
+        hasWrongDate ||
+        hasBatchMismatch ||
+        txnDiffers) {
+      return OutputReviewStatus.diff;
+    }
+    if (notes.isNotEmpty || missingTxnCheck || firstTxn != reviewTxn) {
+      return OutputReviewStatus.warn;
+    }
+    return OutputReviewStatus.matched;
+  }
+
+  bool get isDiff => status != OutputReviewStatus.matched;
+  bool get isHardDiff => status == OutputReviewStatus.diff;
+  bool get isWarn => status == OutputReviewStatus.warn;
 }
 
-({Map<int, double> amounts, Map<int, int?> txns, int unreadable})
-aggregateOutputReviewPages(
-  List<({int? orderNum, double amount, int? txn})> pages,
-) {
-  final amounts = <int, double>{};
-  final txns = <int, int?>{};
-  var unreadable = 0;
-  for (final page in pages) {
-    final n = page.orderNum;
-    if (n == null || page.amount <= 0) {
-      unreadable++;
-      continue;
+// بصمة خفيفة وسريعة لمحتوى الـ PDF (الحجم + FNV-1a مزدوج 64-بت).
+// بتتغير لو اتغير بايت واحد — بتُستخدم بس لعرض بادج «اتراجع ✓» على الزر، وعمرها ما بتغذي القراءة.
+String computePdfBytesFingerprint(Uint8List bytes) {
+  var h1 = 0x811c9dc5;
+  var h2 = 0x9e3779b9;
+  final len = bytes.length;
+  for (var i = 0; i < len; i++) {
+    final b = bytes[i];
+    h1 ^= b;
+    h1 = (h1 * 0x01000193) & 0xffffffff;
+    h2 ^= (b + (i & 0xff)) & 0xff;
+    h2 = (h2 * 0x85ebca6b) & 0xffffffff;
+  }
+  return '${len}_${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+}
+
+String computePdfFingerprint(File file) {
+  try {
+    final bytes = file.readAsBytesSync();
+    return computePdfBytesFingerprint(bytes);
+  } catch (_) {
+    return '';
+  }
+}
+
+// تقسيم أعمى للصفحة المضمومة (إيصالين أو أكتر جنب بعض) عن طريق فجوات البياض العمودية في الصورة نفسها فقط.
+// بيرجّع قايمة نطاقات (x0, x1) — لو الصفحة إيصال واحد بيرجّع نطاق واحد بس (من غير قص).
+List<({int x0, int x1})> detectVerticalReceiptSplits(img.Image pageImg) {
+  final w = pageImg.width;
+  final h = pageImg.height;
+  if (w < 120 || h < 120) return [(x0: 0, x1: w)];
+  final stepY = math.max(1, h ~/ 220);
+  final darkRatio = List<double>.filled(w, 0.0);
+  final samplesY = (h / stepY).ceil();
+  for (var x = 0; x < w; x++) {
+    var dark = 0;
+    for (var y = 0; y < h; y += stepY) {
+      final p = pageImg.getPixel(x, y);
+      final lum = (p.r * 0.299 + p.g * 0.587 + p.b * 0.114);
+      if (lum < 210) dark++;
     }
-    amounts[n] = round2((amounts[n] ?? 0) + page.amount);
-    if (!txns.containsKey(n)) {
-      txns[n] = page.txn;
-    } else if (txns[n] == null || page.txn == null) {
-      txns[n] = null; // عدد معاملات ناقص في صفحة = مش معروف، مش صفر
-    } else {
-      txns[n] = txns[n]! + page.txn!;
+    darkRatio[x] = dark / samplesY;
+  }
+  // حدّد أعمدة المحتوى (ليها حبر حقيقي) وبعدين دوّر على الفجوات البيضاء الداخلية
+  final minBandW = math.max(30, (w * 0.15).round());
+  final minGapW = math.max(8, (w * 0.012).round());
+  const inkTh = 0.012;
+  final rawBands = <({int x0, int x1})>[];
+  var inBand = false;
+  var start = 0;
+  var gapCount = 0;
+  for (var x = 0; x < w; x++) {
+    final hasInk = darkRatio[x] >= inkTh;
+    if (hasInk) {
+      if (!inBand) {
+        inBand = true;
+        start = x;
+      }
+      gapCount = 0;
+    } else if (inBand) {
+      gapCount++;
+      if (gapCount >= minGapW) {
+        final end = x - gapCount + 1;
+        if (end - start >= 6) rawBands.add((x0: start, x1: end));
+        inBand = false;
+        gapCount = 0;
+      }
     }
   }
-  return (amounts: amounts, txns: txns, unreadable: unreadable);
+  if (inBand && w - start >= 6) rawBands.add((x0: start, x1: w));
+  // دمج أي هامش/ظل رفيع جنب شريحة رئيسية
+  final substantial = rawBands.where((b) => (b.x1 - b.x0) >= minBandW).toList();
+  if (substantial.length < 2 || substantial.length > 5) {
+    return [(x0: 0, x1: w)];
+  }
+  // وسّع كل شريحة نص الفجوة اللي حواليها عشان ولا حرف على الطرف يتقص
+  final out = <({int x0, int x1})>[];
+  for (var i = 0; i < substantial.length; i++) {
+    final x0 = i == 0
+        ? 0
+        : ((substantial[i - 1].x1 + substantial[i].x0) / 2).round();
+    final x1 = i == substantial.length - 1
+        ? w
+        : ((substantial[i].x1 + substantial[i + 1].x0) / 2).round();
+    if (x1 - x0 >= minBandW) out.add((x0: x0, x1: x1));
+  }
+  return out.length >= 2 ? out : [(x0: 0, x1: w)];
 }
 
-List<OutputReviewRow> compareOutputReviewTotals({
-  required Map<int, double> firstAmounts,
-  required Map<int, double> reviewAmounts,
-  Map<int, int?> firstTxns = const {},
-  Map<int, int?> reviewTxns = const {},
-  Map<int, String> notes = const {},
+// تصويت مستقل بين التمريرات (2 من 3 أغلبية أو اتفاق كامل) — بدون أي بيانات من الفحص الأول.
+OutputReviewSlice voteOutputReviewReads({
+  required int pageNo,
+  required int sliceNo,
+  required List<OutputReviewCandidate> reads,
+  Uint8List? previewBytes,
 }) {
+  final total = reads.length;
+  final valid = reads.where((r) => r.isValid).toList();
+  final notes = <String>[];
+  if (valid.isEmpty) {
+    final seenOrders = <int>{
+      for (final r in reads)
+        if (r.orderNum != null) r.orderNum!,
+    }.toList()..sort();
+    final seenAmts = reads
+        .where((r) => r.amount > 0)
+        .map((r) => r.amount.toStringAsFixed(2))
+        .toSet()
+        .toList();
+    if (seenAmts.length >= 2) {
+      notes.add('صفحة $pageNo جزء $sliceNo: القراءات اختلفت (${seenAmts.join(' / ')})');
+    } else {
+      notes.add('صفحة $pageNo جزء $sliceNo: ما اتقرتش ماكينة ومبلغ واضحين');
+    }
+    return OutputReviewSlice(
+      pageNo: pageNo,
+      sliceNo: sliceNo,
+      orderNum: seenOrders.length == 1 ? seenOrders.first : null,
+      amount: 0.0,
+      passesAgreed: 0,
+      totalPasses: total,
+      dpiUsed: reads.isEmpty ? 220 : reads.map((r) => r.dpiUsed).reduce(math.max),
+      rotationDeg: reads.isEmpty ? 0 : reads.last.rotationDeg,
+      unreadable: true,
+      notes: notes,
+      conflictOrderNums: seenOrders,
+      previewBytes: previewBytes,
+    );
+  }
+
+  // تصويت الماكينة
+  final orderCounts = <int, int>{};
+  for (final r in valid) {
+    orderCounts[r.orderNum!] = (orderCounts[r.orderNum!] ?? 0) + 1;
+  }
+  final topOrders = orderCounts.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  final winOrder = topOrders.first.key;
+  final winOrderCnt = topOrders.first.value;
+  final orderTied =
+      topOrders.length > 1 && topOrders[1].value == winOrderCnt;
+  if (orderTied) {
+    final conflictList = topOrders.map((e) => e.key).toList()..sort();
+    final valsTxt = valid.map((r) => 'ماكينة ${r.orderNum}: ${r.amount.toStringAsFixed(2)}').join(' • ');
+    notes.add('صفحة $pageNo جزء $sliceNo: القراءات اختلفت على الماكينة ($valsTxt)');
+    return OutputReviewSlice(
+      pageNo: pageNo,
+      sliceNo: sliceNo,
+      orderNum: null,
+      amount: 0.0,
+      passesAgreed: 0,
+      totalPasses: total,
+      dpiUsed: valid.map((r) => r.dpiUsed).reduce(math.max),
+      rotationDeg: valid.first.rotationDeg,
+      unreadable: true,
+      notes: notes,
+      conflictOrderNums: conflictList,
+      previewBytes: previewBytes,
+    );
+  }
+
+  final forOrder = valid.where((r) => r.orderNum == winOrder).toList();
+  // تصويت المبلغ (بالتقريب لقِرشين)
+  final amtCounts = <int, int>{};
+  for (final r in forOrder) {
+    final cents = (round2(r.amount) * 100).round();
+    amtCounts[cents] = (amtCounts[cents] ?? 0) + 1;
+  }
+  final topAmts = amtCounts.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  final winCents = topAmts.first.key;
+  final winAmtCnt = topAmts.first.value;
+  final amtTied = topAmts.length > 1 && topAmts[1].value == winAmtCnt;
+  if (amtTied) {
+    final conflictOrders = orderCounts.keys.toList()..sort();
+    final aTxt = topAmts.map((e) => (e.key / 100.0).toStringAsFixed(2)).join(' و ');
+    notes.add('صفحة $pageNo جزء $sliceNo: القراءات اختلفت على المبلغ ($aTxt)');
+    return OutputReviewSlice(
+      pageNo: pageNo,
+      sliceNo: sliceNo,
+      orderNum: winOrder,
+      amount: 0.0,
+      passesAgreed: 0,
+      totalPasses: total,
+      dpiUsed: forOrder.map((r) => r.dpiUsed).reduce(math.max),
+      rotationDeg: forOrder.first.rotationDeg,
+      unreadable: true,
+      notes: notes,
+      conflictOrderNums: conflictOrders,
+      previewBytes: previewBytes,
+    );
+  }
+
+  final winAmt = round2(winCents / 100.0);
+  final agreed = forOrder
+      .where((r) => (round2(r.amount) * 100).round() == winCents)
+      .toList();
+  if (topOrders.length > 1) {
+    notes.add('صفحة $pageNo جزء $sliceNo: خلاف في الماكينة حُسم بالأغلبية ($winAmtCnt/$total)');
+  }
+  if (topAmts.length > 1) {
+    notes.add('صفحة $pageNo جزء $sliceNo: خلاف في المبلغ حُسم بالأغلبية (${winAmt.toStringAsFixed(2)}، $winAmtCnt/$total)');
+  } else if (agreed.length == 1 && total >= 2) {
+    notes.add('صفحة $pageNo جزء $sliceNo: اتقرت مرة واحدة بس');
+  }
+
+  // تصويت عدد المعاملات
+  final txnCounts = <int, int>{};
+  for (final r in agreed) {
+    if (r.txn != null) txnCounts[r.txn!] = (txnCounts[r.txn!] ?? 0) + 1;
+  }
+  int? winTxn;
+  if (txnCounts.isNotEmpty) {
+    final tList = txnCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    if (tList.length > 1 && tList[1].value == tList.first.value) {
+      winTxn = null;
+      notes.add('صفحة $pageNo جزء $sliceNo: عدد المعاملات اختلف (${tList.map((e) => e.key).join(' / ')})');
+    } else {
+      winTxn = tList.first.key;
+      if (tList.length > 1) {
+        notes.add('صفحة $pageNo جزء $sliceNo: عدد المعاملات حُسم بالأغلبية ($winTxn)');
+      }
+    }
+  }
+
+  // رقم الباتش والتاريخ بالأغلبية
+  String? pickStr(List<String?> vals, String label) {
+    final counts = <String, int>{};
+    for (final v in vals) {
+      if (v != null && v.trim().isNotEmpty) {
+        counts[v.trim()] = (counts[v.trim()] ?? 0) + 1;
+      }
+    }
+    if (counts.isEmpty) return null;
+    final lst = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    if (lst.length > 1 && lst[1].value == lst.first.value) {
+      notes.add(
+        'صفحة $pageNo جزء $sliceNo: $label اختلف (${lst.map((e) => e.key).join(' / ')}) — محتاج نظرة',
+      );
+      return null;
+    }
+    if (lst.length > 1) {
+      notes.add(
+        'صفحة $pageNo جزء $sliceNo: $label حُسم بالأغلبية (${lst.first.key})',
+      );
+    }
+    return lst.first.key;
+  }
+
+  final winBatch = pickStr(agreed.map((r) => r.batchNo).toList(), 'رقم الباتش');
+  final winDate = pickStr(agreed.map((r) => r.date).toList(), 'التاريخ');
+  final winTid = pickStr(agreed.map((r) => r.tid).toList(), 'الماكينة');
+  final rot = agreed.first.rotationDeg;
+  if (rot != 0) {
+    notes.add('صفحة $pageNo جزء $sliceNo: اتقرت بعد تدوير $rot°');
+  }
+  return OutputReviewSlice(
+    pageNo: pageNo,
+    sliceNo: sliceNo,
+    orderNum: winOrder,
+    tid: winTid,
+    amount: winAmt,
+    txn: winTxn,
+    batchNo: winBatch,
+    date: winDate,
+    passesAgreed: agreed.length,
+    totalPasses: total,
+    rotationDeg: rot,
+    dpiUsed: agreed.map((r) => r.dpiUsed).reduce(math.max),
+    unreadable: false,
+    notes: notes,
+    conflictOrderNums: topOrders.length > 1
+        ? (orderCounts.keys.toList()..sort())
+        : const [],
+    previewBytes: notes.isNotEmpty ? previewBytes : null,
+  );
+}
+
+// مطابقة على مستوى الباتش + الماكينة + التكرار + التاريخ (بعد انتهاء القراءة العمياء تمامًا).
+List<OutputReviewRow> compareOutputReviewBatchesAndTotals({
+  required List<({int? orderNum, double amount, int? txn})> firstItems,
+  required List<OutputReviewSlice> reviewSlices,
+  String? expectedDate,
+}) {
+  final firstByM = <int, List<({double amount, int? txn})>>{};
+  for (final f in firstItems) {
+    if (f.orderNum == null || f.amount <= 0) continue;
+    firstByM
+        .putIfAbsent(f.orderNum!, () => [])
+        .add((amount: round2(f.amount), txn: f.txn));
+  }
+
+  final revByM = <int, List<OutputReviewSlice>>{};
+  final conflictNotes = <int, List<String>>{};
+  final conflictSlices = <int, List<OutputReviewSlice>>{};
+  for (final s in reviewSlices) {
+    if (s.isValid) {
+      revByM.putIfAbsent(s.orderNum!, () => []).add(s);
+    } else if (s.conflictOrderNums.isNotEmpty) {
+      // الخلاف في الماكينة يتسجّل على *كل* الماكينات المتنازع عليها — ولا واحدة تتساب
+      for (final n in s.conflictOrderNums) {
+        conflictNotes.putIfAbsent(n, () => []).addAll(s.notes);
+        conflictSlices.putIfAbsent(n, () => []).add(s);
+      }
+    } else if (s.orderNum != null) {
+      conflictNotes.putIfAbsent(s.orderNum!, () => []).addAll(s.notes);
+      conflictSlices.putIfAbsent(s.orderNum!, () => []).add(s);
+    }
+  }
+
   final nums = <int>{
-    ...firstAmounts.keys,
-    ...reviewAmounts.keys,
-    ...notes.keys,
+    ...firstByM.keys,
+    ...revByM.keys,
+    ...conflictNotes.keys,
   }.toList()..sort();
-  return [
-    for (final n in nums)
+
+  final rows = <OutputReviewRow>[];
+  for (final n in nums) {
+    final fl = firstByM[n] ?? const [];
+    final rl = revByM[n] ?? const [];
+    final notes = <String>[...(conflictNotes[n] ?? const [])];
+    final prob = <OutputReviewSlice>[...(conflictSlices[n] ?? const [])];
+    final pages = <int>{for (final s in rl) s.pageNo}.toList()..sort();
+    final batchNos = <String>{
+      for (final s in rl)
+        if (s.batchNo != null && s.batchNo!.isNotEmpty) s.batchNo!,
+    }.toList()..sort();
+
+    double? firstAmt = fl.isEmpty
+        ? null
+        : round2(fl.fold(0.0, (a, b) => a + b.amount));
+    double? revAmt = rl.isEmpty
+        ? null
+        : round2(rl.fold(0.0, (a, b) => a + b.amount));
+
+    int? sumTxns(Iterable<int?> ts) {
+      final list = ts.toList();
+      if (list.isEmpty) return null;
+      if (list.any((t) => t == null)) return null;
+      return list.fold<int>(0, (a, b) => a + b!);
+    }
+
+    final firstTxn = sumTxns(fl.map((e) => e.txn));
+    final revTxn = sumTxns(rl.map((e) => e.txn));
+    var missingTxnCheck = false;
+    if (fl.isNotEmpty && rl.isNotEmpty && firstTxn != revTxn) {
+      if (firstTxn == null || revTxn == null) {
+        missingTxnCheck = true;
+        notes.add(
+          firstTxn == null
+              ? 'عدد المعاملات ناقص في النتيجة الأولى (المراجعة: $revTxn)'
+              : 'عدد المعاملات ناقص في المراجعة (الأول: $firstTxn)',
+        );
+      }
+    }
+
+    // 1) ملاحظات الشرائح نفسها (قراءة واحدة، تدوير، خلاف بالأغلبية...)
+    for (final s in rl) {
+      if (s.notes.isNotEmpty) {
+        notes.addAll(s.notes);
+        if (!prob.contains(s)) prob.add(s);
+      }
+    }
+
+    // 2) كشف باتش مكرر لنفس الماكينة جوه ملف الـ PDF
+    var hasDupBatch = false;
+    final byBatch = <String, List<OutputReviewSlice>>{};
+    for (final s in rl) {
+      if (s.batchNo != null && s.batchNo!.isNotEmpty) {
+        byBatch.putIfAbsent(s.batchNo!, () => []).add(s);
+      }
+    }
+    for (final e in byBatch.entries) {
+      if (e.value.length > 1) {
+        hasDupBatch = true;
+        final ps = e.value.map((s) => 'ص${s.pageNo}').join(' و ');
+        notes.add('باتش مكرر رقم ${e.key} جوه ملف الـ PDF ($ps)');
+        for (final s in e.value) {
+          if (!prob.contains(s)) prob.add(s);
+        }
+      }
+    }
+
+    // 3) كشف تاريخ مختلف اندس جوه PDF اليوم
+    var hasWrongDate = false;
+    if (expectedDate != null && expectedDate.isNotEmpty) {
+      for (final s in rl) {
+        if (s.date != null && s.date!.isNotEmpty && s.date != expectedDate) {
+          hasWrongDate = true;
+          notes.add(
+            'تاريخ مختلف في ص${s.pageNo}: اتقرا ${s.date} بدل $expectedDate',
+          );
+          if (!prob.contains(s)) prob.add(s);
+        }
+      }
+    }
+
+    // 4) مطابقة على مستوى الباتش (عشان 100+200 مقابل 120+180 ما يعدّيش مطابق!)
+    var hasBatchMismatch = false;
+    if (fl.isNotEmpty && rl.isNotEmpty && (fl.length > 1 || rl.length > 1)) {
+      final usedR = <int>{};
+      final unmatchedF = <({double amount, int? txn})>[];
+      for (final f in fl) {
+        var matchedIdx = -1;
+        // مطابقة كاملة الأول: مبلغ + معاملات
+        for (var i = 0; i < rl.length; i++) {
+          if (usedR.contains(i)) continue;
+          if ((rl[i].amount - f.amount).abs() < 0.005 &&
+              (f.txn == null || rl[i].txn == null || rl[i].txn == f.txn)) {
+            matchedIdx = i;
+            break;
+          }
+        }
+        // لو مفيش، مبلغ فقط (عشان فرق معاملات ما يتلخبطش بفرق مالي)
+        if (matchedIdx < 0) {
+          for (var i = 0; i < rl.length; i++) {
+            if (usedR.contains(i)) continue;
+            if ((rl[i].amount - f.amount).abs() < 0.005) {
+              matchedIdx = i;
+              break;
+            }
+          }
+        }
+        if (matchedIdx >= 0) {
+          usedR.add(matchedIdx);
+        } else {
+          unmatchedF.add(f);
+        }
+      }
+      final unmatchedR = <OutputReviewSlice>[
+        for (var i = 0; i < rl.length; i++)
+          if (!usedR.contains(i)) rl[i],
+      ];
+      if (unmatchedF.isNotEmpty || unmatchedR.isNotEmpty) {
+        hasBatchMismatch = true;
+        final fTxt = unmatchedF.map((x) => x.amount.toStringAsFixed(2)).join('، ');
+        final rTxt = unmatchedR
+            .map((x) => '${x.amount.toStringAsFixed(2)} (ص${x.pageNo})')
+            .join('، ');
+        notes.add(
+          'اختلاف على مستوى الباتش:'
+          '${fTxt.isEmpty ? '' : ' في الأولى [$fTxt]'}'
+          '${rTxt.isEmpty ? '' : ' في المراجعة [$rTxt]'}',
+        );
+        for (final s in unmatchedR) {
+          if (!prob.contains(s)) prob.add(s);
+        }
+      }
+    }
+
+    // إزالة التكرار في الملاحظات مع الحفاظ على الترتيب
+    final dedupNotes = <String>[];
+    for (final nt in notes) {
+      if (!dedupNotes.contains(nt)) dedupNotes.add(nt);
+    }
+
+    rows.add(
       OutputReviewRow(
         orderNum: n,
-        firstAmount: firstAmounts[n],
-        reviewAmount: reviewAmounts[n],
-        firstTxn: firstTxns[n],
-        reviewTxn: reviewTxns[n],
-        note: notes[n] ?? '',
+        firstAmount: firstAmt,
+        reviewAmount: revAmt,
+        firstTxn: firstTxn,
+        reviewTxn: revTxn,
+        notes: dedupNotes,
+        pages: pages,
+        batchNos: batchNos,
+        missingTxnCheck: missingTxnCheck,
+        hasDuplicateBatch: hasDupBatch,
+        hasWrongDate: hasWrongDate,
+        hasBatchMismatch: hasBatchMismatch,
+        problemSlices: prob,
       ),
-  ];
+    );
+  }
+  return rows;
+}
+
+// قراءة عمياء مستقلة لملف الإكسيل اللي خرج (الضلع التالت في المقارنة المثلثية).
+({Map<int, double> totals, Map<int, int> counts})? readExcelUnitTotalsBlind(
+  File xlsxFile,
+) {
+  try {
+    if (!xlsxFile.existsSync()) return null;
+    final bytes = xlsxFile.readAsBytesSync();
+    final arc = ZipDecoder().decodeBytes(bytes);
+    final sheetPath = _firstSheetPath(arc);
+    for (final f in arc.files) {
+      if (!f.isFile || f.name != sheetPath) continue;
+      final xml = utf8.decode(f.content as List<int>, allowMalformed: true);
+      final totals = <int, double>{};
+      final counts = <int, int>{};
+      for (var r = 2; r <= 11; r++) {
+        totals[r] = round2(_readNum(xml, 'D', r));
+        counts[r] = _readNum(xml, 'C', r).round();
+      }
+      return (totals: totals, counts: counts);
+    }
+  } catch (_) {}
+  return null;
+}
+
+// معالجة رمادية عالية التباين للتمريرة التالتة (في isolate مستقل).
+void _makeHighContrastGray(String src, String dst) {
+  var im = img.decodeImage(File(src).readAsBytesSync());
+  if (im == null) return;
+  im = img.grayscale(im);
+  im = img.contrast(im, contrast: 155);
+  File(dst).writeAsBytesSync(img.encodeJpg(im, quality: 94));
+}
+
+void _rotateImageFile(String src, String dst, int angle) {
+  var im = img.decodeImage(File(src).readAsBytesSync());
+  if (im == null) return;
+  if (angle != 0) im = img.copyRotate(im, angle: angle);
+  File(dst).writeAsBytesSync(img.encodePng(im));
+}
+
+Uint8List? _makeThumbBytes(String src, {int maxW = 640}) {
+  try {
+    var im = img.decodeImage(File(src).readAsBytesSync());
+    if (im == null) return null;
+    if (im.width > maxW) im = img.copyResize(im, width: maxW);
+    return Uint8List.fromList(img.encodeJpg(im, quality: 78));
+  } catch (_) {
+    return null;
+  }
 }
 
 // ───────────────────── نتايج قايمة التقفيل (بتفضل محفوظة حتى لو قفلت التطبيق) ─────────────────────
@@ -25307,6 +25918,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? standardXlsxPath;
   String? generatedPdfPath;
   List<String> extraPdfPaths = [];
+  String? _reviewedPdfFp;
+  String? _reviewedPdfStatus; // 'matched' | 'warn' | 'diff'
+  final Map<String, String> _pdfFpCache = {};
   List<int> missingTerminals = [];
   final List<String> warnings = [];
   final List<String> excludedPay = [];
@@ -25504,6 +26118,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (customOut != null && customOut!.isNotEmpty) outputDir = customOut!;
     transferClosingDir = loadTransferDir(false);
     _restoreClosing();
+    _loadOutputReviewBadge();
     if (autoScan) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _resumeAuto());
     }
@@ -26747,35 +27362,88 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await Share.shareXFiles(files, text: 'تقرير إيصالات الإسكندرية');
   }
 
-  // مراجعة ملف الخروج: إعادة قراءة PDF الباتشات اللي خرج من الأول، من غير كاش القراءة الأولى.
-  // كل صفحة بتتقرا مرتين (زي ما هي + محسّنة) ولازم القراءتين يتفقوا في الماكينة والمبلغ؛
-  // الاختلاف أو الصفحة غير المقروءة بيظهروا للمراجعة بس، من غير تغيير النتيجة الأولى أو الملفات.
+  static const _kOutputReviewBadgeKey = 'output_review_last_v1';
+
+  Future<void> _loadOutputReviewBadge() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kOutputReviewBadgeKey);
+      if (raw == null || raw.isEmpty) return;
+      final m = jsonDecode(raw);
+      if (m is! Map) return;
+      final fp = m['fp']?.toString();
+      final st = m['status']?.toString();
+      if (mounted && fp != null && fp.isNotEmpty && st != null) {
+        setState(() {
+          _reviewedPdfFp = fp;
+          _reviewedPdfStatus = st;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveOutputReviewBadge(String fp, OutputReviewStatus st) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _kOutputReviewBadgeKey,
+        jsonEncode({
+          'fp': fp,
+          'status': st.name,
+          'at': DateTime.now().toIso8601String(),
+        }),
+      );
+      if (mounted) {
+        setState(() {
+          _reviewedPdfFp = fp;
+          _reviewedPdfStatus = st.name;
+        });
+      }
+    } catch (_) {}
+  }
+
+  (String?, Color?) _outputReviewBadgeFor(String? pdfPath) {
+    if (pdfPath == null ||
+        _reviewedPdfFp == null ||
+        _reviewedPdfStatus == null ||
+        !File(pdfPath).existsSync()) {
+      return (null, null);
+    }
+    final f = File(pdfPath);
+    final st = f.statSync();
+    final cacheKey =
+        '$pdfPath|${st.size}|${st.modified.millisecondsSinceEpoch}';
+    final curFp = _pdfFpCache.putIfAbsent(
+      cacheKey,
+      () => computePdfFingerprint(f),
+    );
+    if (curFp.isEmpty || curFp != _reviewedPdfFp) return (null, null);
+    return switch (_reviewedPdfStatus) {
+      'matched' => ('✓', const Color(0xFF16A34A)),
+      'warn' => ('!', const Color(0xFFD97706)),
+      'diff' => ('!', const Color(0xFFDC2626)),
+      _ => (null, null),
+    };
+  }
+
+  // مراجعة ملف الخروج: قراءة عمياء من الصفر من غير كاش الفحص الأول أو الإكسيل.
   Future<void> reviewOutputFile() async {
     if (busy) return;
+    // حساب تاريخ النتيجة من الإيصالات المحتسبة فعليًا فقط
     final dateCounts = <String, int>{};
     for (final r in processedItems) {
-      if (r.date != null && !r.notToday) {
+      if (r.counts &&
+          r.amount > 0 &&
+          r.orderNum != null &&
+          r.date != null &&
+          !r.notToday) {
         dateCounts[r.date!] = (dateCounts[r.date!] ?? 0) + 1;
       }
     }
     final reportDate = dateCounts.isEmpty
         ? null
         : dateCounts.entries.reduce((a, b) => a.value > b.value ? a : b).key;
-    // ملف خروج تاريخ النتيجة نفسه أولًا: أحدث PDF في الفولدر ممكن يكون ملف
-    // تاريخ تاني (بيتبني بعد الرئيسي) أو ملف قديم، فالمراجعة كانت بتقرا
-    // صفحة واحدة وكل الماكينات تطلع «مش موجودة» في المراجعة.
-    final datedPdf = reportDate == null
-        ? null
-        : '$outputDir/الاسكندريه $reportDate.pdf';
-    final pdf = (datedPdf != null && File(datedPdf).existsSync())
-        ? datedPdf
-        : latestOutput('.pdf');
-    if (pdf == null || !File(pdf).existsSync()) {
-      setState(
-        () => status = '⚠️ مفيش ملف خروج PDF لسه. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
-      );
-      return;
-    }
+
     final firstItems = processedItems
         .where(
           (r) =>
@@ -26787,214 +27455,604 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .toList();
     if (firstItems.isEmpty) {
       setState(
-        () => status = '⚠️ مفيش نتيجة أولى للمقارنة. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
+        () => status =
+            '⚠️ مفيش نتيجة أولى للمقارنة. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
       );
       return;
     }
-    final first = aggregateOutputReviewPages([
-      for (final r in firstItems)
-        (orderNum: r.orderNum, amount: r.amount, txn: r.txn),
-    ]);
+
+    // اختيار PDF: ملف تاريخ النتيجة نفسه الأول (أحدث نسخة معدلة)،
+    // ولو مش موجود ما نراجعش ملف تاريخ تاني ولا نسجل بادج عليه.
+    final datedPdf =
+        reportDate == null ? null : '$outputDir/الاسكندريه $reportDate.pdf';
+    String? pdf;
+    var dateWarnBanner = '';
+    if (datedPdf != null && File(datedPdf).existsSync()) {
+      pdf = datedPdf;
+    } else if (reportDate == null &&
+        generatedPdfPath != null &&
+        File(generatedPdfPath!).existsSync()) {
+      pdf = generatedPdfPath;
+    } else if (reportDate != null) {
+      setState(
+        () => status =
+            '⚠️ ملف الخروج بتاريخ النتيجة ($reportDate) مش موجود، فما راجعتش ملف تاني. شغّل «فحص التقفيل» الأول.',
+      );
+      return;
+    }
+    if (pdf == null || !File(pdf).existsSync()) {
+      setState(
+        () => status =
+            '⚠️ مفيش ملف خروج PDF لسه. شغّل «فحص التقفيل» الأول وبعدين راجع ملف الخروج.',
+      );
+      return;
+    }
+    final pdfPath = pdf;
+
     final sw = Stopwatch()..start();
     setState(() {
       busy = true;
       stopReq = false;
       progress = 0;
-      status = 'جاري مراجعة ملف الخروج: ${baseName(pdf)}...';
+      status = 'جاري تجهيز قراءة مستقلة لملف الخروج: ${baseName(pdfPath)}...';
     });
+
+    final sessionDir = Directory(
+      '$tmpDir/output_review_${DateTime.now().microsecondsSinceEpoch}',
+    )..createSync(recursive: true);
     final rec = TextRecognizer(script: TextRecognitionScript.latin);
+
     try {
-      final pages = await extractPdfPages(File(pdf));
-      if (pages.isEmpty) {
-        throw StateError('مش قادر أفتح صفحات ملف الخروج ${baseName(pdf)}');
+      final pdfBytes = await File(pdfPath).readAsBytes();
+      final pdfFp = computePdfBytesFingerprint(pdfBytes);
+
+      Future<String?> renderOnePage(int pageIdx, double wantedDpi, String tag) async {
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            var dpi = await _safeDpi(pdfBytes, pageIdx, wantedDpi);
+            if (attempt == 1 && dpi > 110) dpi = dpi * 0.65;
+            await for (final page in Printing.raster(
+              pdfBytes,
+              pages: [pageIdx],
+              dpi: dpi,
+            )) {
+              final png = await page.toPng();
+              final out = File('${sessionDir.path}/p${pageIdx + 1}_$tag.png');
+              await out.writeAsBytes(png, flush: true);
+              return out.path;
+            }
+            return null;
+          } catch (e) {
+            if (_pageEnd(e)) return null;
+            if (attempt == 1) _dbg('OUTPUT_REVIEW_RENDER_FAIL p=${pageIdx + 1} $e');
+          }
+        }
+        return null;
       }
-      final reviewPages = <({int? orderNum, double amount, int? txn})>[];
-      final notes = <int, String>{};
-      final unreadablePages = <int>[];
+
+      var rawPageCount = 0;
+
       int? orderOf(Analysis a) =>
           a.tid != null ? terminals[a.tid]?.orderNum : null;
-      for (var i = 0; i < pages.length; i++) {
+
+      Future<OutputReviewCandidate> runOcrPass(
+        String imgPath,
+        String passName,
+        int rot,
+        int dpi,
+      ) async {
+        final ocrRes = await _ocr(rec, imgPath);
+        final lines = toLines(ocrRes);
+        final a = analyzeLines(lines);
+        final bno = batchNo(lines.map((e) => e.text).toList());
+        return OutputReviewCandidate(
+          orderNum: orderOf(a),
+          tid: a.tid,
+          amount: round2(a.val),
+          txn: a.txn,
+          batchNo: bno,
+          date: a.date,
+          pass: passName,
+          rotationDeg: rot,
+          dpiUsed: dpi,
+        );
+      }
+
+      Future<OutputReviewSlice> readSliceBlind({
+        required int pageIdx,
+        required int pageNo,
+        required int sliceNo,
+        required String slicePath,
+        required ({int x0, int x1})? cropFrac,
+        required int totalW,
+      }) async {
+        final reads = <OutputReviewCandidate>[];
+        // تمريرة 1: خام 220 DPI
+        final c1 = await runOcrPass(slicePath, 'raw220', 0, 220);
+        reads.add(c1);
+        if (stopReq) {
+          return voteOutputReviewReads(
+            pageNo: pageNo,
+            sliceNo: sliceNo,
+            reads: reads,
+          );
+        }
+        // تمريرة 2: محسّنة 220 DPI
+        final enhPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_enh.jpg';
+        await enhanceImageAsync(slicePath, enhPath);
+        final c2 = await runOcrPass(enhPath, 'enh220', 0, 220);
+        reads.add(c2);
+
+        bool agrees() =>
+            c1.isValid &&
+            c2.isValid &&
+            c1.orderNum == c2.orderNum &&
+            (c1.amount - c2.amount).abs() < 0.005 &&
+            c1.txn != null &&
+            c2.txn != null &&
+            c1.txn == c2.txn;
+
+        // تمريرة 3: رمادي عالي التباين (عند الخلاف أو نقص الماكينة/المبلغ/المعاملات)
+        if (!agrees()) {
+          final hcPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_hc.jpg';
+          await Isolate.run(() => _makeHighContrastGray(slicePath, hcPath));
+          final c3 = await runOcrPass(hcPath, 'hc220', 0, 220);
+          reads.add(c3);
+        }
+
+        // DPI تكيّفي 300: لو لسه فيه خلاف أو مش مقروء، أعد رندرة الصفحة دي لوحدها بدقة 300 DPI
+        final preVote = voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+        );
+        if (!stopReq && preVote.unreadable) {
+          final hiPage = await renderOnePage(pageIdx, 300, '300');
+          if (hiPage != null) {
+            var hiSlicePath = hiPage;
+            if (cropFrac != null) {
+              final hiSlice = '${sessionDir.path}/p${pageNo}_s${sliceNo}_300.png';
+              final okCrop = await Isolate.run(() {
+                final im = img.decodeImage(File(hiPage).readAsBytesSync());
+                if (im == null) return false;
+                final rx0 = (cropFrac.x0 * im.width / totalW).round().clamp(0, im.width - 1);
+                final rx1 = (cropFrac.x1 * im.width / totalW).round().clamp(rx0 + 1, im.width);
+                final cp = img.copyCrop(im, x: rx0, y: 0, width: rx1 - rx0, height: im.height);
+                File(hiSlice).writeAsBytesSync(img.encodePng(cp));
+                return true;
+              });
+              if (okCrop) hiSlicePath = hiSlice;
+            }
+            reads.add(await runOcrPass(hiSlicePath, 'raw300', 0, 300));
+          }
+        }
+
+        // تدوير تلقائي (90°/180°/270°): لو الصفحة لسه مش مقروءة خالص (ماكينة أو مبلغ مفقود)
+        var postVote = voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+        );
+        if (postVote.unreadable &&
+            reads.every((r) => !r.isValid)) {
+          for (final deg in const [90, 180, 270]) {
+            if (stopReq) break;
+            final rotPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_r$deg.png';
+            await Isolate.run(() => _rotateImageFile(slicePath, rotPath, deg));
+            final cr = await runOcrPass(rotPath, 'rot$deg', deg, 220);
+            if (cr.isValid) {
+              reads.add(cr);
+              final enhRot = '${sessionDir.path}/p${pageNo}_s${sliceNo}_r${deg}_enh.jpg';
+              await enhanceImageAsync(rotPath, enhRot);
+              reads.add(await runOcrPass(enhRot, 'rot${deg}enh', deg, 220));
+              break;
+            }
+          }
+        }
+
+        final voted = voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+        );
+        if (voted.notes.isEmpty && !voted.unreadable) return voted;
+        final thumb = await Isolate.run(() => _makeThumbBytes(slicePath));
+        return voteOutputReviewReads(
+          pageNo: pageNo,
+          sliceNo: sliceNo,
+          reads: reads,
+          previewBytes: thumb,
+        );
+      }
+
+      // 2) رندرة وقراءة عمياء صفحة صفحة (مع تقسيم أعمى للصفحات المضمومة)
+      final reviewSlices = <OutputReviewSlice>[];
+      for (var i = 0; i < 400; i++) {
         if (stopReq) break;
         if (mounted) {
           setState(() {
-            progress = (i + 1) / pages.length;
-            status =
-                'براجع ملف الخروج: صفحة ${i + 1} من ${pages.length}...';
+            status = 'مراجعة عمياء مستقلة: صفحة ${i + 1}...';
           });
         }
+        final rendered = await renderOnePage(i, 220, '220');
+        if (rendered == null) break;
+        rawPageCount++;
         try {
-          final rawRes = await _ocr(rec, pages[i].path);
-          final raw = analyzeLines(toLines(rawRes));
-          final enhPath = '$tmpDir/output_review_enh.jpg';
-          await enhanceImageAsync(pages[i].path, enhPath);
-          final enhRes = await _ocr(rec, enhPath);
-          final enh = analyzeLines(toLines(enhRes));
-          final rawOrder = orderOf(raw);
-          final enhOrder = orderOf(enh);
-          final rawOk = rawOrder != null && raw.val > 0;
-          final enhOk = enhOrder != null && enh.val > 0;
-          if (rawOk &&
-              enhOk &&
-              rawOrder == enhOrder &&
-              (raw.val - enh.val).abs() < 0.005) {
-            reviewPages.add((
-              orderNum: rawOrder,
-              amount: round2(raw.val),
-              txn: raw.txn ?? enh.txn,
-            ));
-            if (raw.txn != null && enh.txn != null && raw.txn != enh.txn) {
-              notes[rawOrder] =
-                  'عدد المعاملات اتقرا مرة ${raw.txn} ومرة ${enh.txn}';
+          final pagePath = rendered;
+          final splitInfo = await Isolate.run(() {
+            final im = img.decodeImage(File(pagePath).readAsBytesSync());
+            if (im == null) {
+              return (w: 0, slices: <String>[], bounds: <({int x0, int x1})>[]);
             }
-          } else if (rawOk != enhOk) {
-            final a = rawOk ? raw : enh;
-            final n = rawOk ? rawOrder : enhOrder;
-            reviewPages.add((orderNum: n, amount: round2(a.val), txn: a.txn));
-            notes[n!] = 'الصفحة ${i + 1} اتقرت مرة واحدة بس';
+            final parts = detectVerticalReceiptSplits(im);
+            if (parts.length < 2) {
+              return (w: im.width, slices: <String>[], bounds: parts);
+            }
+            final files = <String>[];
+            for (var si = 0; si < parts.length; si++) {
+              final p = parts[si];
+              final sp = '${sessionDir.path}/p${i + 1}_s${si + 1}_crop.png';
+              final cp = img.copyCrop(im, x: p.x0, y: 0, width: p.x1 - p.x0, height: im.height);
+              File(sp).writeAsBytesSync(img.encodePng(cp));
+              files.add(sp);
+            }
+            return (w: im.width, slices: files, bounds: parts);
+          });
+
+          if (splitInfo.slices.length >= 2) {
+            final partBounds = splitInfo.bounds;
+            final sliceResults = <OutputReviewSlice>[];
+            for (var si = 0; si < splitInfo.slices.length; si++) {
+              if (stopReq) break;
+              sliceResults.add(
+                await readSliceBlind(
+                  pageIdx: i,
+                  pageNo: i + 1,
+                  sliceNo: si + 1,
+                  slicePath: splitInfo.slices[si],
+                  cropFrac: si < partBounds.length ? partBounds[si] : null,
+                  totalW: splitInfo.w,
+                ),
+              );
+            }
+            // لو التقسيم العمى طلّع أقل من إيصالين صالحين، ارجع لقراءة الصفحة كاملة (منع تقسيم خاطئ)
+            if (sliceResults.where((s) => s.isValid).length >= 2) {
+              reviewSlices.addAll(sliceResults);
+            } else {
+              reviewSlices.add(
+                await readSliceBlind(
+                  pageIdx: i,
+                  pageNo: i + 1,
+                  sliceNo: 1,
+                  slicePath: pagePath,
+                  cropFrac: null,
+                  totalW: splitInfo.w,
+                ),
+              );
+            }
           } else {
-            unreadablePages.add(i + 1);
-            final n = rawOrder ?? enhOrder;
-            if (n != null) {
-              notes[n] =
-                  'الصفحة ${i + 1} اتقرت برقمين مختلفين: '
-                  '${raw.val.toStringAsFixed(2)} و ${enh.val.toStringAsFixed(2)}';
-            }
-            _dbg(
-              'OUTPUT_REVIEW_DIFF page=${i + 1} rawTid=${raw.tid} raw=${raw.val} '
-              'enhTid=${enh.tid} enh=${enh.val}',
+            reviewSlices.add(
+              await readSliceBlind(
+                pageIdx: i,
+                pageNo: i + 1,
+                sliceNo: 1,
+                slicePath: pagePath,
+                cropFrac: null,
+                totalW: math.max(1, splitInfo.w),
+              ),
             );
           }
         } catch (e) {
-          unreadablePages.add(i + 1);
+          final thumb = await Isolate.run(() => _makeThumbBytes(rendered));
+          reviewSlices.add(
+            OutputReviewSlice(
+              pageNo: i + 1,
+              sliceNo: 1,
+              unreadable: true,
+              notes: ['صفحة ${i + 1}: تعذرت قراءتها ($e)'],
+              previewBytes: thumb,
+            ),
+          );
           _dbg('OUTPUT_REVIEW_PAGE_FAIL page=${i + 1} $e');
         }
       }
       if (stopReq) {
         if (mounted) {
-          setState(
-            () => status = 'وقفت المراجعة. النتيجة الأولى زي ما هي.',
-          );
+          setState(() => status = 'وقفت المراجعة. النتيجة الأولى زي ما هي.');
         }
         return;
       }
-      final review = aggregateOutputReviewPages(reviewPages);
-      final rows = compareOutputReviewTotals(
-        firstAmounts: first.amounts,
-        reviewAmounts: review.amounts,
-        firstTxns: first.txns,
-        reviewTxns: review.txns,
-        notes: notes,
+
+      if (rawPageCount == 0 && !stopReq) {
+        throw StateError('مش قادر أفتح صفحات ملف الخروج ${baseName(pdfPath)}');
+      }
+      // 3) الآن فقط — بعد انتهاء القراءة العمياء — ابدأ المقارنة!
+      final unreadableSlices = reviewSlices.where((s) => s.unreadable).toList();
+      final rows = compareOutputReviewBatchesAndTotals(
+        firstItems: [
+          for (final r in firstItems)
+            (orderNum: r.orderNum, amount: r.amount, txn: r.txn),
+        ],
+        reviewSlices: reviewSlices,
+        expectedDate: reportDate,
       );
-      final diffs = rows.where((r) => r.isDiff).toList();
-      final matched = rows.where((r) => !r.isDiff).length;
+
+      // الضلع التالت: قراءة عمياء مستقلة لملف الإكسيل اللي خرج (لو موجود)
+      final datedXlsx = reportDate == null
+          ? null
+          : '$outputDir/الاسكندريه $reportDate.xlsx';
+      final xlsxPath = (datedXlsx != null && File(datedXlsx).existsSync())
+          ? datedXlsx
+          : (reportDate == null &&
+                  standardXlsxPath != null &&
+                  File(standardXlsxPath!).existsSync()
+              ? standardXlsxPath
+              : null);
+      final xlsxData =
+          xlsxPath == null ? null : readExcelUnitTotalsBlind(File(xlsxPath));
+
+      final matchedRows =
+          rows.where((r) => r.status == OutputReviewStatus.matched).toList();
+      final warnRows =
+          rows.where((r) => r.status == OutputReviewStatus.warn).toList();
+      final diffRows =
+          rows.where((r) => r.status == OutputReviewStatus.diff).toList();
+
       final firstTotal = round2(
-        first.amounts.values.fold(0.0, (a, b) => a + b),
+        firstItems.fold(0.0, (a, r) => a + r.amount),
       );
       final reviewTotal = round2(
-        review.amounts.values.fold(0.0, (a, b) => a + b),
+        reviewSlices.where((s) => s.isValid).fold(0.0, (a, s) => a + s.amount),
       );
-      final bad = diffs.isNotEmpty || unreadablePages.isNotEmpty;
+      final xlsxTotal = xlsxData == null
+          ? null
+          : round2(xlsxData.totals.values.fold(0.0, (a, b) => a + b));
       final totalDiff = round2((firstTotal - reviewTotal).abs());
+      final sliceCountMismatch = reviewSlices.length != firstItems.length;
+      final xlsxMismatch =
+          xlsxTotal != null && (xlsxTotal - reviewTotal).abs() >= 0.005;
+
+      final overallStatus = (diffRows.isNotEmpty ||
+              unreadableSlices.isNotEmpty ||
+              totalDiff >= 0.005 ||
+              xlsxMismatch)
+          ? OutputReviewStatus.diff
+          : (warnRows.isNotEmpty || sliceCountMismatch || dateWarnBanner.isNotEmpty)
+              ? OutputReviewStatus.warn
+              : OutputReviewStatus.matched;
+
+      await _saveOutputReviewBadge(pdfFp, overallStatus);
+
+      final countNote = reviewSlices.length < firstItems.length
+          ? '\n⚠️ الإيصالات المقروءة (${reviewSlices.length}) أقل من الباتشات الأولى (${firstItems.length}) — ممكن فيه صفحة ناقصة.'
+          : (reviewSlices.length > firstItems.length
+              ? '\n⚠️ الإيصالات المقروءة (${reviewSlices.length}) أكتر من الباتشات الأولى (${firstItems.length}) — ممكن فيه صفحة زيادة أو مكررة.'
+              : '');
+      final headerTxt =
+          'راجعت ${rawPageCount} صفحة (${reviewSlices.length} إيصال): ${baseName(pdfPath)}'
+          '${dateWarnBanner.isEmpty ? '' : '\n$dateWarnBanner'}'
+          '$countNote'
+          '${unreadableSlices.isEmpty ? '' : '\n🔴 أجزاء ما اتقرتش: ${unreadableSlices.map((s) => 'ص${s.pageNo}').toSet().join(' ، ')}.'}';
       final summary =
-          'راجعت ملف الخروج (${pages.length} صفحة): ${baseName(pdf)}'
-              '${pages.length < firstItems.length ? '\n⚠️ الصفحات أقل من عدد الباتشات في النتيجة الأولى (${firstItems.length})، الملف ممكن يكون ناقص أو مش بتاع النتيجة دي.' : ''}\n' +
-          (bad
-              ? '✅ $matched ماكينة زي النتيجة الأولى.\n'
-                    '${diffs.isEmpty ? '' : '⚠️ ${diffs.length} ماكينة محتاجة تبص عليها تحت.\n'}'
-                    '${unreadablePages.isEmpty ? '' : '⚠️ صفحات ما اتقرتش: ${unreadablePages.join(' ، ')}.\n'}'
-                    'الإجمالي الأول: ${firstTotal.toStringAsFixed(2)}\n'
-                    'إجمالي المراجعة: ${reviewTotal.toStringAsFixed(2)}\n'
-                    'الفرق بينهم: ${totalDiff.toStringAsFixed(2)}'
-              : '✅ كل الماكينات (${rows.length}) زي النتيجة الأولى.\n'
-                    'الإجمالي: ${firstTotal.toStringAsFixed(2)}');
+          '$headerTxt\n'
+          '🟢 ${matchedRows.length} مطابق • 🟡 ${warnRows.length} محتاج نظرة • 🔴 ${diffRows.length} فرق حقيقي\n'
+          '${totalDiff < 0.005 ? 'الإجمالي: ${firstTotal.toStringAsFixed(2)} (مطابق ماليًا)' : 'الأول: ${firstTotal.toStringAsFixed(2)} / المراجعة: ${reviewTotal.toStringAsFixed(2)} (الفرق ${totalDiff.toStringAsFixed(2)})'}'
+          '${xlsxTotal == null ? '' : '\nالإكسيل: ${xlsxTotal.toStringAsFixed(2)}${xlsxMismatch ? ' ⚠️ مختلف عن الـ PDF' : ' ✅ مطابق'}'}';
+
       if (mounted) setState(() => status = summary);
       logScan(
         tab: 'home',
-        title: bad ? '⚠️ في فرق في مراجعة ملف الخروج' : '✅ مراجعة ملف الخروج تمام',
+        title: overallStatus == OutputReviewStatus.diff
+            ? '🔴 فرق في مراجعة ملف الخروج'
+            : (overallStatus == OutputReviewStatus.warn
+                ? '🟡 مراجعة الخروج محتاجة نظرة'
+                : '🟢 مراجعة ملف الخروج مطابقة تمامًا'),
         text:
-            '${baseName(pdf)} • ${pages.length} صفحة • $matched زي الأولى • '
-            '${diffs.length} محتاجة تبص عليها • ⏱ ${fmtElapsed(sw.elapsed)}',
-        bad: bad,
+            '${baseName(pdfPath)} • ${rawPageCount}ص/${reviewSlices.length}إ • '
+            'مطابق ${matchedRows.length} • نظرة ${warnRows.length} • فرق ${diffRows.length} • '
+            '⏱ ${fmtElapsed(sw.elapsed)}',
+        bad: overallStatus == OutputReviewStatus.diff,
       );
       if (!mounted) return;
-      String machineLine(OutputReviewRow r) {
-        final name = machineLabel(r.orderNum);
-        if (!r.isDiff) {
-          final txn = r.firstTxn ?? r.reviewTxn;
-          return '• $name: ${(r.firstAmount ?? 0).toStringAsFixed(2)}'
-              '${txn == null ? '' : ' (معاملات $txn)'} ✅ مطابق';
-        }
-        if (r.reviewAmount == null && r.firstAmount != null) {
-          return '• $name: موجودة في النتيجة الأولى (${r.firstAmount!.toStringAsFixed(2)}) ومش موجودة في المراجعة ⚠️';
-        }
-        if (r.firstAmount == null && r.reviewAmount != null) {
-          return '• $name: مش موجودة في النتيجة الأولى، وفي المراجعة (${r.reviewAmount!.toStringAsFixed(2)}) ⚠️';
-        }
-        if (r.firstAmount != null &&
-            r.reviewAmount != null &&
-            (r.firstAmount! - r.reviewAmount!).abs() >= 0.005) {
-          return '• $name: الأول ${r.firstAmount!.toStringAsFixed(2)}، والمراجعة ${r.reviewAmount!.toStringAsFixed(2)} ⚠️';
-        }
-        if (r.firstTxn != r.reviewTxn) {
-          return '• $name: المبلغ زي بعضه، بس عدد المعاملات الأول ${r.firstTxn ?? '؟'} والمراجعة ${r.reviewTxn ?? '؟'} ⚠️';
-        }
-        return '• $name: محتاجة تبص عليها ⚠️';
+
+      void showPreview(OutputReviewSlice s) {
+        if (s.previewBytes == null) return;
+        showDialog<void>(
+          context: context,
+          builder: (pCtx) => Dialog(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'صفحة ${s.pageNo}${s.sliceNo > 1 ? ' • جزء ${s.sliceNo}' : ''}'
+                          '${s.orderNum != null ? ' • ${machineLabel(s.orderNum)}' : ''}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(pCtx),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: InteractiveViewer(
+                    maxScale: 4,
+                    child: Image.memory(s.previewBytes!),
+                  ),
+                ),
+                if (s.notes.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(s.notes.join('\n')),
+                  ),
+              ],
+            ),
+          ),
+        );
       }
 
-      // النتيجة وحدة وحدة: كل وحدة بماكيناتها وإجماليها ومطابق أو لا،
-      // والإجمالي الكلي في الآخر.
+      String machineLine(OutputReviewRow r) {
+        final name = machineLabel(r.orderNum);
+        final pgTxt = r.pages.isEmpty ? '' : ' [ص ${r.pages.join(',')}]';
+        final bTxt = r.batchNos.isEmpty ? '' : ' [باتش ${r.batchNos.join(',')}]';
+        if (r.status == OutputReviewStatus.matched) {
+          return '🟢 $name: ${(r.firstAmount ?? 0).toStringAsFixed(2)} — مطابق';
+        }
+        if (r.reviewAmount == null && r.firstAmount != null) {
+          return '🔴 $name: في الأولى (${r.firstAmount!.toStringAsFixed(2)}) ومش موجودة في المراجعة';
+        }
+        if (r.firstAmount == null && r.reviewAmount != null) {
+          return '🔴 $name: مش في الأولى، وفي المراجعة (${r.reviewAmount!.toStringAsFixed(2)})$bTxt$pgTxt';
+        }
+        if (r.amountDiffers) {
+          return '🔴 $name: الأول ${(r.firstAmount ?? 0).toStringAsFixed(2)} / المراجعة ${(r.reviewAmount ?? 0).toStringAsFixed(2)}$bTxt$pgTxt';
+        }
+        if (r.txnDiffers) {
+          return '🔴 $name: المبلغ ${(r.firstAmount ?? 0).toStringAsFixed(2)}، المعاملات الأول ${r.firstTxn} / المراجعة ${r.reviewTxn}$bTxt$pgTxt';
+        }
+        final icon = r.status == OutputReviewStatus.diff ? '🔴' : '🟡';
+        final txn = r.firstTxn ?? r.reviewTxn;
+        return '$icon $name: ${(r.firstAmount ?? 0).toStringAsFixed(2)}'
+            '${txn == null ? '' : ' (معاملات $txn)'}$bTxt$pgTxt'
+            '${r.status == OutputReviewStatus.diff ? ' — راجع الباتشات' : ' — مطابق ماليًا، محتاج نظرة'}';
+      }
+
+      // تجميع وحدة وحدة مع مقارنة مثلثية بإجمالي الوحدة في الإكسيل (لو موجود)
       final unitGroups = <String, List<OutputReviewRow>>{};
+      final unitExcelRow = <String, int?>{};
       for (final r in rows) {
         final tid = numToTid[r.orderNum];
         final info = tid != null ? terminals[tid] : null;
         final unit = info?.unitName.trim() ?? 'وحدة مش معروفة';
         unitGroups.putIfAbsent(unit, () => []).add(r);
+        unitExcelRow.putIfAbsent(unit, () => info?.excelRow);
       }
+
       final unitWidgets = <Widget>[];
       for (final entry in unitGroups.entries) {
         final unitRows = entry.value;
-        final unitFirst = round2(
-          unitRows.fold(0.0, (a, r) => a + (r.firstAmount ?? 0)),
-        );
-        final unitReview = round2(
-          unitRows.fold(0.0, (a, r) => a + (r.reviewAmount ?? 0)),
-        );
+        final unitFirst = round2(unitRows.fold(0.0, (a, r) => a + (r.firstAmount ?? 0)));
+        final unitReview = round2(unitRows.fold(0.0, (a, r) => a + (r.reviewAmount ?? 0)));
         final unitDiff = round2((unitFirst - unitReview).abs());
-        final unitOk = unitRows.every((r) => !r.isDiff) && unitDiff < 0.005;
+        final exRow = unitExcelRow[entry.key];
+        final exUnit = (xlsxData != null && exRow != null) ? xlsxData.totals[exRow] : null;
+        final exDiff = exUnit != null && (exUnit - unitReview).abs() >= 0.005;
+        final hasHard = unitRows.any((r) => r.isHardDiff) || unitDiff >= 0.005 || exDiff;
+        final hasWarn = unitRows.any((r) => r.isWarn);
         unitWidgets.add(const SizedBox(height: 12));
         unitWidgets.add(
-          Text(
-            entry.key,
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
+          Text(entry.key, style: const TextStyle(fontWeight: FontWeight.bold)),
         );
         for (final r in unitRows) {
+          final previews = r.problemSlices
+              .where((s) => s.previewBytes != null)
+              .toList();
           unitWidgets.add(
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${machineLine(r)}'
-                '${r.note.isEmpty ? '' : '\n  ${r.note}.'}',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${machineLine(r)}'
+                    '${r.notes.isEmpty ? '' : '\n  • ${r.notes.join('\n  • ')}'}',
+                  ),
+                  if (previews.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final ps in previews)
+                          TextButton.icon(
+                            onPressed: () => showPreview(ps),
+                            icon: const Icon(Icons.image_search, size: 16),
+                            label: Text(
+                              'معاينة ص${ps.pageNo}${ps.sliceNo > 1 ? '-${ps.sliceNo}' : ''}',
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
               ),
             ),
           );
         }
+        final foot = hasHard
+            ? (unitDiff >= 0.005
+                ? '🔴 إجمالي ${entry.key}: الأول ${unitFirst.toStringAsFixed(2)} / المراجعة ${unitReview.toStringAsFixed(2)} (الفرق ${unitDiff.toStringAsFixed(2)})'
+                : '🔴 إجمالي ${entry.key}: ${unitFirst.toStringAsFixed(2)} (مطابق ماليًا — في خلاف باتش/تكرار/إكسيل)')
+            : (hasWarn
+                ? '🟡 إجمالي ${entry.key}: ${unitFirst.toStringAsFixed(2)} (مطابق ماليًا — محتاج نظرة)'
+                : '🟢 إجمالي ${entry.key}: ${unitFirst.toStringAsFixed(2)} مطابق تمامًا');
+        final exLine = (exUnit == null || !exDiff)
+            ? ''
+            : '\n  الإكسيل: ${exUnit.toStringAsFixed(2)} ⚠️ مختلف عن الـ PDF';
         unitWidgets.add(
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
-              unitOk
-                  ? 'إجمالي ${entry.key}: ${unitFirst.toStringAsFixed(2)} ✅ مطابق'
-                  : 'إجمالي ${entry.key}: الأول ${unitFirst.toStringAsFixed(2)} / المراجعة ${unitReview.toStringAsFixed(2)} ⚠️ مش مطابق، الفرق ${unitDiff.toStringAsFixed(2)}',
+              '$foot$exLine',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
         );
       }
+
+      // أجزاء غير مقروءة تمامًا (مش مربوطة بماكينة)
+      final orphanUnreadable = unreadableSlices
+          .where((s) => s.orderNum == null && s.conflictOrderNums.isEmpty)
+          .toList();
+      if (orphanUnreadable.isNotEmpty) {
+        unitWidgets.add(const SizedBox(height: 12));
+        unitWidgets.add(
+          const Text(
+            '🔴 صفحات/أجزاء غير مقروءة',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        );
+        for (final s in orphanUnreadable) {
+          unitWidgets.add(
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              children: [
+                Text('• ${s.notes.join(' | ')}'),
+                if (s.previewBytes != null)
+                  TextButton.icon(
+                    onPressed: () => showPreview(s),
+                    icon: const Icon(Icons.image_search, size: 16),
+                    label: Text('معاينة ص${s.pageNo}'),
+                  ),
+              ],
+            ),
+          );
+        }
+      }
+
+      final dlgTitle = overallStatus == OutputReviewStatus.diff
+          ? '🔴 فروق في مراجعة الخروج'
+          : (overallStatus == OutputReviewStatus.warn
+              ? '🟡 مطابق ماليًا — محتاج نظرة'
+              : '🟢 المراجعة تمام ومطابقة');
+      final grandLine = totalDiff >= 0.005
+          ? '🔴 الإجمالي الكلي: الأول ${firstTotal.toStringAsFixed(2)} / المراجعة ${reviewTotal.toStringAsFixed(2)} (الفرق ${totalDiff.toStringAsFixed(2)})'
+          : (overallStatus == OutputReviewStatus.matched
+              ? '🟢 الإجمالي الكلي: ${firstTotal.toStringAsFixed(2)} مطابق تمامًا'
+              : (overallStatus == OutputReviewStatus.warn
+                  ? '🟡 الإجمالي الكلي: ${firstTotal.toStringAsFixed(2)} (مطابق ماليًا — محتاج نظرة)'
+                  : '🔴 الإجمالي الكلي: ${firstTotal.toStringAsFixed(2)} (مطابق ماليًا — في فرق باتش/تكرار/إكسيل)'));
+
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(bad ? '⚠️ في فرق في المراجعة' : '✅ المراجعة تمام'),
+          title: Text(dlgTitle),
           content: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
@@ -27003,22 +28061,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'راجعت ملف الخروج (${pages.length} صفحة): ${baseName(pdf)}'
-                    '${pages.length < firstItems.length ? '\n⚠️ الصفحات أقل من عدد الباتشات في النتيجة الأولى (${firstItems.length})، الملف ممكن يكون ناقص أو مش بتاع النتيجة دي.' : ''}'
-                    '${unreadablePages.isEmpty ? '' : '\n⚠️ صفحات ما اتقرتش: ${unreadablePages.join(' ، ')}.'}'
-                    '\n✅ $matched ماكينة مطابقة'
-                    '${diffs.isEmpty ? '' : '، ⚠️ ${diffs.length} ماكينة محتاجة تبص عليها'}',
+                    '$headerTxt\n'
+                    '🟢 ${matchedRows.length} مطابق • 🟡 ${warnRows.length} محتاج نظرة • 🔴 ${diffRows.length} فرق حقيقي\n'
+                    '⏱ ${fmtElapsed(sw.elapsed)}',
                   ),
                   ...unitWidgets,
                   const SizedBox(height: 14),
                   Text(
-                    bad
-                        ? 'الإجمالي الكلي: الأول ${firstTotal.toStringAsFixed(2)} / المراجعة ${reviewTotal.toStringAsFixed(2)} ⚠️ الفرق ${totalDiff.toStringAsFixed(2)}'
-                        : 'الإجمالي الكلي: ${firstTotal.toStringAsFixed(2)} ✅ مطابق',
+                    grandLine +
+                        (xlsxTotal == null
+                            ? ''
+                            : '\nإجمالي الإكسيل: ${xlsxTotal.toStringAsFixed(2)}${xlsxMismatch ? ' ⚠️ مختلف عن الـ PDF' : ' ✅'}'),
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
-                  const Text('دي مراجعة بس، ما غيّرتش حاجة في النتيجة ولا الملف.'),
+                  const Text(
+                    'قراءة مستقلة من الـ PDF من غير كاش الفحص الأول — ما غيّرتش حاجة في النتيجة ولا الملفات.',
+                  ),
                 ],
               ),
             ),
@@ -27042,6 +28101,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } finally {
       try {
         await rec.close();
+      } catch (_) {}
+      try {
+        if (sessionDir.existsSync()) sessionDir.deleteSync(recursive: true);
       } catch (_) {}
       if (mounted) {
         setState(() {
@@ -31300,11 +32362,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
           // مراجعة ملف الخروج بلاطة زي باقي الأزرار في صف المخرجات،
           // مش جنب «فحص التقفيل» اللي تحت ومش لوحدها في صف.
-          _quickBtnG(
-            context,
-            Icons.fact_check_outlined,
-            _l(context, 'مراجعة الخروج', 'Review output'),
-            busy || pdf == null ? null : reviewOutputFile,
+          Builder(
+            builder: (context) {
+              final badge = _outputReviewBadgeFor(pdf);
+              return _quickBtnG(
+                context,
+                Icons.fact_check_outlined,
+                _l(context, 'مراجعة الخروج', 'Review output'),
+                busy || pdf == null ? null : reviewOutputFile,
+                badge: badge.$1,
+                badgeColor: badge.$2,
+              );
+            },
           ),
           _quickBtnG(
             context,
