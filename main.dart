@@ -14810,6 +14810,21 @@ String csNormStoredCard(String s) {
 // آخر4، من غير ما تغير القيمة المخزنة ولا البحث.
 String csCardDisplay(String card) =>
     card.isEmpty ? card : '\u202A${csNormStoredCard(card)}\u202C';
+
+// خانة بحث الكارت عربي RTL: لصق رقم منسوخ أول6******آخر4 فيها كان
+// بيبان معكوس المجموعات حوالين النجوم رغم إن قيمته صح والبحث شغال.
+// لو النص كارت مقنّع كامل بنعرضه بعلامات LTR وبنصلح ترتيبه لو اتلصق
+// معكوس، من غير ما نغير شكل الخانة ولا أيقوناتها. الكتابة العادية
+// (أول6 أو آخر4 بس) بتفضل زي ما هي.
+String csCardQueryDisplay(String v) {
+  final t = v.trim();
+  final masked = RegExp(
+    r'^(\d{6}|\d{4})[\s\*xX•·#-]{2,}(\d{4}|\d{6})$',
+  ).hasMatch(t);
+  if (!masked) return v;
+  final norm = csNormStoredCard(t);
+  return norm == t && v.contains('\u202A') ? v : csCardDisplay(norm);
+}
 // فحص الكروت شغال في الخلفية دلوقتي (بعد الفحص العادي): فحص كروت
 // تاني يدوي ما يبدأش فوقه عشان ملف الصفحة المؤقت واحد.
 bool cardsBgRunningG = false;
@@ -16003,11 +16018,14 @@ class _CardStatsPageState extends State<CardStatsPage> {
   }
 
   void _copyCard(String card) {
+    // النسخ نفسه بصيغة المطبوع أول6******آخر4 من غير علامات اتجاه خفية،
+    // عشان اللصق في الإكسل أو أي مكان يفضل رقم نضيف. الانعكاس اللي كان
+    // بيبان سببه عرض خانة البحث RTL، واتصلح في عرضها تحت.
     final clean = csNormStoredCard(card);
     Clipboard.setData(ClipboardData(text: clean));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: w.Text('اتنسخ رقم الكارت: $clean'),
+        content: w.Text('اتنسخ رقم الكارت: ${csCardDisplay(clean)}'),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -16357,7 +16375,18 @@ class _CardStatsPageState extends State<CardStatsPage> {
                                   ),
                             isDense: true,
                           ),
-                          onChanged: (_) => setState(() {}),
+                          onChanged: (v) {
+                            final shown = csCardQueryDisplay(v);
+                            if (shown != v) {
+                              queryCtl.value = TextEditingValue(
+                                text: shown,
+                                selection: TextSelection.collapsed(
+                                  offset: shown.length,
+                                ),
+                              );
+                            }
+                            setState(() {});
+                          },
                         ),
                       ),
                       const SizedBox(width: 4),
