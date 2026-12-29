@@ -7098,6 +7098,7 @@ class SysTotal {
   String? stripTid;
   String? paperTid; // الترمنل المقروء من الورقة نفسها (قبل الشريط)
   int? manualTotal; // إجمالي العمليات اللي اتكتب يدوي من شاشة التعديل (بيتحفظ مع التصحيح)
+  int? groupedTxn; // معاملات مجمعة: السيستم بيعدّها لوحدها والباتش بيجمعها
   String? reviewedMsg; // نص المراجعة اللي اتأكد عليها بـ ✓ (بيتحفظ مع التصحيح)
   String? srcKey; // v106: مفتاح الصورة الأصلية (اسم:حجم) علشان «دي صورة باتش» من ⋮ الكارت
   bool trashed = false; // حذف يدوي: في السلة، بره العد والمطابقة والمراجعة
@@ -7136,6 +7137,7 @@ class SysTotal {
     if (paperTid != null) 'pt': paperTid,
     if (srcKey != null) 'sk': srcKey,
     if (trashed) 'tr': true,
+    if (groupedTxn != null) 'gtx': groupedTxn,
   };
 
   static SysTotal fromJson(Map m) =>
@@ -7158,6 +7160,7 @@ class SysTotal {
         )
         ..srcKey = m['sk'] as String?
         ..trashed = m['tr'] == true
+        ..groupedTxn = (m['gtx'] as num?)?.toInt()
         ..notToday = m['nt'] == true
         ..notTodayKeepDay = m['ntk'] is String ? m['ntk'] as String : null;
 }
@@ -8401,6 +8404,16 @@ ReceiptItem _receiptFromCache(Map<String, dynamic> c, String key, String path) {
   return item;
 }
 
+double? latestAmtAmount(List<SysTotal> sys, int orderNum) {
+  SysTotal? best;
+  for (final sy in sys) {
+    if (sy.notToday || sy.tid == null || sy.amount == null) continue;
+    if (terminals[sy.tid]?.orderNum != orderNum) continue;
+    if (best == null || sy.printed.compareTo(best.printed) > 0) best = sy;
+  }
+  return best?.amount;
+}
+
 void _publishClosing(
   List<ReceiptItem> items, [
   List<SysTotal> sys = const <SysTotal>[],
@@ -8423,6 +8436,13 @@ void _publishClosing(
     sums.remove(n);
   }
   batchTxnByNum = Map<int, int>.from(sums);
+  final groupedBatch = <int, int>{};
+  for (final it in items) {
+    if (!it.counts || it.groupedTxn == null) continue;
+    final n =
+        it.orderNum ?? (it.tid != null ? terminals[it.tid]?.orderNum : null);
+    if (n != null) groupedBatch[n] = (groupedBatch[n] ?? 0) + it.groupedTxn!;
+  }
   final amts = <int, double>{};
   final badAmt = <int>{};
   for (final it in items) {
@@ -8472,6 +8492,32 @@ void _publishClosing(
     }
   }
   sysTxnByNum = sysMap;
+  // المجمعة: المكتوبة في السيستم تغلب مجموع الباتشات لو اختلفوا (نفس الرقم
+  // بيتكتب في المكانين، فمش بيتجمع مرتين)، وبعدها فرق السيستم عن الباتش
+  // لو المبلغ مطابق. العدد المتوقع للإيصالات يفضل الباتش مش السيستم.
+  final grouped = <int, int>{...groupedBatch};
+  for (final e in latest.entries) {
+    final n = terminals[e.key]?.orderNum;
+    if (n != null && e.value.groupedTxn != null) {
+      grouped[n] = e.value.groupedTxn!;
+    }
+  }
+  for (final e in sysMap.entries) {
+    final b = batchTxnByNum[e.key];
+    final ba = amts[e.key];
+    final sa = latestAmtAmount(sys, e.key);
+    if (!grouped.containsKey(e.key) &&
+        b != null &&
+        e.value > b &&
+        ba != null &&
+        sa != null &&
+        round2(ba - sa) == 0) {
+      grouped[e.key] = e.value - b;
+    }
+    final g = grouped[e.key] ?? 0;
+    if (g > 0 && b != null) sums[e.key] = b;
+  }
+  groupedTxnByNum = grouped;
   final latestAmt = <String, SysTotal>{};
   for (final sy in sys) {
     if (sy.notToday || sy.tid == null || sy.amount == null) continue;
@@ -8798,6 +8844,7 @@ Future<void> wipeEverything(BuildContext context) async {
   closingTxn.value = <int, int>{};
   sysTxnByNum = <int, int>{};
   batchTxnByNum = <int, int>{};
+  groupedTxnByNum = <int, int>{};
   batchAmtByNum = <int, double>{};
   sysAmtByNum = <int, double>{};
   machCountByNum = <int, int>{};
@@ -22664,6 +22711,7 @@ class ReceiptItem {
   int? txn; // عدد معاملات الباتش المقروء من إيصال الإقفال
   bool txnManual =
       false; // العدد اتكتب يدوي في المراجعة (بيغلب القراءة الأوتوماتيك وبيتحفظ)
+  int? groupedTxn; // معاملات مجمعة في الباتش ده (السيستم بيعدّها لوحدها)
   bool reprintSummary;
   bool missingBatchClosed;
   bool reviewOk = false; // علّمته «صح» في المراجعة: بره المراجعة ومتحفظ
@@ -22732,6 +22780,7 @@ class ReceiptItem {
     'dfix': dateFix,
     'txn': txn,
     'txm': txnManual,
+    if (groupedTxn != null) 'gtx': groupedTxn,
     'rep': reprintSummary,
     'nobc': missingBatchClosed,
     'cands': cands,
@@ -22778,6 +22827,7 @@ class ReceiptItem {
     it.reviewOk = m['rok'] == true;
     it.txn = (m['txn'] as num?)?.toInt();
     it.txnManual = m['txm'] == true;
+    it.groupedTxn = (m['gtx'] as num?)?.toInt();
     it.cands = ((m['cands'] as List?) ?? const [])
         .map((e) => (e as num).toDouble())
         .toList();
@@ -23966,6 +24016,7 @@ void saveFix(ReceiptItem item) {
       if (item.dupDecision != null) 'dup': item.dupDecision,
       if (item.ign != null) 'ign': item.ign,
       if (item.txnManual) 'txn': item.txn,
+      'gtx': item.groupedTxn,
       if (item.dateFix != null) 'date': item.dateFix,
       if (item.notTodayKeepDay != null) 'ntk': item.notTodayKeepDay,
       'rok': item.reviewOk,
@@ -24026,6 +24077,9 @@ void applyReceiptFix(ReceiptItem item, Map<String, dynamic> fixes, String key) {
       item.txn = (fx['txn'] as num?)?.toInt();
       item.txnManual = item.txn != null;
     }
+    if (fx.containsKey('gtx')) {
+      item.groupedTxn = (fx['gtx'] as num?)?.toInt();
+    }
     final fd = fx['date'];
     if (fd is String) {
       item.date = fd;
@@ -24073,6 +24127,7 @@ void saveSysFix(SysTotal value) {
       if (value.reviewedMsg != null) 'rv': value.reviewedMsg,
       if (value.notTodayKeepDay != null) 'ntk': value.notTodayKeepDay,
       if (value.manualTotal != null) 'mt': value.manualTotal,
+      'gtx': value.groupedTxn,
       'tr': value.trashed,
     };
     m['sys:${value.file}'] = record;
@@ -24102,6 +24157,7 @@ void applySysFix(SysTotal s) {
   if (fx['rv'] is String) s.reviewedMsg = fx['rv'] as String;
   if (fx['ntk'] is String) s.notTodayKeepDay = fx['ntk'] as String;
   if (fx['mt'] is num) s.manualTotal = (fx['mt'] as num).toInt();
+  if (fx.containsKey('gtx')) s.groupedTxn = (fx['gtx'] as num?)?.toInt();
   if (fx['tr'] is bool) s.trashed = fx['tr'] as bool;
   if (fx['cnt'] == true) {
     final stx = (fx['tx'] as num?)?.toInt();
@@ -29637,7 +29693,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String _sysOkSig(SysTotal s) {
     final n = s.tid != null ? terminals[s.tid]?.orderNum : null;
     return 'ok|${s.tid}|${s.amount}|${s.txn}|${s.txnAll}|${s.manualTotal}'
-        '|${_batchTotalFor(n)}|${_batchTxnFor(n)}|${s.review}';
+        '|${_batchTotalFor(n)}|${_batchTxnFor(n)}|${s.groupedTxn}|${s.review}';
   }
 
   bool _sysMarkedOk(SysTotal s) =>
@@ -29764,7 +29820,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return true;
     }
     final cnt = sysCountOf(s), bx = _batchTxnFor(n);
-    return cnt != null && bx != null && bx != cnt;
+    final grouped = s.groupedTxn ?? groupedTxnFor(n, batch: bx, sys: cnt);
+    return cnt != null && bx != null && bx + grouped != cnt;
   }
 
   // محتاج انتباه في صفحة السيستم: مراجعة ماكينة/بيانات ناقصة أو مشكلة رقمية (تعليم صح بيخرّجها)
@@ -29817,9 +29874,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               );
       }
     }
-    final txnNote = (cnt != null && bx != null && bx != cnt)
-        ? _flagChip(context, 'معاملات الباتش $bx والسيستم $cnt', kErr)
-        : null;
+    final grouped = s.groupedTxn ?? groupedTxnFor(n, batch: bx, sys: cnt);
+    final txnNote = (cnt != null && bx != null && bx + grouped != cnt)
+        ? _flagChip(
+            context,
+            'معاملات الباتش $bx${grouped > 0 ? ' + مجمعة $grouped' : ''} والسيستم $cnt',
+            kErr,
+          )
+        : (grouped > 0
+              ? _flagChip(context, 'مجمعة $grouped', kInfo)
+              : null);
     final reviewMsg = _sysReviewMsg(s);
     final card = Card(
       margin: const EdgeInsets.symmetric(vertical: 3),
@@ -29871,7 +29935,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
             w.Text(
-              'TID: ${s.tid ?? 'غير مقروء'} | المعاملات: ${cnt ?? 'غير محسوبة'}',
+              'TID: ${s.tid ?? 'غير مقروء'} | المعاملات: ${cnt ?? 'غير محسوبة'}${grouped > 0 ? ' | مجمعة: $grouped' : ''}',
               style: const TextStyle(fontSize: kFsSm),
             ),
             if (matchLine != null)
@@ -30169,6 +30233,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ? '\n⚠️ قراءة تانية: ${item.alt!.toStringAsFixed(2)}'
         : '';
     final txnStr = item.txn != null ? ' | المعاملات: ${item.txn}' : '';
+    final groupedStr = (item.groupedTxn ?? 0) > 0 ? ' | مجمعة: ${item.groupedTxn}' : '';
     final extra = StringBuffer();
     if (item.reprintSummary) {
       extra.write(
@@ -30224,7 +30289,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : item.userExcluded
         ? '\n🚫 مستبعد (مكرر)'
         : '';
-    return 'TID: ${item.tid ?? 'غير محدد'}$sfx | المبلغ: ${item.amount.toStringAsFixed(2)} ج.م$txnStr$bt$sysStr${flags ? '$alt$dup$unu$extra' : ''}';
+    return 'TID: ${item.tid ?? 'غير محدد'}$sfx | المبلغ: ${item.amount.toStringAsFixed(2)} ج.م$txnStr$groupedStr$bt$sysStr${flags ? '$alt$dup$unu$extra' : ''}';
   }
 
   void writeReport(String date) {
@@ -30290,8 +30355,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               }
               tx += x.txn!;
             }
-            if (txOk && tx != sysCountOf(sy0)) {
-              flags.add('معاملات الباتش $tx والسيستم ${sysCountOf(sy0)}');
+            final grouped =
+                sy0.groupedTxn ??
+                groupedTxnFor(r.orderNum, batch: tx, sys: sysCountOf(sy0));
+            if (txOk && tx + grouped != sysCountOf(sy0)) {
+              flags.add(
+                'معاملات الباتش $tx${grouped > 0 ? ' + مجمعة $grouped' : ''} والسيستم ${sysCountOf(sy0)}',
+              );
             }
           }
         }
@@ -30299,6 +30369,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final mark = flags.isEmpty ? '✓' : '⚠️';
         final extra = flags.isEmpty ? '' : '   [${flags.join(' | ')}]';
         final txnStr = r.txn != null ? ' | معاملات: ${r.txn}' : '';
+        final groupedStr = (r.groupedTxn ?? 0) > 0 ? ' | مجمعة: ${r.groupedTxn}' : '';
         final sy = (r.ignoredDoc || r.userExcluded || r.notToday)
             ? null
             : _sysOf(r);
@@ -30307,7 +30378,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             : '';
         sb.writeln(
           '$mark ${baseName(r.path)}  ${r.unitName ?? '??'}  '
-          '${r.amount.toStringAsFixed(2)}$txnStr$sysTxt$extra',
+          '${r.amount.toStringAsFixed(2)}$txnStr$groupedStr$sysTxt$extra',
         );
       }
       sb.writeln(line);
@@ -33424,12 +33495,16 @@ class _SysReviewPageState extends State<SysReviewPage>
     final amount = double.tryParse(amtCtl.text.replaceAll(',', '').trim());
     return tid != widget.sys.tid ||
         amount != widget.sys.amount ||
-        cntCtl.text.trim() != cnt0;
+        cntCtl.text.trim() != cnt0 ||
+        groupedCtl.text.trim() != grouped0;
   }
 
   // صورة تانية في السحب: اتعدلت فعلاً من ساعة ما اتفتحت
   bool get _touched =>
-      tid != _tid0 || amtCtl.text != _amt0 || cntCtl.text.trim() != cnt0;
+      tid != _tid0 ||
+      amtCtl.text != _amt0 ||
+      cntCtl.text.trim() != cnt0 ||
+      groupedCtl.text.trim() != grouped0;
   late final String? _tid0;
   late final String _amt0;
 
@@ -33460,6 +33535,19 @@ class _SysReviewPageState extends State<SysReviewPage>
       sysCountOf(widget.sys)?.toString() ??
       ''; // متناقض = فاضي لحد ما تكتبه بنفسك
   late final TextEditingController cntCtl = TextEditingController(text: cnt0);
+  late final String grouped0 =
+      widget.sys.groupedTxn?.toString() ??
+      ((groupedTxnByNum[
+                      widget.sys.tid != null
+                          ? terminals[widget.sys.tid]?.orderNum
+                          : null] ??
+                  0) >
+              0
+          ? '${groupedTxnByNum[terminals[widget.sys.tid]?.orderNum]}'
+          : '');
+  late final TextEditingController groupedCtl = TextEditingController(
+    text: grouped0,
+  );
   bool reading = false;
 
   @override
@@ -33467,6 +33555,7 @@ class _SysReviewPageState extends State<SysReviewPage>
     widget.pager?.pages.remove(this);
     amtCtl.dispose();
     cntCtl.dispose();
+    groupedCtl.dispose();
     super.dispose();
   }
 
@@ -33637,6 +33726,15 @@ class _SysReviewPageState extends State<SysReviewPage>
       widget.sys.notToday = false;
       widget.sys.notTodayKeepDay = todayStamp();
     }
+    final gt = groupedCtl.text.trim();
+    final groupedVal = gt.isEmpty ? null : int.tryParse(gt);
+    if (gt.isNotEmpty && (groupedVal == null || groupedVal < 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اكتب معاملات مجمعة صحيحة أو سيبها فاضية')),
+      );
+      return;
+    }
+    widget.sys.groupedTxn = groupedVal;
     final ct = cntCtl.text.trim();
     if (ct != cnt0) {
       // إجمالي العمليات اتعدل يدوي (فاضي = يرجع للقراءة التلقائية)
@@ -33894,6 +33992,19 @@ class _SysReviewPageState extends State<SysReviewPage>
                                       labelText: 'إجمالي العمليات',
                                       isDense: true,
                                       helperText: 'الرقم اللي فوق في الصورة',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: groupedCtl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'معاملات مجمعة',
+                                      isDense: true,
+                                      helperText: 'فرق السيستم عن الباتش',
                                     ),
                                   ),
                                 ),
@@ -34998,6 +35109,7 @@ class _ReviewPageState extends State<ReviewPage> {
   final done = <ReceiptItem>{};
   late TextEditingController amt;
   late TextEditingController txnCtl;
+  late TextEditingController groupedCtl;
   int? order;
   late PageController _pc;
   final ValueNotifier<bool> _zoomed = ValueNotifier<bool>(false);
@@ -35008,12 +35120,14 @@ class _ReviewPageState extends State<ReviewPage> {
   final Map<String, String> _pdfChoiceNotes = {};
 
   final Map<String, Map<String, dynamic>> _drafts = {};
+  final Map<String, String> _grouped0 = {};
   ReceiptItem get item => widget.items[idx];
   void _stash() {
     _drafts[item.path] = {
       'amount': amt.text,
       'order': order,
       'txn': txnCtl.text,
+      'grouped': groupedCtl.text,
     };
   }
 
@@ -35025,7 +35139,8 @@ class _ReviewPageState extends State<ReviewPage> {
       return d != null &&
           (d['amount'] != (x.amount > 0 ? x.amount.toStringAsFixed(2) : '') ||
               d['order'] != x.orderNum ||
-              d['txn'] != (x.txn?.toString() ?? ''));
+              d['txn'] != (x.txn?.toString() ?? '') ||
+              d['grouped'] != (_grouped0[x.path] ?? x.groupedTxn?.toString() ?? ''));
     }).toList();
     if (dirtyItems.isNotEmpty) {
       final choice = await showDialog<int>(
@@ -35187,6 +35302,7 @@ class _ReviewPageState extends State<ReviewPage> {
     _pc = PageController(initialPage: idx);
     amt = TextEditingController();
     txnCtl = TextEditingController();
+    groupedCtl = TextEditingController();
     load();
   }
 
@@ -35194,6 +35310,7 @@ class _ReviewPageState extends State<ReviewPage> {
   void dispose() {
     amt.dispose();
     txnCtl.dispose();
+    groupedCtl.dispose();
     _pc.dispose();
     _zoomed.dispose();
     super.dispose();
@@ -35203,12 +35320,22 @@ class _ReviewPageState extends State<ReviewPage> {
     amt.text = item.amount > 0 ? item.amount.toStringAsFixed(2) : '';
     // عدد المعاملات بيتقرا أوتوماتيك من الباتش وبيظهر هنا زي السيستم، ويتعدل يدوي لو غلط
     txnCtl.text = item.txn?.toString() ?? '';
+    final sameMachine = (widget.allItems ?? widget.items)
+        .where((x) => x.counts && x.orderNum == item.orderNum)
+        .length;
+    final autoGrouped = sameMachine <= 1
+        ? (groupedTxnByNum[item.orderNum] ?? 0)
+        : 0;
+    groupedCtl.text =
+        item.groupedTxn?.toString() ?? (autoGrouped > 0 ? '$autoGrouped' : '');
+    _grouped0[item.path] = groupedCtl.text;
     order = item.orderNum;
     final draft = _drafts[item.path];
     if (draft != null) {
       amt.text = draft['amount'] as String;
       order = draft['order'] as int?;
       txnCtl.text = (draft['txn'] as String?) ?? txnCtl.text;
+      groupedCtl.text = (draft['grouped'] as String?) ?? groupedCtl.text;
     }
     if (!_cropPages.containsKey(item.path)) _loadCropView(item.path);
   }
@@ -35251,6 +35378,15 @@ class _ReviewPageState extends State<ReviewPage> {
       it.txn = txnVal;
       it.txnManual = txnVal != null;
     }
+    final groupedTxt = groupedCtl.text.trim();
+    final groupedVal = groupedTxt.isEmpty ? null : int.tryParse(groupedTxt);
+    if (groupedTxt.isNotEmpty && (groupedVal == null || groupedVal < 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اكتب معاملات مجمعة صحيحة أو سيبها فاضية.')),
+      );
+      return;
+    }
+    it.groupedTxn = groupedVal;
     it.amount = round2(v);
     it.batches = [it.amount];
     it.ok = true;
@@ -36097,15 +36233,41 @@ class _ReviewPageState extends State<ReviewPage> {
               border: Border.all(color: Theme.of(context).colorScheme.outline),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: TextField(
-              controller: txnCtl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'عدد المعاملات',
-                helperText: 'بيتقرا أوتوماتيك من الباتش، عدّله لو غلط',
-                isDense: true,
-                border: InputBorder.none,
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: txnCtl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'عدد المعاملات',
+                      helperText: 'بيتقرا أوتوماتيك من الباتش، عدّله لو غلط',
+                      isDense: true,
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 1,
+                  height: 48,
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: groupedCtl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'معاملات مجمعة',
+                      helperText: 'فرق السيستم عن الباتش',
+                      isDense: true,
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 6),
@@ -37271,12 +37433,31 @@ Map<int, double> sysAmtByNum =
     <int, double>{}; // رقم الماكينة -> إجمالي مبلغ السيستم
 Map<int, int> machCountByNum =
     <int, int>{}; // رقم الماكينة -> عدد إيصالات الدفع
+Map<int, int> groupedTxnByNum =
+    <int, int>{}; // رقم الماكينة -> معاملات مجمعة (فرق السيستم عن الباتش)
+
+// المعاملات المجمعة لماكينة: المكتوبة في الباتش/السيستم، أو فرق السيستم عن
+// الباتش لو المبلغ مطابق (كده الفرق تجميع مش إيصالات ناقصة).
+int groupedTxnFor(int? n, {int? batch, int? sys}) {
+  if (n == null) return 0;
+  final known = groupedTxnByNum[n];
+  if (known != null) return known;
+  final b = batch ?? batchTxnByNum[n];
+  final y = sys ?? sysTxnByNum[n];
+  final ba = batchAmtByNum[n];
+  final sa = sysAmtByNum[n];
+  if (b != null && y != null && y > b && ba != null && sa != null && round2(ba - sa) == 0) {
+    return y - b;
+  }
+  return 0;
+}
 
 // لو عدد الـ PDF = عدد السيستم (إلكترونية): ملاحظة التسلسل (RRN) متتحسبش مراجعة. ده القرار الوحيد اللي السيستم بيحسمه
 bool _sysCntMatch(MResult r) {
   final n = r.orderNum;
   if (n == null || r.count < 0) return false;
-  return sysTxnByNum[n] == r.count;
+  final sys = sysTxnByNum[n];
+  return sys != null && sys - groupedTxnFor(n) == r.count;
 }
 
 // التلاتة نفس العدد: الإيصالات المعدودة = الباتش = السيستم.
@@ -37286,7 +37467,7 @@ bool _tripleMatch(MResult r) {
   if (n == null) return false;
   final batch = _mBatchShown(r);
   final sys = sysTxnByNum[n];
-  return batch == r.count && sys == r.count;
+  return batch == r.count && sys != null && sys - groupedTxnFor(n) == r.count;
 }
 
 // الفرق (في عدد الإيصالات) الأقل من الرقم ده = تحذير بس، مش مراجعة. لملفات إيصالات الدفع فقط
@@ -37929,9 +38110,11 @@ String _mSummary(BuildContext c, MResult r) {
   final sys = n == null ? null : sysTxnByNum[n];
   String v(int? x) => x == null ? '—' : '$x';
   // ملاحظة: رسالة "فرق بسيط - سليم" بقت بتظهر جوه تفاصيل الكارت بس
+  final grouped = groupedTxnFor(n, batch: batch, sys: sys);
   return '${_l(c, 'عدد الإيصالات', 'Receipts')}: ${r.count}\n'
       '${_l(c, 'الباتش', 'Batch')}: ${v(batch)}\n'
-      '${_l(c, 'السيستم', 'System')}: ${v(sys)}';
+      '${_l(c, 'السيستم', 'System')}: ${v(sys)}'
+      '${grouped > 0 ? '\n${_l(c, 'معاملات مجمعة', 'Grouped transactions')}: $grouped' : ''}';
 }
 
 // ───────── كارت الماكينة (تاب إيصالات الدفع): مربعات أرقام + شارات ─────────
@@ -38125,7 +38308,20 @@ Widget _mSubtitle(BuildContext c, MResult r, bool busy) {
     }
 
     addGap(_l(c, 'عن الباتش', 'vs batch'), batch);
-    addGap(_l(c, 'عن السيستم', 'vs system'), sys);
+    final grouped = groupedTxnFor(r.orderNum, batch: batch, sys: sys);
+    if (grouped > 0) {
+      gaps.add(
+        _flagChip(
+          c,
+          '${_l(c, 'مجمعة', 'Grouped')} $grouped',
+          kInfo,
+        ),
+      );
+    }
+    addGap(
+      _l(c, 'عن السيستم', 'vs system'),
+      sys == null ? null : sys - grouped,
+    );
     addGap(_l(c, 'عن التسلسل', 'vs sequence'), seqLen);
   }
   final hasNotes = r.notes.any((n) => _noteKindOf(n).sev > 0);
@@ -44173,7 +44369,10 @@ class _ReconcileBodyState extends State<_ReconcileBody> {
           : null;
       final amtBad = amtDiff != null && amtDiff != 0;
 
-      final refCnt = sysTxnByNum[n] ?? batchTxnByNum[n];
+      final grouped = groupedTxnFor(n);
+      final refCnt =
+          (sysTxnByNum[n] == null ? null : sysTxnByNum[n]! - grouped) ??
+          batchTxnByNum[n];
       final mCnt = machCountByNum[n];
       final cntDiff = (refCnt != null && mCnt != null) ? (mCnt - refCnt) : null;
       final cntBad = cntDiff != null && cntDiff != 0;
