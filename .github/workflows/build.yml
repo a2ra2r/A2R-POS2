@@ -535,10 +535,28 @@ jobs:
               private fun openFile(path: String, mime: String): Boolean {
                   return try {
                       val uri = FileProvider.getUriForFile(this, packageName + ".pos_fileprovider", File(path))
-                      val i = Intent(Intent.ACTION_VIEW)
+                      // الإكسل بيفتح للتعديل بصلاحية قراءة وكتابة علشان التعديل
+                      // يتحفظ على الملف الأصلي نفسه، مش يطلب حفظ نسخة جديدة.
+                      // ClipData بيخلي صلاحية الكتابة توصل لبرنامج الإكسل
+                      // اللي يختاره من قائمة الفتح.
+                      val editable = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
+                      val i = Intent(if (editable) Intent.ACTION_EDIT else Intent.ACTION_VIEW)
                       i.setDataAndType(uri, mime)
                       i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                      startActivity(Intent.createChooser(i, "افتح بواسطة"))
+                      if (editable) {
+                          i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                          i.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
+                      }
+                      try {
+                          startActivity(Intent.createChooser(i, "افتح بواسطة"))
+                      } catch (e: Exception) {
+                          if (!editable) throw e
+                          val v = Intent(Intent.ACTION_VIEW)
+                          v.setDataAndType(uri, mime)
+                          v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                          v.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
+                          startActivity(Intent.createChooser(v, "افتح بواسطة"))
+                      }
                       true
                   } catch (e: Exception) {
                       false
