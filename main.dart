@@ -23128,6 +23128,69 @@ Uint8List? _makeThumbBytes(String src, {int maxW = 640}) {
   }
 }
 
+
+// ── مراجعة الخروج: كل Isolate.run لازم يبقى من دالة top-level ببيانات بسيطة
+// (مسارات وأرقام بس). لو اتكتب جوه ميثود الـ State، الـ closure بتشيل معاها
+// حالة الشاشة كلها وبيقع بـ Illegal argument in isolate message.
+Future<void> _orHighContrastAsync(String src, String dst) =>
+    Isolate.run(() => _makeHighContrastGray(src, dst));
+
+Future<void> _orRotateAsync(String src, String dst, int deg) =>
+    Isolate.run(() => _rotateImageFile(src, dst, deg));
+
+Future<Uint8List?> _orThumbAsync(String src) =>
+    Isolate.run(() => _makeThumbBytes(src));
+
+Future<bool> _orCropFractionAsync(
+  String src,
+  String dst,
+  int x0,
+  int x1,
+  int totalW,
+) => Isolate.run(() {
+  final im = img.decodeImage(File(src).readAsBytesSync());
+  if (im == null) return false;
+  final rx0 = (x0 * im.width / totalW).round().clamp(0, im.width - 1);
+  final rx1 = (x1 * im.width / totalW).round().clamp(rx0 + 1, im.width);
+  final cp = img.copyCrop(
+    im,
+    x: rx0,
+    y: 0,
+    width: rx1 - rx0,
+    height: im.height,
+  );
+  File(dst).writeAsBytesSync(img.encodePng(cp));
+  return true;
+});
+
+Future<({int w, List<String> slices, List<({int x0, int x1})> bounds})>
+_orSplitPageAsync(String pagePath, String sessionPath, int pageNo) =>
+    Isolate.run(() {
+      final im = img.decodeImage(File(pagePath).readAsBytesSync());
+      if (im == null) {
+        return (w: 0, slices: <String>[], bounds: <({int x0, int x1})>[]);
+      }
+      final parts = detectVerticalReceiptSplits(im);
+      if (parts.length < 2) {
+        return (w: im.width, slices: <String>[], bounds: parts);
+      }
+      final files = <String>[];
+      for (var si = 0; si < parts.length; si++) {
+        final part = parts[si];
+        final sp = '$sessionPath/p${pageNo}_s${si + 1}_crop.png';
+        final cp = img.copyCrop(
+          im,
+          x: part.x0,
+          y: 0,
+          width: part.x1 - part.x0,
+          height: im.height,
+        );
+        File(sp).writeAsBytesSync(img.encodePng(cp));
+        files.add(sp);
+      }
+      return (w: im.width, slices: files, bounds: parts);
+    });
+
 // ───────────────────── نتايج قايمة التقفيل (بتفضل محفوظة حتى لو قفلت التطبيق) ─────────────────────
 final String closingStatePath = '$baseDir/.app_closing.json';
 
@@ -27595,7 +27658,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         // تمريرة 3: رمادي عالي التباين (عند الخلاف أو نقص الماكينة/المبلغ/المعاملات)
         if (!agrees()) {
           final hcPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_hc.jpg';
-          await Isolate.run(() => _makeHighContrastGray(slicePath, hcPath));
+          await _orHighContrastAsync(slicePath, hcPath);
           final c3 = await runOcrPass(hcPath, 'hc220', 0, 220);
           reads.add(c3);
         }
@@ -27612,15 +27675,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             var hiSlicePath = hiPage;
             if (cropFrac != null) {
               final hiSlice = '${sessionDir.path}/p${pageNo}_s${sliceNo}_300.png';
-              final okCrop = await Isolate.run(() {
-                final im = img.decodeImage(File(hiPage).readAsBytesSync());
-                if (im == null) return false;
-                final rx0 = (cropFrac.x0 * im.width / totalW).round().clamp(0, im.width - 1);
-                final rx1 = (cropFrac.x1 * im.width / totalW).round().clamp(rx0 + 1, im.width);
-                final cp = img.copyCrop(im, x: rx0, y: 0, width: rx1 - rx0, height: im.height);
-                File(hiSlice).writeAsBytesSync(img.encodePng(cp));
-                return true;
-              });
+              final okCrop = await _orCropFractionAsync(
+                hiPage,
+                hiSlice,
+                cropFrac.x0,
+                cropFrac.x1,
+                totalW,
+              );
               if (okCrop) hiSlicePath = hiSlice;
             }
             reads.add(await runOcrPass(hiSlicePath, 'raw300', 0, 300));
@@ -27638,7 +27699,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           for (final deg in const [90, 180, 270]) {
             if (stopReq) break;
             final rotPath = '${sessionDir.path}/p${pageNo}_s${sliceNo}_r$deg.png';
-            await Isolate.run(() => _rotateImageFile(slicePath, rotPath, deg));
+            await _orRotateAsync(slicePath, rotPath, deg);
             final cr = await runOcrPass(rotPath, 'rot$deg', deg, 220);
             if (cr.isValid) {
               reads.add(cr);
@@ -27656,7 +27717,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           reads: reads,
         );
         if (voted.notes.isEmpty && !voted.unreadable) return voted;
-        final thumb = await Isolate.run(() => _makeThumbBytes(slicePath));
+        final thumb = await _orThumbAsync(slicePath);
         return voteOutputReviewReads(
           pageNo: pageNo,
           sliceNo: sliceNo,
@@ -27679,25 +27740,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         rawPageCount++;
         try {
           final pagePath = rendered;
-          final splitInfo = await Isolate.run(() {
-            final im = img.decodeImage(File(pagePath).readAsBytesSync());
-            if (im == null) {
-              return (w: 0, slices: <String>[], bounds: <({int x0, int x1})>[]);
-            }
-            final parts = detectVerticalReceiptSplits(im);
-            if (parts.length < 2) {
-              return (w: im.width, slices: <String>[], bounds: parts);
-            }
-            final files = <String>[];
-            for (var si = 0; si < parts.length; si++) {
-              final p = parts[si];
-              final sp = '${sessionDir.path}/p${i + 1}_s${si + 1}_crop.png';
-              final cp = img.copyCrop(im, x: p.x0, y: 0, width: p.x1 - p.x0, height: im.height);
-              File(sp).writeAsBytesSync(img.encodePng(cp));
-              files.add(sp);
-            }
-            return (w: im.width, slices: files, bounds: parts);
-          });
+          final splitInfo = await _orSplitPageAsync(
+            pagePath,
+            sessionDir.path,
+            i + 1,
+          );
 
           if (splitInfo.slices.length >= 2) {
             final partBounds = splitInfo.bounds;
@@ -27743,7 +27790,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             );
           }
         } catch (e) {
-          final thumb = await Isolate.run(() => _makeThumbBytes(rendered));
+          final thumb = await _orThumbAsync(rendered);
           reviewSlices.add(
             OutputReviewSlice(
               pageNo: i + 1,
