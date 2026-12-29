@@ -540,22 +540,41 @@ jobs:
                       // ClipData بيخلي صلاحية الكتابة توصل لبرنامج الإكسل
                       // اللي يختاره من قائمة الفتح.
                       val editable = mime.contains("spreadsheet") || path.endsWith(".xlsx", true)
-                      val i = Intent(if (editable) Intent.ACTION_EDIT else Intent.ACTION_VIEW)
-                      i.setDataAndType(uri, mime)
-                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                      if (editable) {
-                          i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                          i.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
+                      fun launch(action: String) {
+                          val i = Intent(action)
+                          i.setDataAndType(uri, mime)
+                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                          if (editable) {
+                              i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                  Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                              i.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
+                              // صلاحية صريحة لكل برنامج يقدر يفتح الملف: أعلام
+                              // الـIntent لوحدها بتضيع مع قائمة «افتح بواسطة»،
+                              // فالإكسل كان بيفتح قراءة بس ويطلب حفظ نسخة.
+                              try {
+                                  val acts = packageManager.queryIntentActivities(i, 0)
+                                  for (a in acts) {
+                                      try {
+                                          grantUriPermission(a.activityInfo.packageName, uri,
+                                              Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                              Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                      } catch (_: Exception) {}
+                                  }
+                              } catch (_: Exception) {}
+                          }
+                          val ch = Intent.createChooser(i, "افتح بواسطة")
+                          if (editable) {
+                              ch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                  Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                              ch.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
+                          }
+                          startActivity(ch)
                       }
                       try {
-                          startActivity(Intent.createChooser(i, "افتح بواسطة"))
+                          launch(if (editable) Intent.ACTION_EDIT else Intent.ACTION_VIEW)
                       } catch (e: Exception) {
                           if (!editable) throw e
-                          val v = Intent(Intent.ACTION_VIEW)
-                          v.setDataAndType(uri, mime)
-                          v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                          v.clipData = android.content.ClipData.newUri(contentResolver, File(path).name, uri)
-                          startActivity(Intent.createChooser(v, "افتح بواسطة"))
+                          launch(Intent.ACTION_VIEW)
                       }
                       true
                   } catch (e: Exception) {
