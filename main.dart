@@ -11293,45 +11293,107 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
 // القيم الثابتة اللي بتتلقط غلط. برّه _pcParseCell عشان التمريرة
 // المكبّرة تستخدمه على سطر واحد لوحده.
 double? _pcAmountIn(String t) {
-  final tt = _pcConfuse(t);
-  // مبلغ صريح جنب EGP (من كونسول المشرف): بيتعامل مع النقطة الساقطة
-  // (40970EGP = 409.70) والآلاف بنقطة أو فاصلة أو مسافة، وEGP ممكن
-  // تتقرا ECP/EQP/EG6.
+  final tt = _pcConfuse(pcNormDigits(t)).trim();
+  double? parsed(String whole, String cents) => double.tryParse(
+    '${whole.replaceAll(RegExp(r'[.,\s]'), '')}.$cents',
+  );
+  // مبلغ صريح جنب EGP: النقطة العشرية ممكن تكون مطبوعة مسافة
+  // (140 20 EGP) أو ساقطة (40970EGP = 409.70)، والآلاف ممكن تكون
+  // بنقطة أو فاصلة أو مسافة (1 234 56 EGP)، وEGP ممكن تتقرا
+  // ECP/EQP/EG6/E0P أو تتقسم بمسافات.
   final egpM = RegExp(
-    r'(\d[\d,.\s]{0,10}?)\s*E[CGQ6]P',
+    r'(?<![\d.,])(\d{1,3}(?:[.,\s]\d{3})+|\d+)[.,\s](\d{2})(?!\d)\s*E\s*[CGQ6O0]\s*P\b',
     caseSensitive: false,
   ).firstMatch(tt);
-  if (egpM != null) {
-    final raw = egpM.group(1)!.trim();
-    final m2 = RegExp(r'(\d{1,3}(?:[.,]\d{3})+|\d+)[.,\s](\d{2})$')
-        .firstMatch(raw);
-    if (m2 != null) {
-      return double.tryParse(
-        '${m2.group(1)!.replaceAll(RegExp(r'[.,\s]'), '')}.${m2.group(2)}',
-      );
-    }
-    final tail = RegExp(r'(\d{1,3}(?:,\d{3})*|\d+)[.,](\d{2})$')
-        .firstMatch(raw);
-    if (tail != null) {
-      return double.tryParse(
-        '${tail.group(1)!.replaceAll(',', '')}.${tail.group(2)}',
-      );
-    }
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    if (digits.length >= 3 && digits.length <= 7) {
-      return double.tryParse(
-        '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}',
-      );
-    }
+  if (egpM != null) return parsed(egpM.group(1)!, egpM.group(2)!);
+  final egpDigits = RegExp(
+    r'(?<![\d.,])(\d{3,7})\s*E\s*[CGQ6O0]\s*P\b',
+    caseSensitive: false,
+  ).firstMatch(tt);
+  if (egpDigits != null) {
+    final digits = egpDigits.group(1)!;
+    return double.tryParse(
+      '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}',
+    );
+  }
+  // أرقام المبلغ متقسمة مسافات رقم رقم قبل EGP (1 4 0 2 0 EGP).
+  final egpSpacedDigits = RegExp(
+    r'(?<![\d.,])(\d(?:\s\d){2,6})\s*E\s*[CGQ6O0]\s*P\b',
+    caseSensitive: false,
+  ).firstMatch(tt);
+  if (egpSpacedDigits != null) {
+    final digits = egpSpacedDigits.group(1)!.replaceAll(RegExp(r'\D'), '');
+    return double.tryParse(
+      '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}',
+    );
   }
   // مبلغ عشري عادي، مع رفض قيم ثابتة بتتلقط غلط (1.06 / سنة)
   if (tt.contains('1.06') || RegExp(r'202\d').hasMatch(tt)) return null;
   final m = RegExp(
     r'(?<![\d.,])(\d{1,3}(?:,\d{3})*|\d+)\s*[.,]\s*(\d{2})(?!\d)',
   ).firstMatch(tt);
-  if (m != null) {
-    return double.tryParse('${m.group(1)!.replaceAll(',', '')}.${m.group(2)}');
+  if (m != null) return parsed(m.group(1)!, m.group(2)!);
+  // النقطة العشرية مطبوعة مسافة وEGP مش على نفس السطر: نقبلها بس لو
+  // السطر كله مبلغ (أو ليبل AMOUNT وبعده المبلغ)، عشان تاريخ أو وقت
+  // أو رقم ترمنل متقسم بمسافة ما يتحولش لمبلغ.
+  final spaceM = RegExp(
+    r'^(?:AM[O0]UNT\s*[:\-]?\s*|APPR[O0]VED\s+)?'
+    r'(\d{1,3}(?:[.,\s]\d{3})+|\d+)\s+(\d{2})'
+    r'(?:\s*E\s*[CGQ6O0]\s*P|\s+APPR[O0]VED)?$',
+    caseSensitive: false,
+  ).firstMatch(tt);
+  if (spaceM != null) return parsed(spaceM.group(1)!, spaceM.group(2)!);
+  final labelMatch = RegExp(r'AM[O0]UNT', caseSensitive: false).firstMatch(tt);
+  final labelAt = labelMatch?.start ?? -1;
+  if (labelAt >= 0) {
+    final afterLabel = tt.substring(labelMatch!.end).trim();
+    final labelled = RegExp(
+      r'^[:\-]?\s*(\d{1,3}(?:[.,\s]\d{3})+|\d+)\s+(\d{2})(?!\d)',
+    ).firstMatch(afterLabel);
+    if (labelled != null) {
+      return parsed(labelled.group(1)!, labelled.group(2)!);
+    }
   }
+  return null;
+}
+
+// المبلغ ممكن ML Kit يقسمه سطرين: الصحيح في سطر والقرشين (ومعاهم EGP
+// أو من غيرها) في سطر جنبه، أو EGP لوحدها بعد مبلغ بمسافة عشرية.
+// ما بنجمعش غير أجزاء شكلها مبلغ فعلًا وقريبة من بعض في نفس الصف أو
+// فوق بعض، عشان ما نركّبش مبلغ من رقمين مالهمش علاقة ببعض.
+bool _pcLinesAdjacent(PcLine a, PcLine b) {
+  final h = math.max(a.b - a.t, b.b - b.t);
+  if (h <= 0) return true;
+  if ((a.cy - b.cy).abs() <= h) {
+    final gap = math.max(b.l - a.r, a.l - b.r);
+    return gap <= math.max(a.r - a.l, b.r - b.l) + h;
+  }
+  final vGap = math.max(b.t - a.b, a.t - b.b);
+  final overlap = math.min(a.r, b.r) - math.max(a.l, b.l);
+  return vGap <= h * 1.5 && overlap > -h;
+}
+
+double? _pcAmountFromPair(PcLine a, PcLine b) {
+  if (!_pcLinesAdjacent(a, b)) return null;
+  final h = math.max(a.b - a.t, b.b - b.t);
+  final sameRow = (a.cy - b.cy).abs() <= h;
+  final first = sameRow ? (a.cx <= b.cx ? a : b) : (a.cy <= b.cy ? a : b);
+  final second = identical(first, a) ? b : a;
+  final t1 = _pcConfuse(pcNormDigits(first.text)).trim();
+  final t2 = _pcConfuse(pcNormDigits(second.text)).trim();
+  final wholeFrag = RegExp(
+    r'^(?:AM[O0]UNT\s*[:\-]?\s*)?(\d{1,3}(?:[.,\s]\d{3})*|\d+)$',
+    caseSensitive: false,
+  );
+  final centsFrag = RegExp(
+    r'^(\d{2})(?:\s*E\s*[CGQ6O0]\s*P)?$',
+    caseSensitive: false,
+  );
+  final egpOnly = RegExp(r'^E\s*[CGQ6O0]\s*P$', caseSensitive: false);
+  if (wholeFrag.hasMatch(t1) && centsFrag.hasMatch(t2)) {
+    return _pcAmountIn('$t1 $t2');
+  }
+  if (egpOnly.hasMatch(t2)) return _pcAmountIn('$t1 $t2');
   return null;
 }
 
@@ -11410,7 +11472,20 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
     return u.contains('VERSION') || u.contains('APP V');
   }
 
-  double? amountAt(int i) => versionLine(texts[i]) ? null : amtBound(texts[i]);
+  double? amountAt(int i) {
+    if (versionLine(texts[i])) return null;
+    final v = amtBound(texts[i]);
+    if (v != null) return v;
+    // المبلغ متقسم سطرين (الصحيح والقرشين/EGP): جرّب السطر اللي قبله
+    // واللي بعده، بشرط يفضل تحت سطر الكارت بتاع الإيصال نفسه.
+    for (final j in [i - 1, i + 1]) {
+      if (j < 0 || j >= texts.length || !belowCard(j)) continue;
+      if (versionLine(texts[j])) continue;
+      final p = _pcAmountFromPair(cell[i], cell[j]);
+      if (p != null) return p;
+    }
+    return null;
+  }
 
   // 1) سطر فيه EGP ورقم: هو المبلغ.
   for (var i = 0; i < texts.length && r.amount == null; i++) {
@@ -12700,7 +12775,7 @@ List<PcLine> _pcPageLines(
 
 bool _pcIsAmountLabel(String t) {
   final u = _pcConfuse(t.toUpperCase()).replaceAll(' ', '');
-  return u.contains('AMOUNT') || RegExp(r'E[CGQ6O0]P').hasMatch(u);
+  return RegExp(r'AM[O0]UNT').hasMatch(u) || RegExp(r'E[CGQ6O0]P').hasMatch(u);
 }
 
 // مركز سطر المبلغ: سطر الليبل اللي معاه قيمة على نفس السطر أولًا، وبعده
@@ -12727,8 +12802,28 @@ double? _pcAmountOfLines(List<PcLine> ls) {
     final v = _pcAmountIn(l.text);
     if (v != null && v >= 1) return v;
   }
-  return null;
+  // المبلغ متقسم سطرين في شريط المبلغ: أقرب جزأين شكلهم مبلغ، واللي
+  // معاه ليبل EGP/AMOUNT الأول.
+  final pairs = <(double, double)>[]; // (الأولوية والمسافة، المبلغ)
+  for (var i = 0; i < ls.length; i++) {
+    for (var j = i + 1; j < ls.length; j++) {
+      final v = _pcAmountFromPair(ls[i], ls[j]);
+      if (v == null || v < 1) continue;
+      final labelled =
+          _pcIsAmountLabel(ls[i].text) || _pcIsAmountLabel(ls[j].text);
+      final dist =
+          (ls[i].cx - ls[j].cx).abs() + (ls[i].cy - ls[j].cy).abs();
+      pairs.add(((labelled ? 0 : 100000) + dist, v));
+    }
+  }
+  if (pairs.isEmpty) return null;
+  pairs.sort((a, b) => a.$1.compareTo(b.$1));
+  return pairs.first.$2;
 }
+
+// واجهة اختبار لقراءة مبلغ إيصال الدفع من سطر أو سطور شريط المبلغ.
+double? pcCardAmountIn(String t) => _pcAmountIn(t);
+double? pcCardAmountOfLines(List<PcLine> ls) => _pcAmountOfLines(ls);
 
 // أول أرقام الكارت لازم تطابق النوع المطبوع على نفس الإيصال (BIN):
 // 4 = فيزا، 51-55 و2221-2720 = ماستر، 5078/6068/639/506 = ميزة.
