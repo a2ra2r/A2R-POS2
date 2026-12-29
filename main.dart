@@ -11060,6 +11060,20 @@ List<double> _pcAxisCenters(
     if (cand.any((x) => x < 0 || x > size)) continue;
     best = cand;
   }
+  // مركزان أقرب من مسافة صف/عمود حقيقي = نفس الصف اتقسم اتنين
+  // (صفحة 6 في ملف العجمي 29/12 طلع لها صف تالت وهمي كرر الصف
+  // التاني كله: 79 إيصال بدل 74). يندمجوا في مركز واحد.
+  if (best.length >= 2) {
+    final merged = <double>[best.first];
+    for (var i = 1; i < best.length; i++) {
+      if (best[i] - merged.last < minPitch * 0.6) {
+        merged[merged.length - 1] = (merged.last + best[i]) / 2;
+      } else {
+        merged.add(best[i]);
+      }
+    }
+    best = merged;
+  }
   if (best.length >= maxCount || best.length < 2) return best;
   // تكميل من مسافة الشبكة نفسها: أصغر فرق معقول هو المسافة (فجوة
   // عمود ضايع فرقها ضعف المسافة)، والمكان المكمّل لازم يكون فيه سطور.
@@ -11177,6 +11191,48 @@ Object? _pcVote(List<Object?> vals) {
   return v.length == 1 ? v.first : null;
 }
 
+
+// صف كامل مكرر بالظبط من الصف اللي قبله في نفس الأعمدة (نفس رقم
+// الإيصال والكارت والمبلغ في كل عمود) = الشبكة اخترعت صف وقرأت نفس
+// الإيصالات تاني، مش إيصالات مكررة حقيقية (المكرر الحقيقي إيصال
+// مفرد في مكانه). الصف الوهمي يتشال من العدد خالص بدل ما يطلع
+// «مكرر بالظبط» ويزوّد عدد إيصالات الملف (74 طلعت 79).
+List<PcReceipt> pcDropInventedDuplicateRow(List<PcReceipt> recs) {
+  final rows = <int, List<PcReceipt>>{};
+  for (final r in recs) {
+    rows.putIfAbsent(r.gridRow, () => []).add(r);
+  }
+  if (rows.length < 2) return recs;
+  final rowKeys = rows.keys.toList()..sort();
+  final drop = <PcReceipt>{};
+  List<PcReceipt>? prevKept;
+  for (final k in rowKeys) {
+    final row = rows[k]!;
+    var invented = false;
+    if (prevKept != null && row.length >= 2 && row.length == prevKept.length) {
+      final prevByCol = {for (final r in prevKept) r.gridCol: r};
+      invented = row.every((r) {
+        final p = prevByCol[r.gridCol];
+        return p != null &&
+            r.receiptNo.isNotEmpty &&
+            r.receiptNo == p.receiptNo &&
+            r.card.isNotEmpty &&
+            r.card == p.card &&
+            r.amount != null &&
+            p.amount != null &&
+            (r.amount! - p.amount!).abs() <= 0.004;
+      });
+    }
+    if (invented) {
+      drop.addAll(row);
+    } else {
+      prevKept = row;
+    }
+  }
+  if (drop.isEmpty) return recs;
+  return [for (final r in recs) if (!drop.contains(r)) r];
+}
+
 // استخراج إيصالات صفحة واحدة من سطور OCR بمواضعها
 List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
   if (lines.isEmpty) return const [];
@@ -11286,7 +11342,7 @@ List<PcReceipt> pcExtractPage(List<PcLine> lines, int pageNo) {
     rec.place = 'صف ${rec.gridRow + 1} - عمود ${rec.gridCol + 1}';
     out.add(rec);
   }
-  return out;
+  return pcDropInventedDuplicateRow(out);
 }
 
 // مبلغ من نص سطر واحد: مبلغ صريح جنب EGP، وإلا رقم عشري، مع رفض
@@ -13515,7 +13571,7 @@ Future<List<PcReceipt>> pcReadPage(
   if (out.length < anchorLines.length * 0.6) {
     return pcExtractPage(full, pageNo);
   }
-  return out;
+  return pcDropInventedDuplicateRow(out);
 }
 
 // ───────── تقرير الكروت المكررة بين ملفات إكسل (أيام مختلفة) ─────────
