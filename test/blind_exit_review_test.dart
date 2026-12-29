@@ -72,7 +72,7 @@ void main() {
       expect(s.isValid, isTrue);
       expect(s.orderNum, equals(2));
       expect(s.amount, equals(150.0));
-      expect(s.txn, equals(4));
+      expect(s.txn, isNull); // المبالغ فقط
       expect(s.batchNo, equals('0012'));
       expect(s.passesAgreed, equals(2));
       expect(s.notes, isNotEmpty);
@@ -89,49 +89,40 @@ void main() {
       );
       expect(s.unreadable, isTrue);
       expect(s.conflictOrderNums, equals([4, 7]));
-      final rows = compareOutputReviewBatchesAndTotals(
-        firstItems: const [(orderNum: 4, amount: 100.0, txn: 2)],
-        reviewSlices: [s],
-      );
+      final rows = compareOutputReviewPdfBatches(reviewSlices: [s]);
       expect(rows.map((r) => r.orderNum).toList(), equals([4, 7]));
       expect(rows[0].status, equals(OutputReviewStatus.diff));
       expect(rows[1].status, equals(OutputReviewStatus.diff));
     });
 
-    test('compare flags missing txn on one side as warn (not matched)', () {
-      final rows = compareOutputReviewBatchesAndTotals(
-        firstItems: const [(orderNum: 1, amount: 500.0, txn: 5)],
-        reviewSlices: const [
-          OutputReviewSlice(
-              pageNo: 1, sliceNo: 1, orderNum: 1, amount: 500.0, txn: null, passesAgreed: 2, totalPasses: 2),
-        ],
+    test('Excel vs PDF unit totals: amounts only, unit total from PDF batches', () {
+      final units = compareExcelPdfUnitTotals(
+        excelTotals: const {2: 300.0, 3: 500.0, 4: 100.0},
+        pdfTotals: const {2: 300.0, 3: 480.0, 4: 100.0},
+        warnRows: const {4},
       );
-      expect(rows.length, equals(1));
-      expect(rows.first.status, equals(OutputReviewStatus.warn));
-      expect(rows.first.missingTxnCheck, isTrue);
+      expect(units[0].status, equals(OutputReviewStatus.matched));
+      expect(units[1].status, equals(OutputReviewStatus.diff));
+      expect(units[1].diff, equals(20.0));
+      expect(units[2].status, equals(OutputReviewStatus.warn));
     });
 
     test('compare catches duplicate batchNo inside PDF', () {
-      final rows = compareOutputReviewBatchesAndTotals(
-        firstItems: const [
-          (orderNum: 3, amount: 100.0, txn: 1),
-          (orderNum: 3, amount: 100.0, txn: 1),
-        ],
+      final rows = compareOutputReviewPdfBatches(
         reviewSlices: const [
-          OutputReviewSlice(pageNo: 1, sliceNo: 1, orderNum: 3, amount: 100.0, txn: 1, batchNo: '0044', passesAgreed: 2, totalPasses: 2),
-          OutputReviewSlice(pageNo: 2, sliceNo: 1, orderNum: 3, amount: 100.0, txn: 1, batchNo: '0044', passesAgreed: 2, totalPasses: 2),
+          OutputReviewSlice(pageNo: 1, sliceNo: 1, orderNum: 3, amount: 100.0, batchNo: '0044', passesAgreed: 2, totalPasses: 2),
+          OutputReviewSlice(pageNo: 2, sliceNo: 1, orderNum: 3, amount: 100.0, batchNo: '0044', passesAgreed: 2, totalPasses: 2),
         ],
       );
       expect(rows.first.hasDuplicateBatch, isTrue);
+      expect(rows.first.reviewAmount, equals(200.0));
       expect(rows.first.status, equals(OutputReviewStatus.diff));
-      expect(rows.first.notes.any((n) => n.contains('0044')), isTrue);
     });
 
     test('compare catches wrong date inside PDF', () {
-      final rows = compareOutputReviewBatchesAndTotals(
-        firstItems: const [(orderNum: 2, amount: 250.0, txn: 3)],
+      final rows = compareOutputReviewPdfBatches(
         reviewSlices: const [
-          OutputReviewSlice(pageNo: 4, sliceNo: 1, orderNum: 2, amount: 250.0, txn: 3, date: '28.12', passesAgreed: 2, totalPasses: 2),
+          OutputReviewSlice(pageNo: 4, sliceNo: 1, orderNum: 2, amount: 250.0, date: '28.12', passesAgreed: 2, totalPasses: 2),
         ],
         expectedDate: '29.12',
       );
@@ -139,38 +130,7 @@ void main() {
       expect(rows.first.status, equals(OutputReviewStatus.diff));
     });
 
-    test('compare catches compensating batch amounts (100+200 vs 120+180)', () {
-      final rows = compareOutputReviewBatchesAndTotals(
-        firstItems: const [
-          (orderNum: 6, amount: 100.0, txn: 2),
-          (orderNum: 6, amount: 200.0, txn: 3),
-        ],
-        reviewSlices: const [
-          OutputReviewSlice(pageNo: 1, sliceNo: 1, orderNum: 6, amount: 120.0, txn: 2, batchNo: '01', passesAgreed: 2, totalPasses: 2),
-          OutputReviewSlice(pageNo: 2, sliceNo: 1, orderNum: 6, amount: 180.0, txn: 3, batchNo: '02', passesAgreed: 2, totalPasses: 2),
-        ],
-      );
-      expect(rows.first.amountDiffers, isFalse);
-      expect(rows.first.hasBatchMismatch, isTrue);
-      expect(rows.first.status, equals(OutputReviewStatus.diff));
-    });
-
-    test('compare preserves multiple notes on same machine (never overwrites)', () {
-      final rows = compareOutputReviewBatchesAndTotals(
-        firstItems: const [
-          (orderNum: 5, amount: 100.0, txn: 1),
-          (orderNum: 5, amount: 200.0, txn: 2),
-        ],
-        reviewSlices: const [
-          OutputReviewSlice(pageNo: 1, sliceNo: 1, orderNum: 5, amount: 100.0, txn: 1, passesAgreed: 1, totalPasses: 2, notes: ['note-A']),
-          OutputReviewSlice(pageNo: 2, sliceNo: 1, orderNum: 5, amount: 200.0, txn: 2, passesAgreed: 1, totalPasses: 2, notes: ['note-B']),
-        ],
-      );
-      expect(rows.first.notes, containsAll(['note-A', 'note-B']));
-      expect(rows.first.status, equals(OutputReviewStatus.warn));
-    });
-
-    test('readExcelUnitTotalsBlind reads C and D columns independently from xlsx', () {
+    test('readExcelUnitTotalsBlind reads amount column D only from xlsx', () {
       final arc = Archive();
       final wb = utf8.encode(
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -191,10 +151,8 @@ void main() {
       try {
         final data = readExcelUnitTotalsBlind(tmp);
         expect(data, isNotNull);
-        expect(data!.totals[2], equals(1234.5));
-        expect(data.counts[2], equals(3));
-        expect(data.totals[3], equals(500.25));
-        expect(data.counts[3], equals(2));
+        expect(data![2], equals(1234.5));
+        expect(data[3], equals(500.25));
       } finally {
         if (tmp.existsSync()) tmp.deleteSync();
       }
