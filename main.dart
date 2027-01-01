@@ -5214,6 +5214,7 @@ List<String> cardCheckExcelPaths() {
         final name = baseName(f.path);
         if (!name.toLowerCase().endsWith('.xlsx')) continue;
         if (name.startsWith('ايصلات الدفع - ') ||
+            name.startsWith('استخراج بيانات الكروت') ||
             name == 'الكروت المكررة بين الأيام.xlsx' ||
             name == 'إحصائية الكروت المكررة.xlsx') {
           if (!out.contains(f.path)) out.add(f.path);
@@ -12384,6 +12385,9 @@ Map<String, String> pcXlsxFiles(
     'المشاكل بس',
     'الكروت المكررة',
     'إحصائية الكروت المكررة',
+    'كل البيانات',
+    'ملخص الكروت',
+    'المكررة بس',
   };
   const fills = [
     '',
@@ -12573,6 +12577,10 @@ const pcFilterSheets = {
   'الكروت المكررة',
   'إحصائية الكروت المكررة',
   'تفاصيل الكروت المكررة',
+  'كل البيانات',
+  'ملخص الكروت',
+  'المكررة بس',
+  'مصنفة بالوحدة والجهاز',
 };
 
 Map<String, List<List<PcCell>>> pcReceiptsSheets(
@@ -12798,6 +12806,10 @@ const pcWidths = <String, List<double>>{
   'الكروت المكررة': [24, 14, 16, 12, 12, 10, 34, 30],
   'إحصائية الكروت المكررة': [24, 12, 18, 16, 34, 30, 34, 14],
   'تفاصيل الكروت المكررة': [24, 12, 16, 16, 14, 14, 10, 22],
+  'كل البيانات': [12, 16, 16, 24, 14, 14, 10, 12, 12, 20],
+  'ملخص الكروت': [24, 12, 18, 12, 34, 30, 34, 14],
+  'المكررة بس': [24, 12, 18, 12, 34, 30, 34, 14],
+  'مصنفة بالوحدة والجهاز': [16, 16, 24, 14, 14, 30, 18, 30, 34, 14],
 };
 
 // ───────── قراءة الصفحة إيصال إيصال مكبّر ─────────
@@ -15338,6 +15350,73 @@ String pcCardsProgressText(String head, String raw, {String who = ''}) {
   if (rc != null) parts.add('إيصال ${rc.group(1)}/${rc.group(2)}');
   return parts.join(' • ');
 }
+
+// استخراج بيانات الكروت إكسل (طلب أحمد 2027-01-01): مجموعة اختيارات
+// يوم / وحدة كلها / جهاز معين جوه الوحدة. اليوم والوحدة بيصفّوا في كل
+// الأوضاع لو اتختاروا، والجهاز بيتصفى في وضع «جهاز معين» ووضع «يوم»
+// بس، ووضع «وحدة كلها» بياخد أجهزة الوحدة كلها. الملف الأصلي ما
+// بيتعدلش ولا بيتمسح، والكارت مقنّع أول6******آخر4 زي ما هو متخزن.
+List<CardStatEntry> csExportFilter(
+  List<CardStatEntry> entries, {
+  required int mode, // 0 يوم، 1 وحدة كلها، 2 جهاز معين
+  String day = '',
+  String unit = '',
+  String device = '',
+}) {
+  final out = entries.where((e) {
+    if (day.isNotEmpty && e.date != day) return false;
+    if (unit.isNotEmpty && csEffectiveUnit(e) != unit) return false;
+    if (mode != 1 && device.isNotEmpty && e.device.trim() != device) {
+      return false;
+    }
+    return true;
+  }).toList();
+  out.sort((a, b) {
+    var c = a.date.compareTo(b.date);
+    if (c != 0) return c;
+    c = a.time.compareTo(b.time);
+    if (c != 0) return c;
+    c = csEffectiveUnit(a).compareTo(csEffectiveUnit(b));
+    if (c != 0) return c;
+    c = a.device.compareTo(b.device);
+    if (c != 0) return c;
+    return a.card.compareTo(b.card);
+  });
+  return out;
+}
+
+String csExportDesc({
+  required int mode,
+  String day = '',
+  String unit = '',
+  String device = '',
+}) {
+  final modeName = mode == 1
+      ? 'وحدة كلها'
+      : mode == 2
+      ? 'جهاز معين'
+      : 'يوم';
+  return '$modeName — اليوم: ${day.isEmpty ? 'كل الأيام' : day}، '
+      'الوحدة: ${unit.isEmpty ? 'كل الوحدات' : unit}'
+      '${mode == 1 ? '' : '، الجهاز: ${device.isEmpty ? 'كل الأجهزة' : device}'}';
+}
+
+String csExportFileName({
+  required int mode,
+  String day = '',
+  String unit = '',
+  String device = '',
+}) {
+  final parts = <String>[
+    'استخراج بيانات الكروت',
+    if (day.isNotEmpty) day,
+    if (unit.isNotEmpty) unit,
+    if (mode != 1 && device.isNotEmpty) device,
+    if (day.isEmpty && unit.isEmpty && (mode == 1 || device.isEmpty))
+      'كل البيانات',
+  ];
+  return '${parts.join(' - ').replaceAll(RegExp(r'[\\/:*?"<>|]'), '-')}.xlsx';
+}
 // __CARDSTATS_PURE_END__
 
 // إشعار فحص الكروت: نفس نص الحالة اللي ظاهر في التطبيق بالظبط
@@ -15914,6 +15993,160 @@ Map<String, List<List<PcCell>>> csStatsSheets(
   };
 }
 
+// شيتات استخراج كل بيانات الاختيار: كل سجل بسطر بكل حقوله، وملخص
+// كل الكروت حتى اللي ظهر مرة واحدة، والمكررة بس، ومصنفة بالوحدة
+// والجهاز، وملخص عام بمعادلات.
+Map<String, List<List<PcCell>>> csExportSheets(
+  List<CardStatEntry> entries, {
+  required String desc,
+}) {
+  PcCell h(String s) => PcCell(s, fill: _pcHead, bold: true);
+  final allGroups = csGroup(entries, searching: true);
+  final repeated = csGroup(entries);
+  List<List<PcCell>> cardSummary(List<CardStatGroup> groups) => [
+    [
+      h('الكارت'),
+      h('عدد المرات'),
+      h('نفس الإيصال بالظبط'),
+      h('عدد الأيام'),
+      h('التواريخ'),
+      h('الأجهزة'),
+      h('المبالغ'),
+      h('الإجمالي'),
+    ],
+    for (final g in groups)
+      [
+        PcCell(csNormStoredCard(g.card)),
+        PcCell(g.count),
+        PcCell(g.exactCount, fill: g.exactCount > 0 ? 'F8696B' : ''),
+        PcCell(g.dates.length),
+        PcCell(g.dates.join(' ، ')),
+        PcCell(g.devices.join(' ، ')),
+        PcCell(g.items.map((e) => e.amount.toStringAsFixed(2)).join(' ، ')),
+        PcCell(g.total, bold: true, money: true),
+      ],
+    [
+      const PcCell('الإجمالي', bold: true),
+      PcCell(groups.fold<int>(0, (a, g) => a + g.count), bold: true),
+      PcCell(groups.fold<int>(0, (a, g) => a + g.exactCount), bold: true),
+      const PcCell(''),
+      const PcCell(''),
+      const PcCell(''),
+      const PcCell(''),
+      PcCell(
+        groups.fold<double>(0, (a, g) => a + g.total),
+        bold: true,
+        money: true,
+        formula: groups.isEmpty ? null : 'SUM(H2:H${groups.length + 1})',
+      ),
+    ],
+  ];
+  final allRows = <List<PcCell>>[
+    [
+      h('التاريخ'),
+      h('الوحدة'),
+      h('الجهاز'),
+      h('الكارت'),
+      h('المبلغ'),
+      h('رقم الإيصال'),
+      h('الوقت'),
+      h('التطبيق'),
+      h('بيانات A2R'),
+      h('بصمة ملف الإيصالات'),
+    ],
+    for (final e in entries)
+      [
+        PcCell(e.date),
+        PcCell(csEffectiveUnit(e)),
+        PcCell(e.device),
+        PcCell(csNormStoredCard(e.card)),
+        PcCell(e.amount, bold: true, money: true),
+        PcCell(e.receipt),
+        PcCell(e.time),
+        PcCell(e.app),
+        PcCell(e.a2r ? 'أيوه' : ''),
+        PcCell(e.sourceHash),
+      ],
+    [
+      const PcCell('الإجمالي', bold: true),
+      const PcCell(''),
+      const PcCell(''),
+      const PcCell(''),
+      PcCell(
+        entries.fold<double>(0, (a, e) => a + e.amount),
+        bold: true,
+        money: true,
+        formula: entries.isEmpty ? null : 'SUM(E2:E${entries.length + 1})',
+      ),
+      const PcCell(''),
+      const PcCell(''),
+      const PcCell(''),
+      const PcCell(''),
+      const PcCell(''),
+    ],
+  ];
+  final classifiedRows = <List<PcCell>>[
+    [
+      h('الوحدة'),
+      h('الجهاز'),
+      h('الكارت'),
+      h('مرات على الجهاز'),
+      h('إجمالي المرات'),
+      h('أجهزة أخرى'),
+      h('نفس الإيصال بالظبط'),
+      h('التواريخ على الجهاز'),
+      h('المبالغ على الجهاز'),
+      h('إجمالي الجهاز'),
+    ],
+    for (final unit in csClassified(allGroups).entries)
+      for (final dev in unit.value.entries)
+        for (final c in dev.value)
+          [
+            PcCell(unit.key),
+            PcCell(dev.key),
+            PcCell(csNormStoredCard(c.group.card)),
+            PcCell(c.count),
+            PcCell(c.group.count),
+            PcCell(csOtherDevicesLabel(c.group, dev.key)),
+            PcCell(c.exactCount, fill: c.exactCount > 0 ? 'F8696B' : ''),
+            PcCell(c.items.map((e) => e.date).toSet().join(' ، ')),
+            PcCell(c.items.map((e) => e.amount.toStringAsFixed(2)).join(' ، ')),
+            PcCell(c.total, bold: true, money: true),
+          ],
+  ];
+  final info = <List<PcCell>>[
+    [h('استخراج بيانات الكروت'), h('')],
+    [const PcCell('الاختيار'), PcCell(desc)],
+    [const PcCell('عدد السجلات'), PcCell(entries.length)],
+    [const PcCell('عدد الكروت'), PcCell(allGroups.length)],
+    [const PcCell('الكروت المكررة'), PcCell(repeated.length)],
+    [
+      const PcCell('إجمالي المبالغ'),
+      PcCell(
+        entries.fold<double>(0, (a, e) => a + e.amount),
+        money: true,
+        formula: entries.isEmpty
+            ? null
+            : 'SUM(\'كل البيانات\'!E2:E${entries.length + 1})',
+      ),
+    ],
+    [
+      const PcCell('ملحوظة'),
+      const PcCell(
+        'الكارت مقنّع أول6******آخر4 زي المطبوع، والملف الأصلي '
+        'A2R-CardStats.json ما اتعدلش ولا اتمسح.',
+      ),
+    ],
+  ];
+  return {
+    'كل البيانات': allRows,
+    'ملخص الكروت': cardSummary(allGroups),
+    'المكررة بس': cardSummary(repeated),
+    'مصنفة بالوحدة والجهاز': classifiedRows,
+    'الملخص': info,
+  };
+}
+
 // صفحة الإحصائية: بحث برقم الكارت + فلاتر وحدة/جهاز/فترة + تصدير إكسل.
 const List<String> _kCsPeriodLabels = [
   'الكل',
@@ -15960,6 +16193,13 @@ class _CardStatsPageState extends State<CardStatsPage> {
   int viewFilter = 0;
   int viewSort = 0;
   DateTimeRange? customRange;
+  // استخراج البيانات إكسل: اللوحة مقفولة لحد ما تتضغط أيقونة الإكسل
+  // الخضرا جنب أيقونة الإعدادات (طلب أحمد، زي التصور المعتمد).
+  bool exportOpen = false;
+  int exportMode = 0; // 0 يوم، 1 وحدة كلها، 2 جهاز معين
+  String exportDay = '';
+  String exportUnit = '';
+  String exportDevice = '';
 
   void _onRevChanged() {
     if (!mounted) return;
@@ -16082,6 +16322,77 @@ class _CardStatsPageState extends State<CardStatsPage> {
   Future<void> _export(List<CardStatGroup> groups, String desc) async {
     final out = await _buildExcel(groups, desc);
     if (out != null && mounted) await _pcOpenXlsx(context, out);
+  }
+
+  // استخراج كل بيانات الاختيار (يوم / وحدة كلها / جهاز معين) في إكسل
+  // واحد بكل الشيتات، ويتفتح زي باقي إكسلات الكروت. قراية بس: الملف
+  // الأصلي ما بيتعدلش ولا بيتمسح.
+  Future<void> _exportAllData() async {
+    void say(String s) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: w.Text(s)));
+      }
+    }
+
+    if (corrupt) {
+      say('ملف الإحصائية المشترك مش مقروء، فمش هقدر أستخرج منه حاجة.');
+      return;
+    }
+    if (exportMode == 1 && exportUnit.isEmpty) {
+      say('اختار وحدة الأول عشان أستخرج بياناتها كلها.');
+      return;
+    }
+    if (exportMode == 2 && exportUnit.isEmpty) {
+      say('اختار وحدة الأول، وبعدين الجهاز اللي جواها.');
+      return;
+    }
+    if (exportMode == 2 && exportDevice.isEmpty) {
+      say('اختار الجهاز اللي عايز بياناته.');
+      return;
+    }
+    final picked = csExportFilter(
+      entries,
+      mode: exportMode,
+      day: exportDay,
+      unit: exportUnit,
+      device: exportDevice,
+    );
+    if (picked.isEmpty) {
+      say('مفيش بيانات في الاختيار ده، فما عملتش إكسل فاضي.');
+      return;
+    }
+    try {
+      final name = csExportFileName(
+        mode: exportMode,
+        day: exportDay,
+        unit: exportUnit,
+        device: exportDevice,
+      );
+      final out = '$outputDir/$name';
+      final f = File(out);
+      f.parent.createSync(recursive: true);
+      f.writeAsBytesSync(
+        _pcZip(
+          pcXlsxFiles(
+            csExportSheets(
+              picked,
+              desc: csExportDesc(
+                mode: exportMode,
+                day: exportDay,
+                unit: exportUnit,
+                device: exportDevice,
+              ),
+            ),
+            widths: pcWidths,
+            filters: pcFilterSheets,
+          ),
+        ),
+      );
+      if (mounted) await _pcOpenXlsx(context, out);
+    } catch (e) {
+      say('ما قدرتش أعمل الإكسل: $e');
+    }
   }
 
   void _copyCard(String card) {
@@ -16249,6 +16560,140 @@ class _CardStatsPageState extends State<CardStatsPage> {
         const SizedBox(height: 4),
         Wrap(spacing: 5, runSpacing: 4, children: pills),
       ],
+    );
+  }
+
+  // لوحة استخراج البيانات إكسل (زي التصور المعتمد): مجموعة اختيارات
+  // يوم / وحدة كلها / جهاز معين، وقوائم اليوم والوحدة والجهاز،
+  // والجهاز مقفول لحد ما يختار وحدة.
+  Widget _exportPanel(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final days =
+        entries.map((e) => e.date).where((d) => d.isNotEmpty).toSet().toList()
+          ..sort((a, b) => b.compareTo(a));
+    final units =
+        entries.map(csEffectiveUnit).where((u) => u.isNotEmpty).toSet().toList()
+          ..sort();
+    final devices =
+        entries
+            .where(
+              (e) => exportUnit.isNotEmpty && csEffectiveUnit(e) == exportUnit,
+            )
+            .map((e) => e.device.trim())
+            .where((d) => d.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    if (exportDay.isNotEmpty && !days.contains(exportDay)) exportDay = '';
+    if (exportUnit.isNotEmpty && !units.contains(exportUnit)) {
+      exportUnit = '';
+      exportDevice = '';
+    }
+    if (exportDevice.isNotEmpty && !devices.contains(exportDevice)) {
+      exportDevice = '';
+    }
+    const modeLabels = ['يوم', 'وحدة كلها', 'جهاز معين'];
+    Widget drop(
+      String label,
+      String value,
+      List<(String, String)> items,
+      ValueChanged<String?>? onChanged,
+    ) {
+      return DropdownButtonFormField<String>(
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label, isDense: true),
+        items: [
+          for (final it in items)
+            DropdownMenuItem(value: it.$1, child: w.Text(it.$2)),
+        ],
+        onChanged: onChanged,
+      );
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: w.Text(
+                    'استخراج البيانات إكسل',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: kFsMd,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.table_chart_outlined,
+                  size: 18,
+                  color: _tone(context, kOk),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (var i = 0; i < modeLabels.length; i++)
+                  ChoiceChip(
+                    label: w.Text(modeLabels[i]),
+                    visualDensity: VisualDensity.compact,
+                    selected: exportMode == i,
+                    onSelected: (_) => setState(() => exportMode = i),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            drop('اليوم', exportDay, [
+              ('', 'كل الأيام'),
+              for (final d in days) (d, d),
+            ], (v) => setState(() => exportDay = v ?? '')),
+            const SizedBox(height: 8),
+            drop(
+              'الوحدة',
+              exportUnit,
+              [('', 'كل الوحدات'), for (final u in units) (u, u)],
+              (v) => setState(() {
+                exportUnit = v ?? '';
+                exportDevice = '';
+              }),
+            ),
+            const SizedBox(height: 8),
+            drop(
+              'الجهاز',
+              exportDevice,
+              exportUnit.isEmpty
+                  ? [('', 'اختر وحدة الأول')]
+                  : [('', 'كل الأجهزة'), for (final d in devices) (d, d)],
+              exportUnit.isEmpty
+                  ? null
+                  : (v) => setState(() => exportDevice = v ?? ''),
+            ),
+            const SizedBox(height: 10),
+            FilledButton(
+              onPressed: _exportAllData,
+              style: FilledButton.styleFrom(
+                backgroundColor: _tone(context, kOk),
+                foregroundColor: Colors.white,
+              ),
+              child: const w.Text('استخراج إكسل'),
+            ),
+            const SizedBox(height: 6),
+            w.Text(
+              'الملف الأصلي ما يتعدلش ولا يتمسح',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: kFsXs, color: cs.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -16457,6 +16902,26 @@ class _CardStatsPageState extends State<CardStatsPage> {
                         ),
                       ),
                       const SizedBox(width: 4),
+                      // أيقونة إكسل خضرا زي اللي في كارت إيصالات الدفع
+                      // بالظبط، جنب أيقونة الإعدادات (طلب أحمد).
+                      IconButton(
+                        tooltip: exportOpen
+                            ? 'إخفاء استخراج البيانات إكسل'
+                            : 'استخراج البيانات إكسل',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 32,
+                          height: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: () =>
+                            setState(() => exportOpen = !exportOpen),
+                        icon: Icon(
+                          Icons.table_chart_outlined,
+                          size: 18,
+                          color: _tone(context, kOk),
+                        ),
+                      ),
                       IconButton(
                         tooltip: filtersOpen
                             ? 'إخفاء الفلاتر'
@@ -16616,6 +17081,7 @@ class _CardStatsPageState extends State<CardStatsPage> {
               ),
             ),
           ),
+          if (exportOpen) _exportPanel(context),
           if (corrupt)
             const Padding(
               padding: EdgeInsets.all(12),
