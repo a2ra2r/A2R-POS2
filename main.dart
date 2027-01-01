@@ -11034,6 +11034,104 @@ String pcNormDigits(String s) {
   return o;
 }
 
+// ───────── سنة تاريخ إيصال الكارت المستحيلة ─────────
+// أحمد شاف في قائمة أيام استخراج إكسل الكروت سنين بعيدة جدًا بدل
+// 2026 (غلطة قراية سنة). السنة المستحيلة بتترفض وقت القراية ووقت
+// التسجيل في A2R-CardStats، والإيصال ياخد تاريخ أغلبية الملف
+// المعقول مع ملحوظة. التاريخ القريب المختلف (فرق سنة بالكتير
+// تقريبًا) ما بيتصلحش تلقائيًا: يفضل زي ما هو متعلّم للمراجعة،
+// عشان ممكن يكون إيصال من يوم قريب فعلًا مخلوط في الملف.
+// «مستحيلة» يعني: مش تاريخ حقيقي أصلًا (31 فبراير مثلًا)، أو
+// سنتها بعد السنة الجاية، أو أقدم من 10 سنين. والبعيد عن أغلبية
+// ملفه بأكتر من 366 يوم بيتحسب غلطة سنة برضه لو الأغلبية أقوى
+// منه بوضوح، حتى لو سنته لوحدها شكلها معقول.
+DateTime? pcIsoDate(String s) {
+  final t = pcNormDigits(s).trim();
+  final m =
+      RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$').firstMatch(t) ??
+      RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(t);
+  if (m == null) return null;
+  final yFirst = m.group(1)!.length == 4;
+  final y = int.parse(yFirst ? m.group(1)! : m.group(3)!);
+  final mo = int.parse(m.group(2)!);
+  final dy = int.parse(yFirst ? m.group(3)! : m.group(1)!);
+  final d = DateTime(y, mo, dy);
+  // DateTime بيعدّي 31 فبراير لشهر اللي بعده، فبنرفض اللي اتحرّك
+  if (d.year != y || d.month != mo || d.day != dy) return null;
+  return d;
+}
+
+String pcIsoDateStr(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+    '${d.day.toString().padLeft(2, '0')}';
+
+bool pcYearAbsurd(String date, {DateTime? now}) {
+  final t = date.trim();
+  if (t.isEmpty) return false;
+  final d = pcIsoDate(t);
+  if (d == null) return true;
+  final n = now ?? DateTime.now();
+  return d.year > n.year + 1 || d.year < n.year - 10;
+}
+
+// بعيد عن تاريخ مرجعي بأكتر من سنة وكبيسة: غلطة سنة، مش يوم قريب.
+bool pcDateFarFrom(String date, String reference) {
+  final a = pcIsoDate(date);
+  final b = pcIsoDate(reference);
+  if (a == null || b == null) return false;
+  return a.difference(b).inDays.abs() > 366;
+}
+
+// تاريخ أغلبية معقول: أكتر تاريخ متكرر بشرط سنته مش مستحيلة،
+// فأغلبية غلط بسنة بعيدة ما تبقاش هي المرجع اللي بيصلّح الباقي.
+// التعادل بيتحسم بالتاريخ الأحدث عشان النتيجة تبقى ثابتة.
+String pcPlausibleMajorityDate(Iterable<String> dates, {DateTime? now}) {
+  final c = <String, int>{};
+  for (final raw in dates) {
+    final d = pcIsoDate(raw);
+    if (d == null) continue;
+    final s = pcIsoDateStr(d);
+    if (pcYearAbsurd(s, now: now)) continue;
+    c[s] = (c[s] ?? 0) + 1;
+  }
+  if (c.isEmpty) return '';
+  final entries = c.entries.toList()
+    ..sort((a, b) {
+      final byCount = b.value.compareTo(a.value);
+      return byCount != 0 ? byCount : b.key.compareTo(a.key);
+    });
+  return entries.first.key;
+}
+
+// تنقية تاريخ إيصال قبل التسجيل: المستحيل (أو البعيد عن أغلبية
+// أقوى منه بوضوح) ياخد تاريخ الأغلبية، ولو مفيش أغلبية معقولة
+// يفضل فاضي (مش معروف) بدل سنة غلط تتسجل. القريب المختلف يفضل
+// زي ما هو عشان يتعلم للمراجعة مش يتصلح بصمت.
+String pcSanitizeCardDate(
+  String date,
+  Iterable<String> fileDates, {
+  DateTime? now,
+  bool sameFileGroup = false,
+}) {
+  final t = date.trim();
+  if (t.isEmpty) return '';
+  final parsed = pcIsoDate(t);
+  final iso = parsed == null ? t : pcIsoDateStr(parsed);
+  final majority = pcPlausibleMajorityDate(fileDates, now: now);
+  if (pcYearAbsurd(t, now: now)) return majority;
+  if (majority.isNotEmpty && iso != majority && pcDateFarFrom(iso, majority)) {
+    if (sameFileGroup) return majority;
+    final dates = fileDates.map((d) {
+      final p = pcIsoDate(d);
+      return p == null ? d.trim() : pcIsoDateStr(p);
+    }).toList();
+    final majCount = dates.where((d) => d == majority).length;
+    final ownCount = dates.where((d) => d == iso).length;
+    if (majCount >= 2 && majCount > ownCount) return majority;
+  }
+  return iso;
+}
+
 final RegExp _pcCardRe = RegExp(r'(\d{6})[\s\*xX•·#]{3,}(\d{4})(?!\d)');
 
 // تجميع مراكز في مجموعات (أعمدة/صفوف) بفجوة أكبر من tol
@@ -11835,10 +11933,12 @@ PcReceipt? _pcParseCell(List<PcLine> cellIn) {
     final dy = int.parse(
       dateM.group(1)!.length == 4 ? dateM.group(3)! : dateM.group(1)!,
     );
-    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
-      r.date =
-          '$y-${mo.toString().padLeft(2, '0')}-${dy.toString().padLeft(2, '0')}';
-    }
+    final cand =
+        '$y-${mo.toString().padLeft(2, '0')}-${dy.toString().padLeft(2, '0')}';
+    // تاريخ مش حقيقي (31 فبراير) بيترفض من القراية نفسها. السنة
+    // البعيدة بتعدي هنا عمدًا عشان pcJudge يبدلها بتاريخ أغلبية
+    // الملف ويكتب ملحوظة باللي اتقرا غلط.
+    if (pcIsoDate(cand) != null) r.date = cand;
   }
   final timeM = RegExp(
     r'T[I1l]ME\s*[:.;]?\s*([\dOlI]{1,2})\s*[:.; ]\s*([\dOlI]{2})',
@@ -12202,20 +12302,47 @@ void pcJudge(List<PcReceipt> list) {
       }
     }
   }
-  // تاريخ مختلف عن تاريخ أغلبية الملف = غالبًا غلطة قراءة
+  // تاريخ مختلف عن تاريخ أغلبية الملف = غالبًا غلطة قراءة.
+  // السنة المستحيلة أو البعيدة عن الأغلبية بأكتر من سنة بتترفض
+  // والإيصال ياخد تاريخ الأغلبية المعقول مع ملحوظة باللي اتقرا.
+  // التاريخ القريب المختلف يفضل زي ما هو متعلّم للمراجعة.
   final majDate = pcMajorityDate(list);
-  if (majDate.isNotEmpty) {
-    final majCount = list.where((r) => r.date == majDate).length;
-    if (majCount >= list.length * 0.6) {
-      for (final r in list) {
-        if (r.date.isEmpty) {
+  final majCount = majDate.isEmpty
+      ? 0
+      : list.where((r) => r.date == majDate).length;
+  for (final r in list) {
+    if (r.date.isEmpty) continue;
+    final ownCount = list.where((x) => x.date == r.date).length;
+    final absurd = pcYearAbsurd(r.date);
+    final far =
+        majDate.isNotEmpty &&
+        r.date != majDate &&
+        pcDateFarFrom(r.date, majDate) &&
+        majCount >= 2 &&
+        majCount > ownCount;
+    if (absurd || far) {
+      final old = r.date;
+      r.date = majDate;
+      r.notes.add(
+        majDate.isEmpty
+            ? 'السنة اتقرت غلط ($old) — التاريخ مش معروف، راجع من الصورة'
+            : 'السنة اتقرت غلط ($old)، فالتاريخ اتاخد من تاريخ أغلبية الملف ($majDate)',
+      );
+    }
+  }
+  if (majDate.isNotEmpty && majCount >= list.length * 0.6) {
+    for (final r in list) {
+      if (r.date.isEmpty) {
+        // اللي سنته كانت مستحيلة واتبدلت فوق تاريخه بقى الأغلبية
+        // خلاص، فالفاضي هنا هو اللي ما اتقراش تاريخه أصلًا بس.
+        if (!r.notes.any((n) => n.startsWith('السنة اتقرت غلط'))) {
           r.date = majDate;
           r.notes.add('التاريخ اتاخد من تاريخ باقي الملف');
         }
-        if (r.date.isNotEmpty && r.date != majDate) {
-          r.seqNote = true;
-          r.notes.add('التاريخ مختلف عن تاريخ باقي الملف ($majDate)');
-        }
+      } else if (r.date != majDate &&
+          !r.notes.any((n) => n.startsWith('السنة اتقرت غلط'))) {
+        r.seqNote = true;
+        r.notes.add('التاريخ مختلف عن تاريخ باقي الملف ($majDate)');
       }
     }
   }
@@ -12326,14 +12453,11 @@ void pcJudge(List<PcReceipt> list) {
   }
 }
 
-String pcMajorityDate(List<PcReceipt> list) {
-  final c = <String, int>{};
-  for (final r in list) {
-    if (r.date.isNotEmpty) c[r.date] = (c[r.date] ?? 0) + 1;
-  }
-  if (c.isEmpty) return '';
-  return (c.entries.toList()..sort((a, b) => b.value - a.value)).first.key;
-}
+// تاريخ أغلبية الملف المعقول: السنين المستحيلة ما تدخلش التصويت،
+// فلو أغلب القرايات سنة بعيدة غلط والباقي معقول، المعقول هو
+// المرجع، ولو الكل مستحيل مفيش أغلبية (فاضي).
+String pcMajorityDate(List<PcReceipt> list) =>
+    pcPlausibleMajorityDate(list.map((r) => r.date));
 
 // ───────── إكسل ملوّن (من غير مكتبة) ─────────
 // خلية: قيمة + لون تعبئة + عريض + صيغة رقم
@@ -12939,6 +13063,14 @@ PcReceipt _pcVoteMerge(List<PcReceipt> passes) {
   vote('رقم الإيصال', [
     for (final p in passes) p.receiptNo,
   ], (v) => r.receiptNo = v as String? ?? '');
+  // التاريخ: لو تمريرة قرت سنة مستحيلة وتمرير تانية قرت تاريخ
+  // معقول، المعقول يكسب بدل ما الغلط يفضل عشان جه في أول تمريرة.
+  // لو الكل مستحيل بيفضل زي ما هو عشان pcJudge يبدله بتاريخ
+  // أغلبية الملف مع ملحوظة.
+  if (pcYearAbsurd(r.date)) {
+    final plausible = pcPlausibleMajorityDate(passes.map((p) => p.date));
+    if (plausible.isNotEmpty) r.date = plausible;
+  }
   r.receiptCands.addAll({
     for (final p in passes)
       if (p.receiptNo.isNotEmpty) p.receiptNo,
@@ -15164,6 +15296,88 @@ List<CardStatEntry> csMerge(
   ];
 }
 
+// إصلاح المدخلات القديمة اللي سنتها غلط (اختيار أحمد: إصلاح
+// تلقائي مرة واحدة أول فتح صفحة الإحصائية مع نسخة احتياطية
+// ورسالة، من غير زرار دائم). بيشتغل على مدخلات JSON الخام نفسها
+// وبيغير حقل التاريخ بس، فباقي الحقول (حتى اللي POS2 ما يعرفهاش)
+// تفضل زي ما هي. المرجع لكل مدخل غلط هو تاريخ أغلبية المعقول
+// لمدخلات نفس بصمة ملف الإيصالات، عشان إيصالات الملف الواحد
+// يومها واحد. التاريخ القريب المختلف عن أغلبية ملفه ما بيتصلحش
+// (ممكن يكون يوم قريب فعلًا). لو مفيش أغلبية لملفه والسنة
+// مستحيلة، اليوم والشهر يفضلوا والسنة تبقى سنة أغلبية الملف
+// المشترك المعقولة (أو آخر سنة وصلها اليوم ده لو مفيش أغلبية).
+// بيرجع عدد المدخلات اللي اتصلحت.
+int csFixFarYearDates(
+  List<Map<String, dynamic>> entries, {
+  DateTime? now,
+}) {
+  final n = now ?? DateTime.now();
+  String dateOf(Map<String, dynamic> e) => '${e['date'] ?? ''}'.trim();
+  String hashOf(Map<String, dynamic> e) => '${e['sourceHash'] ?? ''}'.trim();
+  // أغلبية كل ملف إيصالات (نفس البصمة) المعقولة
+  final byHash = <String, List<String>>{};
+  for (final e in entries) {
+    final h = hashOf(e);
+    if (h.isEmpty) continue;
+    byHash.putIfAbsent(h, () => []).add(dateOf(e));
+  }
+  final groupMajority = <String, String>{
+    for (final en in byHash.entries)
+      en.key: pcPlausibleMajorityDate(en.value, now: n),
+  };
+  // سنة أغلبية الملف المشترك المعقولة للمدخلات اللي ملهاش ملف معروف
+  final wholeMajority = pcPlausibleMajorityDate(
+    entries.map(dateOf),
+    now: n,
+  );
+  final wholeYear = pcIsoDate(wholeMajority)?.year;
+  var fixed = 0;
+  for (final e in entries) {
+    final date = dateOf(e);
+    if (date.isEmpty) continue;
+    final h = hashOf(e);
+    final majority = h.isEmpty ? '' : (groupMajority[h] ?? '');
+    final absurd = pcYearAbsurd(date, now: n);
+    final far =
+        majority.isNotEmpty &&
+        date != majority &&
+        pcDateFarFrom(date, majority);
+    if (!absurd && !far) continue;
+    String replacement;
+    if (majority.isNotEmpty) {
+      replacement = majority;
+    } else if (absurd) {
+      final parsed = pcIsoDate(date);
+      if (parsed == null) {
+        replacement = '';
+      } else {
+        var year = wholeYear ?? n.year;
+        var cand = DateTime(year, parsed.month, parsed.day);
+        // 29 فبراير في سنة مش كبيسة بيتحرك لأول مارس، فنرجعه 28
+        if (cand.month != parsed.month) {
+          cand = DateTime(year, parsed.month + 1, 0);
+        }
+        // تاريخ في المستقبل البعيد مش معقول: آخر مرة جه اليوم ده
+        if (cand.isAfter(n.add(const Duration(days: 1)))) {
+          year--;
+          cand = DateTime(year, parsed.month, parsed.day);
+          if (cand.month != parsed.month) {
+            cand = DateTime(year, parsed.month + 1, 0);
+          }
+        }
+        replacement = pcIsoDateStr(cand);
+      }
+    } else {
+      continue;
+    }
+    if (replacement != date) {
+      e['date'] = replacement;
+      fixed++;
+    }
+  }
+  return fixed;
+}
+
 // SHA-256 (من غير مكتبة جديدة) لبصمة محتوى ملف الإيصالات.
 String csSha256Hex(List<int> data) {
   const k = <int>[
@@ -15499,10 +15713,14 @@ class CardStatFileData {
   final List<CardStatEntry>? entries;
   final DateTime? updatedAt;
   final int fileSizeBytes;
+  // محتوى الملف الخام كله، عشان الكتابة تحافظ على أي حقول تانية
+  // (علامة إصلاح السنين، أو حقول من تطبيق تاني) بدل ما تمسحها.
+  final Map<String, dynamic>? rawTop;
   const CardStatFileData({
     required this.entries,
     this.updatedAt,
     this.fileSizeBytes = 0,
+    this.rawTop,
   });
   bool get corrupt => entries == null;
 }
@@ -15538,6 +15756,7 @@ CardStatFileData csLoadMeta() {
       entries: out,
       updatedAt: upd ?? mod,
       fileSizeBytes: size,
+      rawTop: Map<String, dynamic>.from(j),
     );
   } catch (_) {
     return const CardStatFileData(entries: null);
@@ -15546,6 +15765,108 @@ CardStatFileData csLoadMeta() {
 
 // قراءة الملف المشترك. بيرجع null لو الملف بايظ (مش هيتكتب عليه).
 List<CardStatEntry>? csLoadEntries() => csLoadMeta().entries;
+
+// كتابة الملف المشترك: ملف مؤقت وبعدين نقل، مع الحفاظ على حقول
+// الملف الخام التانية (علامة إصلاح السنين وحقول أي تطبيق تاني).
+void csWriteStatsFile(
+  List<Object?> rawEntries, {
+  Map<String, dynamic>? rawTop,
+  Map<String, dynamic> extra = const {},
+}) {
+  final f = File(cardStatsPath);
+  f.parent.createSync(recursive: true);
+  final tmp = File('$cardStatsPath.tmp');
+  tmp.writeAsStringSync(
+    jsonEncode({
+      ...?rawTop,
+      'version': 1,
+      'updatedAt': DateTime.now().toIso8601String(),
+      'entries': rawEntries,
+      ...extra,
+    }),
+  );
+  tmp.renameSync(cardStatsPath);
+}
+
+class CsYearFixResult {
+  final int fixed;
+  final String backupPath;
+  final String error;
+  const CsYearFixResult({this.fixed = 0, this.backupPath = '', this.error = ''});
+}
+
+// إصلاح سنين المدخلات القديمة الغلط مرة واحدة بس: بيتنادى أول فتح
+// صفحة إحصائية الكروت، وبيسيب علامة yearFixV1 في الملف نفسه فما
+// يتعادش بعد كده، ومفيش زرار دائم له. قبل ما يلمس الملف بيعمل
+// نسخة احتياطية منه جنبه ويتأكد إنها اتعملت بنفس الحجم، ولو
+// النسخة فشلت ما بيعدلش حاجة. الملف البايظ أو اللي مش موجود ما
+// بيتلمسش، ولو فحص كروت شغال في الخلفية بيستنى فتح الصفحة اللي
+// بعده عشان ما يكتبش فوق تسجيل شغال.
+CsYearFixResult csFixFarYearsOnce() {
+  try {
+    if (cardsBgRunningG) return const CsYearFixResult();
+    final f = File(cardStatsPath);
+    if (!f.existsSync()) return const CsYearFixResult();
+    final j = jsonDecode(f.readAsStringSync());
+    if (j is! Map || j['entries'] is! List) {
+      return const CsYearFixResult();
+    }
+    if (j['yearFixV1'] != null) return const CsYearFixResult();
+    final rawTop = Map<String, dynamic>.from(j);
+    final rawEntries = <Object?>[];
+    final maps = <Map<String, dynamic>>[];
+    for (final raw in j['entries'] as List) {
+      if (raw is Map) {
+        final m = Map<String, dynamic>.from(raw);
+        rawEntries.add(m);
+        maps.add(m);
+      } else {
+        rawEntries.add(raw);
+      }
+    }
+    final fixed = csFixFarYearDates(maps);
+    // نسخة احتياطية قبل أي كتابة في الملف، حتى لو مفيش تاريخ
+    // هيتغير والكتابة لعلامة «اتعمل مرة واحدة» بس.
+    final now = DateTime.now();
+    String p2(int v) => v.toString().padLeft(2, '0');
+    var backupPath =
+        '${f.parent.path}/A2R-CardStats-backup-before-year-fix-'
+        '${now.year}${p2(now.month)}${p2(now.day)}-'
+        '${p2(now.hour)}${p2(now.minute)}${p2(now.second)}.json';
+    if (File(backupPath).existsSync()) {
+      backupPath =
+          '${backupPath.substring(0, backupPath.length - 5)}-'
+          '${now.millisecondsSinceEpoch}.json';
+    }
+    f.copySync(backupPath);
+    if (!File(backupPath).existsSync() ||
+        File(backupPath).lengthSync() != f.lengthSync()) {
+      // من غير نسخة سليمة ما بنلمسش الملف ولا بنسيب علامة،
+      // فالمحاولة تتعاد أول فتح جاي للصفحة.
+      return fixed > 0
+          ? const CsYearFixResult(
+              error: 'ما قدرتش أعمل نسخة احتياطية من ملف الإحصائية، '
+                  'فما لمستش التواريخ الغلط.',
+            )
+          : const CsYearFixResult();
+    }
+    csWriteStatsFile(
+      rawEntries,
+      rawTop: rawTop,
+      extra: {'yearFixV1': DateTime.now().toIso8601String()},
+    );
+    cardStatsRevG.value++;
+    return CsYearFixResult(fixed: fixed, backupPath: backupPath);
+  } on FormatException {
+    // ملف بايظ: ما بيتلمسش، وصفحة الإحصائية بتعرض حالته أصلًا،
+    // فمفيش رسالة زيادة كل فتح.
+    return const CsYearFixResult();
+  } catch (e) {
+    return CsYearFixResult(
+      error: 'إصلاح تواريخ الكروت القديمة ما كملش: $e',
+    );
+  }
+}
 
 // تسجيل نتيجة فحص كروت في الملف المشترك (استبدال بنفس البصمة).
 // ما بيوقعش الفحص أبدًا: أي فشل بيتسجّل للتنبيه في صفحة الإحصائية.
@@ -15565,10 +15886,17 @@ Future<void> csRecordCheck(
     final bytes = await File(path).readAsBytes();
     final hash = await Isolate.run(() => csSha256Hex(bytes));
     final majority = pcMajorityDate(list);
+    final fileDates = list.map((r) => r.date).toList();
     final fresh = [
       for (final r in cards)
         CardStatEntry(
-          date: r.date.isNotEmpty ? r.date : majority,
+          // رفض السنة المستحيلة وقت التسجيل نفسه كمان، حتى لو
+          // وصلت هنا من طريق ما عدّاش على pcJudge: المستحيل ياخد
+          // تاريخ أغلبية الملف المعقول أو يفضل فاضي، والقريب
+          // المختلف يتسجل زي ما هو.
+          date: r.date.isNotEmpty
+              ? pcSanitizeCardDate(r.date, fileDates)
+              : majority,
           unit: u,
           device: d,
           card: csNormStoredCard(r.card),
@@ -15580,23 +15908,17 @@ Future<void> csRecordCheck(
           a2r: r.a2rMeta,
         ),
     ];
-    final existing = csLoadEntries();
+    final loaded = csLoadMeta();
+    final existing = loaded.entries;
     if (existing == null) {
       cardStatsLastErrG = 'ملف الإحصائية المشترك بايظ، ما اتحفظش الفحص ده.';
       return; // ملف مشترك بايظ: ما نكتبش عليه
     }
     final merged = csMerge(existing, fresh, hash);
-    final f = File(cardStatsPath);
-    f.parent.createSync(recursive: true);
-    final tmp = File('$cardStatsPath.tmp');
-    tmp.writeAsStringSync(
-      jsonEncode({
-        'version': 1,
-        'updatedAt': DateTime.now().toIso8601String(),
-        'entries': [for (final e in merged) e.toJson()],
-      }),
+    csWriteStatsFile(
+      [for (final e in merged) e.toJson()],
+      rawTop: loaded.rawTop,
     );
-    tmp.renameSync(cardStatsPath);
     cardStatsLastErrG = '';
     cardStatsRevG.value++;
   } catch (e) {
@@ -15707,7 +16029,8 @@ Future<void> pcSyncEditedExcelToStats(
       if (rows != null && rows.isNotEmpty) break;
     }
     if (rows == null || rows.isEmpty) return;
-    final existing = csLoadEntries();
+    final loaded = csLoadMeta();
+    final existing = loaded.entries;
     if (existing == null) return; // قاعدة بايظة: ما نكتبش عليها
     List<CardStatEntry> merged;
     if (srcPath.isNotEmpty && File(srcPath).existsSync()) {
@@ -15718,20 +16041,16 @@ Future<void> pcSyncEditedExcelToStats(
       final d = device.isNotEmpty
           ? device
           : (old.isNotEmpty ? old.first.device : '');
-      final majority = () {
-        final c = <String, int>{};
-        for (final r in rows!) {
-          if (r.date.isNotEmpty) c[r.date] = (c[r.date] ?? 0) + 1;
-        }
-        if (c.isEmpty) return '';
-        return (c.entries.toList()..sort((a, b) => b.value - a.value))
-            .first
-            .key;
-      }();
+      // أغلبية معقولة بس: سنة مستحيلة في الإكسل المعدّل ما ترجعش
+      // تتسجل في قاعدة الكروت، وصاحبها ياخد تاريخ الأغلبية.
+      final rowDates = rows.map((r) => r.date).toList();
+      final majority = pcPlausibleMajorityDate(rowDates);
       final fresh = [
         for (final r in rows)
           CardStatEntry(
-            date: r.date.isNotEmpty ? r.date : majority,
+            date: r.date.isNotEmpty && r.date != 'مش معروف'
+                ? pcSanitizeCardDate(r.date, rowDates, sameFileGroup: true)
+                : majority,
             unit: u,
             device: d,
             card: csNormStoredCard(r.card),
@@ -15781,17 +16100,10 @@ Future<void> pcSyncEditedExcelToStats(
       ];
       if (!changed) return;
     }
-    final f = File(cardStatsPath);
-    f.parent.createSync(recursive: true);
-    final tmp = File('$cardStatsPath.tmp');
-    tmp.writeAsStringSync(
-      jsonEncode({
-        'version': 1,
-        'updatedAt': DateTime.now().toIso8601String(),
-        'entries': [for (final e in merged) e.toJson()],
-      }),
+    csWriteStatsFile(
+      [for (final e in merged) e.toJson()],
+      rawTop: loaded.rawTop,
     );
-    tmp.renameSync(cardStatsPath);
     cardStatsLastErrG = '';
     cardStatsRevG.value++;
     _dbg('CARDSTATS_SYNC_FROM_EXCEL ${baseName(xlsxPath)}');
@@ -16210,7 +16522,9 @@ class _CardStatsPageState extends State<CardStatsPage> {
   void initState() {
     super.initState();
     cardStatsRevG.addListener(_onRevChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reload());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _reload(firstOpen: true),
+    );
   }
 
   @override
@@ -16220,7 +16534,15 @@ class _CardStatsPageState extends State<CardStatsPage> {
     super.dispose();
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool firstOpen = false}) async {
+    // أول فتح للصفحة بس: إصلاح سنين المدخلات القديمة الغلط مرة
+    // واحدة (نسخة احتياطية قبل اللمس وعلامة في الملف، من غير
+    // زرار دائم)، وبعدين القراية العادية على البيانات المتصلحة.
+    CsYearFixResult? yearFix;
+    if (firstOpen) {
+      yearFix = await Future<CsYearFixResult>(() => csFixFarYearsOnce());
+      if (!mounted) return;
+    }
     final data = await Future<CardStatFileData>(() => csLoadMeta());
     if (!mounted) return;
     setState(() {
@@ -16230,6 +16552,24 @@ class _CardStatsPageState extends State<CardStatsPage> {
       loaded = true;
       hasNewBgData = false;
     });
+    if (yearFix != null && yearFix.fixed > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: w.Text(
+            'اتصلحت تواريخ ${yearFix.fixed} إيصال كانت سنتها غلط، '
+            'واتعملت نسخة احتياطية من ملف الإحصائية قبل التعديل.',
+          ),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    } else if (yearFix != null && yearFix.error.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: w.Text(yearFix.error),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    }
   }
 
   String _dstr(DateTime d) =>
