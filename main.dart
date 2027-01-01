@@ -5204,10 +5204,32 @@ class _PresetDirReady implements Exception {
   const _PresetDirReady();
 }
 
+// كل ملفات إكسل فحص الكروت في فولدر الإخراج (طلب أحمد 2027-01-01):
+// إكسل كل ملف «ايصلات الدفع - …» وتقرير المكرر بين الأيام وإحصائية المكررة.
+List<String> cardCheckExcelPaths() {
+  final out = <String>[];
+  for (final dir in {outputDir, defaultOutputDir}) {
+    try {
+      for (final f in Directory(dir).listSync().whereType<File>()) {
+        final name = baseName(f.path);
+        if (!name.toLowerCase().endsWith('.xlsx')) continue;
+        if (name.startsWith('ايصلات الدفع - ') ||
+            name == 'الكروت المكررة بين الأيام.xlsx' ||
+            name == 'إحصائية الكروت المكررة.xlsx') {
+          if (!out.contains(f.path)) out.add(f.path);
+        }
+      }
+    } catch (_) {}
+  }
+  out.sort();
+  return out;
+}
+
 Future<Map<String, String>?> transferFilesViaPicker(
   BuildContext context,
   List<String> paths, {
   String? presetDir,
+  Map<String, String> subfolderByPath = const {},
 }) async {
   final existing = paths.where((p) => File(p).existsSync()).toList();
   if (existing.isEmpty) {
@@ -5322,10 +5344,18 @@ Future<Map<String, String>?> transferFilesViaPicker(
       var dot = name.lastIndexOf('.');
       final stem = dot > 0 ? name.substring(0, dot) : name;
       final ext = dot > 0 ? name.substring(dot) : '';
-      var dst = File('$dir/$name');
+      // ملفات معيّنة تتحط في فولدر لوحدها جنب باقي الملفات جوه فولدر اليوم
+      // (إكسلات فحص الكروت جنب ملفات الدفع، طلب أحمد 2027-01-01).
+      var dstDir = dir;
+      final subName = subfolderByPath[p];
+      if (subName != null && subName.isNotEmpty) {
+        dstDir = '$dir/$subName';
+        Directory(dstDir).createSync(recursive: true);
+      }
+      var dst = File('$dstDir/$name');
       var k = 2;
       while (dst.existsSync()) {
-        dst = File('$dir/${stem}_$k$ext');
+        dst = File('$dstDir/${stem}_$k$ext');
         k++;
       }
       if (dst.path == p) continue;
@@ -41755,10 +41785,15 @@ class _MachinesPageState extends State<MachinesPage>
       final p = _transferPathOf(r);
       if (p != null) paths.add(p);
     }
+    // إكسلات فحص الكروت تتنسخ مع ملفات الدفع بس (مش التقفيل)، في فولدر
+    // لوحدها جنب ملفات الدفع جوه فولدر تاريخ اليوم (طلب أحمد 2027-01-01).
+    final cardExcels = cardCheckExcelPaths();
+    paths.addAll(cardExcels);
     await transferFilesViaPicker(
       context,
       paths.toList(),
       presetDir: transferPayDir,
+      subfolderByPath: {for (final p in cardExcels) p: 'فحص الكروت'},
     );
   }
 
